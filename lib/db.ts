@@ -1,0 +1,155 @@
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import type { Couple, Member, Space } from "./model";
+const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+export const configured = Boolean(url && key);
+let client: SupabaseClient | undefined;
+export function db() {
+  if (!url || !key) throw new Error("Supabase 연결 설정을 먼저 완료해 주세요.");
+  return (client ??= createClient(url, key));
+}
+export function check<T>(result: {
+  data: T;
+  error: { message: string } | null;
+}) {
+  if (result.error) throw new Error(result.error.message);
+  return result.data;
+}
+export async function signOut() {
+  const { error } = await db().auth.signOut();
+  if (error) throw new Error(error.message);
+}
+export function message(error: unknown) {
+  const raw = error instanceof Error ? error.message : String(error);
+  if (/invalid login credentials/i.test(raw))
+    return "이메일 또는 비밀번호를 확인해 주세요.";
+  if (/email not confirmed/i.test(raw))
+    return "이메일의 인증 링크를 먼저 열어 주세요.";
+  if (/rate limit/i.test(raw))
+    return "요청이 많아요. 잠시 후 다시 시도해 주세요.";
+  if (/failed to fetch|networkerror/i.test(raw))
+    return "네트워크 연결을 확인하고 다시 시도해 주세요.";
+  if (/duplicate key/i.test(raw))
+    return "이미 등록된 기록이에요. 화면을 다시 확인해 주세요.";
+  if (/row.level security|permission denied/i.test(raw))
+    return "이 기록에 접근할 권한이 없어요.";
+  if (/0 rows|single JSON object/i.test(raw))
+    return "기록이 변경됐어요. 다시 열어 확인해 주세요.";
+  return raw;
+}
+export async function readSpace(uid: string): Promise<Space | null> {
+  const me = check(
+    await db()
+      .from("members")
+      .select("couple_id")
+      .eq("user_id", uid)
+      .maybeSingle(),
+  ) as Pick<Member, "couple_id"> | null;
+  if (!me) return null;
+  const cid = me.couple_id;
+  async function rows<T>(table: string): Promise<T[]> {
+    const all: T[] = [];
+    const batch = 300;
+    for (let start = 0; ; start += batch) {
+      const result = check(
+        await db()
+          .from(table)
+          .select("*")
+          .eq("couple_id", cid)
+          .order(table === "members" ? "slot" : "id")
+          .range(start, start + batch - 1),
+      ) as T[];
+      all.push(...result);
+      if (result.length < batch) return all;
+    }
+  }
+  const couple = check(
+    await db().from("couples").select("*").eq("id", cid).single(),
+  ) as Couple;
+  const [
+    members,
+    plans,
+    media,
+    moments,
+    wishes,
+    songs,
+    goals,
+    entries,
+    answers,
+  ] = await Promise.all([
+    rows<Member>("members"),
+    rows<Space["plans"][number]>("plans"),
+    rows<Space["media"][number]>("media"),
+    rows<Space["moments"][number]>("moments"),
+    rows<Space["wishes"][number]>("wishes"),
+    rows<Space["songs"][number]>("songs"),
+    rows<Space["goals"][number]>("goals"),
+    rows<Space["entries"][number]>("goal_entries"),
+    rows<Space["answers"][number]>("answers"),
+  ]);
+  plans.sort((a, b) => b.created_at.localeCompare(a.created_at));
+  media.sort(
+    (a, b) =>
+      b.day.localeCompare(a.day) || b.created_at.localeCompare(a.created_at),
+  );
+  return {
+    couple,
+    members,
+    plans,
+    media,
+    moments,
+    wishes,
+    songs,
+    goals,
+    entries,
+    answers,
+  };
+}
+export const bucket = () => db().storage.from("saitnal-media");
+export async function uploadFile(
+  file: File,
+  cid: string,
+  uid: string,
+  retryId?: string,
+) {
+  if (file.size > 50 * 1024 * 1024 || file.size === 0)
+    throw new Error("파일은 0바이트보다 크고 50MB 이하여야 해요.");
+  const ext = file.name.split(".").pop()?.toLowerCase() || "";
+  const types: Record<string, string> = {
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    heic: "image/heic",
+    heif: "image/heif",
+    png: "image/png",
+    webp: "image/webp",
+    gif: "image/gif",
+    avif: "image/avif",
+    mov: "video/quicktime",
+    mp4: "video/mp4",
+    webm: "video/webm",
+    m4v: "video/x-m4v",
+  };
+  const mime = file.type || types[ext];
+  if (!Object.values(types).includes(mime))
+    throw new Error("지원되는 사진이나 동영상 파일을 골라 주세요.");
+  const path = [
+    cid,
+    uid,
+    (retryId ?? crypto.randomUUID()) +
+      "." +
+      (Object.keys(types).find((k) => types[k] === mime) || "bin"),
+  ].join("/");
+  const result = await bucket().upload(path, file, {
+    contentType: mime,
+    upsert: false,
+  });
+  // A lost upload response can leave the object in Storage. Only reuse the
+  // random path assigned to this exact file by the current upload form.
+  if (
+    result.error &&
+    !(retryId && /already exists|duplicate/i.test(result.error.message))
+  ) {
+    throw new Error(result.error.message);
+  }
+  return { path, mime };
+}

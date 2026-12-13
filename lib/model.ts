@@ -1,0 +1,129 @@
+export const categories = ["맛집", "카페", "체험", "액티비티", "여행"] as const;
+export type Category = (typeof categories)[number];
+export type Kind = "date" | "personal" | "anniversary";
+export const kindName = {
+  date: "데이트",
+  personal: "개인 일정",
+  anniversary: "기념일",
+};
+export type Stop = {
+  name: string;
+  day: string;
+  time: string;
+  url: string;
+  memo: string;
+};
+export type Plan = {
+  id: string;
+  couple_id: string;
+  kind: Kind;
+  title: string;
+  category: Category;
+  start_day: string | null;
+  end_day: string | null;
+  annual: boolean;
+  stops: Stop[];
+  memo: string;
+  revision: number;
+  created_at: string;
+  author_id: string;
+};
+export type Couple = {
+  id: string;
+  revision: number;
+  start_day: string;
+  cover_path: string | null;
+  invite_code: string;
+  invite_until: string;
+};
+export type Member = {
+  user_id: string;
+  couple_id: string;
+  nickname: string;
+  slot: number;
+};
+export type Media = {
+  id: string;
+  couple_id: string;
+  plan_id: string | null;
+  path: string;
+  mime: string;
+  day: string;
+  fourcut: boolean;
+  caption: string;
+  created_at: string;
+};
+export type Moment = {
+  id: string;
+  plan_id: string;
+  author_id: string;
+  body: string;
+};
+export type Wish = {
+  id: string;
+  author_id: string;
+  title: string;
+  private: boolean;
+  kind: string;
+};
+export type Song = {
+  id: string;
+  title: string;
+  artist: string;
+  url: string;
+  reason: string;
+  author_id: string;
+};
+export type Goal = { id: string; title: string; target: number; unit: string };
+export type Entry = {
+  id: string;
+  goal_id: string;
+  amount: number;
+  author_id: string;
+};
+export type Answer = {
+  id: string;
+  question: string;
+  body: string;
+  author_id: string;
+};
+export type Space = {
+  couple: Couple;
+  members: Member[];
+  plans: Plan[];
+  media: Media[];
+  moments: Moment[];
+  wishes: Wish[];
+  songs: Song[];
+  goals: Goal[];
+  entries: Entry[];
+  answers: Answer[];
+};
+export const questions = [
+  {
+    id: "walk",
+    text: "여행 첫날, 우리의 선택은?",
+    choices: ["목적지 없이 산책", "예약한 맛집부터"],
+  },
+  {
+    id: "photo",
+    text: "사진 한 장만 남긴다면?",
+    choices: ["함께 웃는 셀카", "상대가 찍어준 사진"],
+  },
+  {
+    id: "weekend",
+    text: "비 오는 주말엔 어디로 갈까?",
+    choices: ["집에서 영화 보기", "창가가 있는 카페"],
+  },
+  { id: "first", text: "내가 처음 편하게 느껴졌던 순간은?", choices: [] },
+  { id: "language", text: "상대에게 꼭 알려주고 싶은 표현은?", choices: [] },
+  { id: "next", text: "다음 여행에서 꼭 같이 해보고 싶은 일은?", choices: [] },
+];
+export function webUrl(value: string) {
+  try {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) ? url.href : null;
+  } catch {
+    return null;
+  }
+}
