@@ -165,7 +165,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: flex-end;
-  padding: 15% 0 10%;
+  padding: 13% 0 8%;
   border-radius: 24px;
   border: 1px solid var(--edge);
   background:
@@ -280,6 +280,13 @@
   margin-top: 5%;
 }
 
+.username {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.015em;
+  line-height: 1.4;
+}
+
 .password,
 .enter {
   display: flex;
@@ -315,8 +322,13 @@
 }
 
 .password input::placeholder {
-  color: #787390;
+  color: #6b6687;
   font-size: 15px;
+}
+
+.password input:not(:placeholder-shown) {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.22em;
 }
 
 .password button {

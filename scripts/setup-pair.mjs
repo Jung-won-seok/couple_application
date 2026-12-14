@@ -1,4 +1,5 @@
 import { pathToFileURL } from "node:url";
+import { loginToken, pinCredentials, validPin } from "../lib/pin.ts";
 
 // Use only a server-side Auth admin client. Neither the admin key nor a
 // bootstrap password is needed by the running application.
@@ -102,6 +103,28 @@ export async function provisionPair(client, env) {
   }
 }
 
+export async function provisionPinPair(client, env) {
+  const secret = requireValue(env, "SAITNAL_LOGIN_SECRET");
+  const token = loginToken(secret);
+  const first = env.SAITNAL_WONSEOK_PIN;
+  const second = env.SAITNAL_YANA_PIN;
+  if (!validPin(first) || !validPin(second) || first === second) {
+    throw new Error("서로 다른 네 자리 PIN 두 개를 설정해 주세요.");
+  }
+  const wonseok = pinCredentials(secret, "wonseok", first);
+  const yana = pinCredentials(secret, "yana", second);
+  await provisionPair(client, {
+    SAITNAL_WONSEOK_EMAIL: wonseok.email,
+    SAITNAL_WONSEOK_PASSWORD: wonseok.password,
+    SAITNAL_YANA_EMAIL: yana.email,
+    SAITNAL_YANA_PASSWORD: yana.password,
+  });
+  const { data, error } = await client.rpc("setup_saitnal_login", { token });
+  if (error || data !== true) {
+    throw new Error("로그인 시도 제한을 설정하지 못했어요. 마이그레이션과 로그인 키를 확인해 주세요.");
+  }
+}
+
 async function main() {
   const env = process.env;
   const key = requireValue(env, "SUPABASE_SECRET_KEY");
@@ -110,13 +133,13 @@ async function main() {
   const client = createClient(env.NEXT_PUBLIC_SUPABASE_URL, key, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
-  await provisionPair(client, env);
-  console.log("원석과 야나 계정의 공간 설정을 확인했어요.");
+  await provisionPinPair(client, env);
+  console.log("원석과 야나의 계정, 공간 및 로그인 시도 제한을 확인했어요.");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((error) => {
-    console.error(error.message);
+  main().catch(() => {
+    console.error("초기화에 실패했어요. 인증 설정, 환경변수와 마이그레이션을 확인해 주세요.");
     process.exitCode = 1;
   });
 }

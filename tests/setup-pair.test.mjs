@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { checkAuthSettings, provisionPair } from "../scripts/setup-pair.mjs";
+import { randomBytes, randomInt, randomUUID } from "node:crypto";
+import { loginToken, pinCredentials } from "../lib/pin.ts";
+import { checkAuthSettings, provisionPair, provisionPinPair } from "../scripts/setup-pair.mjs";
 
 function settings() {
   return {
@@ -106,4 +107,41 @@ test("기존 사용자는 관리자가 지정한 UID와 일치할 때만 연결�
   await provisionPair(client, env);
   assert.equal(rooms[0].wonseok, uid);
   assert.equal(users.length, 2);
+});
+
+test("개인 이메일 없이 두 PIN을 검증하고 로그인 제한 설정만 재시도할 수 있다", async () => {
+  const { client, users, rooms } = mockProject();
+  const secret = randomBytes(32).toString("hex");
+  const first = randomInt(1000);
+  const env = {
+    SAITNAL_LOGIN_SECRET: secret,
+    SAITNAL_WONSEOK_PIN: String(first).padStart(4, "0"),
+    SAITNAL_YANA_PIN: String(first + 1).padStart(4, "0"),
+  };
+  await assert.rejects(provisionPinPair(client, { ...env, SAITNAL_LOGIN_SECRET: "" }), /LOGIN_SECRET/);
+  await assert.rejects(provisionPinPair(client, { ...env, SAITNAL_YANA_PIN: env.SAITNAL_WONSEOK_PIN }), /PIN/);
+  await assert.rejects(provisionPinPair(client, { ...env, SAITNAL_YANA_PIN: String(first) }), /PIN/);
+  assert.equal(users.length, 0);
+
+  const { createUser } = client.auth.admin;
+  client.auth.admin.createUser = async (input) => {
+    const role = input.app_metadata.saitnal_member;
+    const expected = pinCredentials(secret, role.toLowerCase(), env["SAITNAL_" + role + "_PIN"]);
+    assert.ok(input.email === expected.email && input.password === expected.password);
+    assert.ok(input.password.length >= 12);
+    return createUser(input);
+  };
+  const { rpc } = client;
+  let attempts = 0;
+  client.rpc = async (name, params) => {
+    if (name === "setup_saitnal_pair") return rpc(name, params);
+    assert.equal(name, "setup_saitnal_login");
+    assert.ok(params.token === loginToken(secret));
+    return { data: ++attempts > 1 };
+  };
+  await assert.rejects(provisionPinPair(client, env), /로그인 시도 제한/);
+  await provisionPinPair(client, env);
+  assert.equal(users.length, 2);
+  assert.equal(attempts, 2);
+  assert.deepEqual(rooms[0], rooms[1]);
 });

@@ -47,6 +47,35 @@ async function database(t) {
   return { db, q, as, migrate, upgrade, setup };
 }
 
+test("로그인 제한은 서버만 초기화하고, 아이디별로 15분에 다섯 번 적용된다", async (t) => {
+  const { db, q } = await database(t);
+  await db.exec(await readFile(new URL("../supabase/migrations/20261214061605_login_attempts.sql", import.meta.url), "utf8"));
+  const token = "a".repeat(64);
+  const call = async (succeeded = false, id = "wonseok", proof = token) =>
+    (await q("select public.saitnal_login_attempt($1,$2,$3) ok", [id,proof,succeeded]))[0].ok;
+  await db.exec("set role anon");
+  assert.equal(await call(), false);
+  await assert.rejects(q("select * from saitnal_login.attempts"));
+  await assert.rejects(q("select public.setup_saitnal_login($1)", [token]));
+  await db.exec("reset role; set role service_role");
+  await q("select public.setup_saitnal_login($1)", [token]);
+  await q("select public.setup_saitnal_login($1)", [token]);
+  await assert.rejects(q("select public.setup_saitnal_login($1)", ["b".repeat(64)]));
+  await db.exec("reset role; set role anon");
+  for (let i = 0; i < 5; i++) assert.equal(await call(), true);
+  assert.equal(await call(), false);
+  assert.equal(await call(true,"wonseok","b".repeat(64)), false);
+  assert.equal(await call(), false);
+  assert.equal(await call(false,"yana"), true);
+  await db.exec("reset role; set role authenticated");
+  assert.equal(await call(true), true);
+  await db.exec("reset role; set role anon");
+  for (let i = 0; i < 5; i++) assert.equal(await call(), true);
+  assert.equal(await call(), false);
+  await db.exec("reset role; update saitnal_login.attempts set started_at = now() - interval '15 minutes'; set role anon");
+  assert.equal(await call(), true);
+});
+
 test("두 계정의 접속 채널과 하루 한 번씩 재생되는 기념일", async (t) => {
   const { q, as, migrate, upgrade, setup } = await database(t);
   await upgrade();

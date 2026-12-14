@@ -5,6 +5,7 @@ import {
   check,
   configured,
   db,
+  loginIds,
   signIn,
   signOut,
   uploadFile,
@@ -46,9 +47,18 @@ export function Gate() {
   const [person, select] = useState<Person | null>(null);
   const [greeting, setGreeting] = useState(true);
   const [visible, setVisible] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
+  const [focusPin, setFocusPin] = useState(false);
+  const [feedback, setFeedback] = useState<"invalid" | "submitted" | null>(
+    null,
+  );
   const action = useAction();
   const canLogin = configured && !action.busy && person !== null;
+  const error =
+    feedback === "invalid"
+      ? "비밀번호는 숫자 4자리로 입력해 주세요."
+      : feedback === "submitted"
+        ? action.error
+        : "";
 
   useEffect(() => {
     const timer = setTimeout(() => setGreeting(false), 1600);
@@ -61,7 +71,7 @@ export function Gate() {
     const password = new FormData(event.currentTarget).get("password");
     if (typeof password !== "string" || !password) return;
     setVisible(false);
-    setSubmitted(true);
+    setFeedback("submitted");
     void action.run(() => signIn(person, password));
   }
 
@@ -73,7 +83,7 @@ export function Gate() {
         <h1 id="welcome">누가 왔을까요?</h1>
         <form
           onSubmit={submit}
-          onChange={() => setSubmitted(false)}
+          onChange={() => setFeedback(null)}
           method="post"
           className={styles.login}
         >
@@ -90,9 +100,15 @@ export function Gate() {
                     type="radio"
                     name="person"
                     value={id}
+                    aria-label={name}
+                    aria-describedby={`login-id-${id}`}
                     checked={selected}
                     required
-                    onChange={() => {
+                    onChange={({ nativeEvent }) => {
+                      // Let keyboard users move between radios with the arrow keys.
+                      setFocusPin(
+                        nativeEvent instanceof MouseEvent && nativeEvent.detail > 0,
+                      );
                       select(id);
                       setGreeting(true);
                       setVisible(false);
@@ -119,23 +135,47 @@ export function Gate() {
                       <Character person={id} action={greeting ? hello : pose} />
                     </span>
                     <span className={styles.name}>{name}</span>
+                    <span
+                      className={styles.username}
+                      id={`login-id-${id}`}
+                      lang="en"
+                    >
+                      {loginIds[id]}
+                    </span>
                   </span>
                 </label>
               );
             })}
           </fieldset>
+          <input
+            type="hidden"
+            name="username"
+            autoComplete="username"
+            value={person ? loginIds[person] : ""}
+          />
           <div className={styles.password}>
             <Icon name="lock" size={19} />
             <input
               key={person}
               name="password"
               aria-label="비밀번호"
+              aria-describedby="pin-format"
+              aria-invalid={feedback === "invalid"}
               type={visible ? "text" : "password"}
-              placeholder="비밀번호"
+              placeholder="숫자 4자리 비밀번호"
+              inputMode="numeric"
+              enterKeyHint="go"
+              pattern="[0-9]{4}"
+              maxLength={4}
+              autoFocus={focusPin}
               autoComplete="current-password"
               autoCapitalize="none"
               spellCheck={false}
-              maxLength={1024}
+              onInvalid={(event) => {
+                event.preventDefault();
+                setFeedback("invalid");
+                event.currentTarget.focus();
+              }}
               required
               disabled={!canLogin}
             />
@@ -161,7 +201,10 @@ export function Gate() {
               </svg>
             </button>
           </div>
-          <Notice text={submitted ? action.error : ""} />
+          <span className={styles.srOnly} id="pin-format">
+            숫자 4자리를 입력해 주세요.
+          </span>
+          <Notice text={error} />
           <button className={styles.enter} disabled={!canLogin}>
             {action.busy ? "열고 있어요…" : "로그인"}
             <Icon name="arrow" size={18} />

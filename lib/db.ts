@@ -10,11 +10,13 @@ export function db() {
     auth: { detectSessionInUrl: false },
   }));
 }
-export async function signIn(person: "won" | "yana", password: string) {
+export const loginIds = { won: "wonseok", yana: "yana" } as const;
+
+export async function signIn(person: keyof typeof loginIds, password: string) {
   const response = await fetch("/api/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ person, password }),
+    body: JSON.stringify({ person: loginIds[person], password }),
     cache: "no-store",
   });
   if (response.status === 429)
