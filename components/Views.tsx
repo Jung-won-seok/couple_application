@@ -9,11 +9,13 @@ import {
   plusDays,
   pretty,
 } from "../lib/calendar";
-import { categories, kindName, type Plan, type Kind } from "../lib/model";
+import { categories, kindName, type Category, type Plan, type Kind } from "../lib/model";
+import { MediaTile } from "./MediaTile";
 import { Empty, Icon, Section, SignedMedia } from "./ui";
 import { WelcomeScene } from "./WelcomeScene";
 import type { useWelcome } from "./useWelcome";
 import { useRoom } from "./room";
+import styles from "./Everyday.module.css";
 export function PageHead({
   title,
   children,
@@ -28,10 +30,11 @@ export function PageHead({
     </div>
   );
 }
+const kindMark = { date: "♥", personal: "●", anniversary: "✦" };
 function KindTag({ kind }: { kind: Kind }) {
   return (
     <span className={"kind " + kind}>
-      <i />
+      <span aria-hidden="true">{kindMark[kind]}</span>
       {kindName[kind]}
     </span>
   );
@@ -98,7 +101,7 @@ export function Home({ welcome }: { welcome: ReturnType<typeof useWelcome> }) {
               <span className="sum-icon">
                 <Icon name="date" />
               </span>
-                <strong>데이트 등록하기</strong>
+              <strong>데이트 등록하기</strong>
               <small>
                 만날 날을 정해 봐요 <Icon name="arrow" size={14} />
               </small>
@@ -111,7 +114,7 @@ export function Home({ welcome }: { welcome: ReturnType<typeof useWelcome> }) {
             onClick={() =>
               anniversary?.plan
                 ? open({ type: "detail", id: anniversary.plan.id })
-                : go("calendar")
+                : go("calendar", anniversary?.day)
             }
           >
             <span className="mini-pill">
@@ -136,15 +139,10 @@ export function Home({ welcome }: { welcome: ReturnType<typeof useWelcome> }) {
           <div className="recent-grid">
             {recent.map((m) => (
               <div className="recent-item" key={m.id}>
-                <SignedMedia
-                  onOpen={() => open({ type: "media", media: m })}
-                  path={m.path}
-                  mime={m.mime}
-                  alt={m.caption || "우리의 추억"}
-                />
+                <MediaTile item={m} open={() => open({type:"media",media:m,ids:recent.map(x=>x.id)})}/>
                 <button
                   className="link"
-                  onClick={() => open({ type: "media", media: m })}
+                  onClick={() => open({ type: "media", media: m, ids:recent.map(x=>x.id) })}
                 >
                   {m.caption || pretty(m.day)}
                 </button>
@@ -195,10 +193,10 @@ export function Home({ welcome }: { welcome: ReturnType<typeof useWelcome> }) {
     </>
   );
 }
-export function Calendar() {
+export function Calendar({ initialDay }: { initialDay?: string }) {
   const { space, today, open } = useRoom();
-  const [selected, setSelected] = useState(today),
-    [month, setMonth] = useState(monthStart(today)),
+  const [selected, setSelected] = useState(initialDay ?? today),
+    [month, setMonth] = useState(monthStart(initialDay ?? today)),
     [filter, setFilter] = useState<Kind | null>(null);
   const days = monthDays(month);
   const all = agenda(
@@ -209,9 +207,14 @@ export function Calendar() {
     space.members,
   );
   const visible = filter ? all.filter((a) => a.kind === filter) : all;
-  const selectedEvents = visible.filter(
+  const unfiltered = all.filter(
     (a) => a.day <= selected && a.end >= selected,
   );
+  const selectedEvents = unfiltered.filter((a) => !filter || a.kind === filter);
+  const hidden = unfiltered.length - selectedEvents.length;
+  function addEvent() {
+    open({ type: "edit", kind: filter ?? "date", day: selected });
+  }
   function move(n: number) {
     const first = monthStart(month, n);
     setMonth(first);
@@ -222,10 +225,16 @@ export function Calendar() {
     setMonth(monthStart(day));
   }
   function eventRow(e: Occurrence) {
+    const author = e.kind === "personal"
+      ? space.members.find((m) => m.user_id === e.plan?.author_id)
+      : undefined;
     const content = (
       <>
         <KindTag kind={e.kind} />
-        <strong>{e.title}</strong>
+        <strong>
+          {e.title}
+          {author && <small className={styles.author}>{author.nickname}</small>}
+        </strong>
         {e.plan ? <Icon name="right" size={16} /> : <small>자동 기념일</small>}
       </>
     );
@@ -246,10 +255,7 @@ export function Calendar() {
   return (
     <>
       <PageHead title="커플 캘린더">
-        <button
-          className="primary"
-          onClick={() => open({ type: "edit", day: selected })}
-        >
+        <button className="primary" onClick={addEvent}>
           <Icon name="plus" size={16} /> 일정 추가
         </button>
       </PageHead>
@@ -297,6 +303,7 @@ export function Calendar() {
                 }
                 key={day}
                 onClick={() => clickDay(day)}
+                aria-current={day === today ? "date" : undefined}
                 aria-pressed={selected === day}
                 aria-label={
                   pretty(day) +
@@ -308,7 +315,7 @@ export function Calendar() {
                 <span className="cell-marks">
                   {kinds.map((k) => (
                     <i key={k} className={"dot " + k} aria-hidden="true">
-                      {k === "date" ? "♥" : k === "anniversary" ? "✦" : "●"}
+                      {kindMark[k]}
                     </i>
                   ))}
                 </span>
@@ -317,7 +324,10 @@ export function Calendar() {
           })}
         </div>
       </section>
-      <div className="chips">
+      <div className={"chips " + styles.calendarFilters} role="group" aria-label="일정 종류로 보기">
+        <button aria-pressed={filter === null} onClick={() => setFilter(null)}>
+          전체
+        </button>
         {(["date", "personal", "anniversary"] as Kind[]).map((k) => (
           <button
             key={k}
@@ -329,19 +339,23 @@ export function Calendar() {
         ))}
       </div>
       <Section title={pretty(selected)}>
+        {hidden > 0 && (
+          <button className="link" onClick={() => setFilter(null)}>
+            다른 일정 {hidden}개도 보기 <Icon name="right" size={15} />
+          </button>
+        )}
         {selectedEvents.length ? (
           <div className="card list">{selectedEvents.map(eventRow)}</div>
         ) : (
           <Empty
             icon="calendar"
-            title="아직 등록된 일정이 없어요"
+            title={
+              filter
+                ? `이날은 ${kindName[filter]}${filter === "date" ? "가" : "이"} 없어요`
+                : "아직 등록된 일정이 없어요"
+            }
             action={
-              <button
-                className="link"
-                onClick={() =>
-                  open({ type: "edit", kind: filter ?? "date", day: selected })
-                }
-              >
+              <button className="link" onClick={addEvent}>
                 이날 일정 추가 <Icon name="plus" size={15} />
               </button>
             }
@@ -354,7 +368,7 @@ export function Calendar() {
 export function Dates() {
   const { space, open, today } = useRoom();
   const [mode, setMode] = useState("계획"),
-    [cat, setCat] = useState("전체");
+    [cat, setCat] = useState<Category | "전체">("전체");
   const items = space.plans
     .filter(
       (p) =>
@@ -372,8 +386,15 @@ export function Dates() {
         : (a.start_day || "").localeCompare(b.start_day || ""),
     );
   const isBucket = mode === "버킷리스트";
+  const isPast = mode === "지난 데이트";
   function add() {
-    open({ type: "edit", kind: "date", bucket: isBucket, day: today });
+    open({
+      type: "edit",
+      kind: "date",
+      bucket: isBucket,
+      category: cat === "전체" ? undefined : cat,
+      day: isPast ? plusDays(today, -1) : today,
+    });
   }
   function card(p: Plan) {
     return (
@@ -415,7 +436,7 @@ export function Dates() {
       <PageHead title="데이트">
         <button className="primary" onClick={add}>
           <Icon name="plus" size={16} />
-          {isBucket ? "버킷 추가" : "데이트 추가"}
+          {isBucket ? "버킷 추가" : isPast ? "지난 데이트 기록" : "데이트 추가"}
         </button>
       </PageHead>
       <div className="seg">
@@ -426,7 +447,7 @@ export function Dates() {
         ))}
       </div>
       <div className="chips scroll">
-        {["전체", ...categories].map((c) => (
+        {(["전체", ...categories] as const).map((c) => (
           <button aria-pressed={cat === c} onClick={() => setCat(c)} key={c}>
             {c}
           </button>
@@ -456,9 +477,15 @@ export function Dates() {
                     : "지난 데이트가 여기에 모여요"
             }
             action={
-              <button className="secondary" onClick={add}>
-                {isBucket ? "버킷리스트에 담기" : "데이트 등록하기"}
-              </button>
+              cat !== "전체" ? (
+                <button className="secondary" onClick={() => setCat("전체")}>
+                  모든 분류 보기
+                </button>
+              ) : (
+                <button className="secondary" onClick={add}>
+                  {isBucket ? "버킷리스트에 담기" : isPast ? "지난 데이트 기록하기" : "데이트 등록하기"}
+                </button>
+              )
             }
           />
         )}

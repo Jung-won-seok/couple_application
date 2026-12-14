@@ -8,7 +8,12 @@ import { Icon, Brand, type IconName } from "./ui";
 import { RoomContext, type Tab, type Panel } from "./room";
 import { Home, Calendar, Dates } from "./Views";
 import { PlanEditor, PlanDetail } from "./Plans";
-import { Album, Upload, MediaDetail } from "./Album";
+import { Album } from "./Album";
+import { Upload } from "./Upload";
+import { MediaDetail } from "./MediaDetail";
+import { clearMediaCache } from "./useSignedUrl";
+import { retryAbandoned } from "../lib/uploadStorage";
+import { flushCleanup, RETRY_CLEANUP } from "../lib/mediaActions";
 import { Together } from "./Together";
 const tabs: { id: Tab; label: string; icon: IconName }[] = [
   { id: "home", label: "홈", icon: "home" },
@@ -26,6 +31,7 @@ export default function Saitnal() {
     ),
     [space, setSpace] = useState<Space | null | undefined>(undefined);
   const [tab, setTab] = useState<Tab>("home"),
+    [initialDay, setInitialDay] = useState<string>(),
     [panel, open] = useState<Panel | null>(null),
     [error, setError] = useState(""),
     [toast, notify] = useState("");
@@ -33,6 +39,7 @@ export default function Saitnal() {
   const generation = useRef(0),
     user = useRef<string | null>(null);
   const loaded = useRef<Space | null | undefined>(undefined),
+    needAlbum = useRef(false),
     running = useRef<Promise<void> | null>(null),
     queued = useRef(false);
   useEffect(() => {
@@ -51,9 +58,13 @@ export default function Saitnal() {
             // Keep deep links when restoring a session, but greet a new login at home.
             if (next && event === "SIGNED_IN") {
               setTab("home");
-              if (location.hash) history.replaceState(history.state, "", "#home");
+              if (location.hash)
+                history.replaceState(history.state, "", "#home");
             }
             generation.current++;
+            needAlbum.current = false;
+            clearMediaCache();
+            setInitialDay(undefined);
             user.current = next;
             loaded.current = undefined;
             running.current = null;
@@ -82,8 +93,17 @@ export default function Saitnal() {
       try {
         do {
           queued.current = false;
-          const data = await readSpace(uid);
+          const data = await readSpace(uid, needAlbum.current, loaded.current);
           if (seq !== generation.current || user.current !== uid) return;
+          const previous = loaded.current?.media;
+          if (previous && previous !== data?.media) {
+            const ids = new Set(data?.media.map((m) => m.id));
+            clearMediaCache(
+              previous
+                .filter((m) => !ids.has(m.id))
+                .flatMap((m) => [m.path, m.thumbnail_path]),
+            );
+          }
           loaded.current = data;
           setSpace(data);
           setError("");
@@ -91,7 +111,8 @@ export default function Saitnal() {
       } catch (e) {
         if (seq === generation.current && user.current === uid)
           setError(message(e));
-        throw e;
+        // A mutation followed by a failed read has already committed. Retry
+        // the read via the sync banner, never ask the user to resubmit it.
       }
     })();
     const job = work.finally(() => {
@@ -101,14 +122,53 @@ export default function Saitnal() {
     return job;
   }, [uid]);
   useEffect(() => {
+    if (
+      !uid ||
+      (tab !== "album" &&
+        panel?.type !== "detail" &&
+        panel?.type !== "media") ||
+      needAlbum.current
+    )
+      return;
+    needAlbum.current = true;
+    void refresh();
+  }, [uid, tab, panel?.type, refresh]);
+  useEffect(() => {
+    if (!uid) return;
+    let timer: number | undefined;
+    let active = true;
+    async function clean() {
+      window.clearTimeout(timer);
+      if (!active || !navigator.onLine) return;
+      await retryAbandoned(uid!);
+      if (active) await flushCleanup(uid!);
+    }
+    function later(event: Event) {
+      if ((event as CustomEvent<string>).detail !== uid || !active) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(clean, 60_000);
+    }
+    window.addEventListener(RETRY_CLEANUP, later);
+    void clean();
+    window.addEventListener("online", clean);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      window.removeEventListener("online", clean);
+      window.removeEventListener(RETRY_CLEANUP, later);
+    };
+  }, [uid]);
+  useEffect(() => {
     if (!uid) return;
     let active = true;
     const sync = () => {
-      if (active && !document.hidden) void refresh().catch(() => {});
+      void poll();
     };
-    sync();
+    if (!loaded.current && !running.current) void refresh();
+    let checking = false;
     async function poll() {
-      if (!active || document.hidden || running.current) return;
+      if (!active || document.hidden || running.current || checking) return;
+      checking = true;
       try {
         const v = check(
           await db().from("couples").select("id,revision").maybeSingle(),
@@ -116,6 +176,7 @@ export default function Saitnal() {
         if (!active || uid !== user.current) return;
         if (
           loaded.current === undefined ||
+          (needAlbum.current && !loaded.current?.mediaLoaded) ||
           v?.id !== loaded.current?.couple.id ||
           v?.revision !== loaded.current?.couple.revision
         )
@@ -123,15 +184,19 @@ export default function Saitnal() {
         else setError("");
       } catch (e) {
         if (active) setError(message(e));
+      } finally {
+        checking = false;
       }
     }
     const timer = setInterval(() => void poll(), 12000);
     window.addEventListener("focus", sync);
+    window.addEventListener("online", sync);
     document.addEventListener("visibilitychange", sync);
     return () => {
       active = false;
       clearInterval(timer);
       window.removeEventListener("focus", sync);
+      window.removeEventListener("online", sync);
       document.removeEventListener("visibilitychange", sync);
     };
   }, [uid, refresh]);
@@ -140,8 +205,9 @@ export default function Saitnal() {
     const t = setTimeout(() => notify(""), 3300);
     return () => clearTimeout(t);
   }, [toast]);
-  function go(t: Tab) {
+  function go(t: Tab, day?: string) {
     open(null);
+    setInitialDay(day);
     setTab(t);
     if (location.hash !== "#" + t) location.hash = t;
     window.scrollTo({ top: 0 });
@@ -178,6 +244,8 @@ export default function Saitnal() {
           >
             <Icon name="us" size={17} />
             {space.members.map((m) => m.nickname).join(" · ")}
+            <Icon name="settings" size={15} />
+            <span className="sr-only">프로필 설정</span>
           </button>
         </header>
         <main className="app-main" id="main">
@@ -192,7 +260,7 @@ export default function Saitnal() {
           {tab === "home" ? (
             <Home welcome={welcome} />
           ) : tab === "calendar" ? (
-            <Calendar />
+            <Calendar initialDay={initialDay} />
           ) : tab === "date" ? (
             <Dates />
           ) : tab === "album" ? (
@@ -218,9 +286,17 @@ export default function Saitnal() {
       {panel?.type === "edit" && (
         <PlanEditor key={panel.plan?.id ?? "new"} panel={panel} />
       )}
-      {panel?.type === "detail" && <PlanDetail id={panel.id} />}
-      {panel?.type === "upload" && <Upload plan={panel.plan} />}
-      {panel?.type === "media" && <MediaDetail media={panel.media} />}
+      {panel?.type === "detail" && <PlanDetail key={panel.id} id={panel.id} />}
+      {panel?.type === "upload" && (
+        <Upload plan={panel.plan} onSaved={panel.onSaved} />
+      )}
+      {panel?.type === "media" && (
+        <MediaDetail
+          media={panel.media}
+          ids={panel.ids}
+          returnPlanId={panel.returnPlanId}
+        />
+      )}
       {toast && (
         <div role="status" className="toast">
           {toast}

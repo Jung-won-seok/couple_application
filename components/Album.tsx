@@ -1,358 +1,313 @@
 "use client";
-import { useRef, useState, type FormEvent } from "react";
-import { bucket, check, db, message, uploadFile } from "../lib/db";
-import { koreaDay, pretty } from "../lib/calendar";
-import type { Media, Plan } from "../lib/model";
-import { useRoom } from "./room";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  Dialog,
-  Empty,
-  Field,
-  Icon,
-  Notice,
-  Section,
-  SignedMedia,
-  useAction,
-} from "./ui";
-import { PageHead } from "./Views";
+  albumGroups,
+  albums,
+  canRemove,
+  type Filter,
+  type Order,
+} from "../lib/album";
+import { pretty } from "../lib/calendar";
+import { useRoom } from "./room";
+import { DeleteMedia } from "./DeleteMedia";
+import { MediaTile } from "./MediaTile";
+import { useLegacyPreviews } from "./useLegacyPreviews";
+import { Icon, Empty } from "./ui";
+import styles from "./Album.module.css";
+
+const pageSize = 36;
 export function Album() {
-  const { space, open } = useRoom();
-  const [mode, setMode] = useState("날짜별"),
-    [limit, setLimit] = useState(24);
-  const records = space.media.filter((m) => mode !== "인생네컷" || m.fourcut);
-  const groups = new Map<string, Media[]>();
-  for (const m of records.slice(0, limit)) {
-    const group = mode === "데이트별" ? m.plan_id || "unlinked" : m.day;
-    const list = groups.get(group) ?? [];
-    list.push(m);
-    groups.set(group, list);
+  const { space, uid, open } = useRoom();
+  const [filter, setFilter] = useState<Filter>("전체");
+  const [order, setOrder] = useState<Order>("최신순");
+  const [limit, setLimit] = useState(pageSize);
+  const [selection, setSelection] = useState<Set<string> | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  const { groups, records } = useMemo(
+    () => albumGroups(space.media, filter, order),
+    [space.media, filter, order],
+  );
+  const shown = useMemo(() => records.slice(0, limit), [records, limit]);
+  const legacy = useLegacyPreviews(shown);
+  const movies = space.media.filter((m) => m.mime.startsWith("video/")).length;
+  const accessible = records.filter((m) =>
+    canRemove(m, uid, space.couple.cover_path),
+  );
+  const chosen = selection ? accessible.filter((m) => selection.has(m.id)) : [];
+  const all = !!accessible.length && chosen.length === accessible.length;
+  const visible = new Set(shown.map((m) => m.id));
+  const heading = selection ? chosen.length + "개 선택" : "커플 앨범";
+  const root = useRef<HTMLDivElement>(null);
+  const upload = () =>
+    open({
+      type: "upload",
+      onSaved: () => {
+        // Show the batch even if it belongs to an older day or another filter.
+        setFilter("전체");
+        setOrder("등록순");
+        setLimit(pageSize);
+        window.scrollTo(0, 0);
+      },
+    });
+  const positions = useRef(new Map<string, { x: number; y: number }>());
+  const previousCount = useRef(records.length);
+  useLayoutEffect(() => {
+    if (
+      !root.current ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    )
+      return;
+    // Read geometry first, then animate only tiles near the viewport.
+    const before = positions.current;
+    const next = new Map<string, { x: number; y: number }>();
+    const moved: { el: HTMLElement; x: number; y: number }[] = [];
+    const deleting = records.length < previousCount.current;
+    for (const el of root.current.querySelectorAll<HTMLElement>(
+      "[data-media]",
+    )) {
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom < -120 || rect.top > window.innerHeight + 120) continue;
+      const id = el.dataset.media!;
+      const x = rect.left,
+        y = rect.top + window.scrollY;
+      next.set(id, { x, y });
+      const old = before.get(id);
+      if (
+        deleting &&
+        old &&
+        Math.abs(old.y - y) < rect.height * 2 &&
+        (old.x !== x || old.y !== y)
+      )
+        moved.push({ el, x: old.x - x, y: old.y - y });
+    }
+    positions.current = next;
+    previousCount.current = records.length;
+    for (const { el, x, y } of moved)
+      el.animate?.(
+        [
+          { transform: "translate(" + x + "px," + y + "px)" },
+          { transform: "translate(0,0)" },
+        ],
+        { duration: 200, easing: "ease-out" },
+      );
+  }, [shown, records.length, !!selection]);
+  const reset = () => {
+    setSelection(null);
+    setConfirm(false);
+  };
+  const readable = space.mediaLoaded;
+  function toggle(id: string) {
+    setSelection((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   }
   return (
-    <>
-      <PageHead title="커플 앨범">
-        <button className="primary" onClick={() => open({ type: "upload" })}>
-          <Icon name="plus" size={16} /> 올리기
-        </button>
-      </PageHead>
-      <div className="seg">
-        {["날짜별", "데이트별", "인생네컷"].map((t) => (
-          <button
-            key={t}
-            aria-pressed={mode === t}
-            onClick={() => {
-              setMode(t);
-              setLimit(24);
-            }}
-          >
-            {t}
-          </button>
-        ))}
-      </div>
-      {!records.length && (
-        <Empty
-          icon="album"
-          title={
-            mode === "인생네컷"
-              ? "둘의 네컷 사진을 모아 봐요"
-              : "함께 찍은 첫 사진을 올려요"
-          }
-          action={
-            <button
-              className="secondary"
-              onClick={() => open({ type: "upload" })}
-            >
-              사진·영상 올리기
-            </button>
-          }
-        />
-      )}
-      {Array.from(groups).map(([key, items]) => {
-        const plan = space.plans.find((p) => p.id === key);
-        return (
-          <Section
-            key={key}
-            title={
-              mode === "데이트별"
-                ? plan?.title || "연결할 데이트 선택 전"
-                : pretty(key, true)
-            }
-            action={
-              plan && (
+    <div className={styles.album} ref={root}>
+      <div className={styles.sticky}>
+        <div className={styles.main}>
+          <div className={styles.title}>
+            <h1>{heading}</h1>
+            <p>
+              {selection
+                ? "내 추억 " + accessible.length + "개"
+                : readable
+                  ? "사진 " +
+                    (space.media.length - movies) +
+                    "장 · 동영상 " +
+                    movies +
+                    "개"
+                  : "불러오는 중…"}
+            </p>
+          </div>
+          {selection ? (
+            <>
+              <button className="link" onClick={reset}>
+                취소
+              </button>
+              <button
+                className={styles.remove}
+                disabled={!chosen.length}
+                onClick={() => setConfirm(true)}
+              >
+                <Icon name="trash" size={17} /> 삭제
+              </button>
+            </>
+          ) : (
+            <>
+              {!!records.length && readable && (
                 <button
                   className="link"
-                  onClick={() => open({ type: "detail", id: plan.id })}
+                  onClick={() => setSelection(new Set())}
                 >
-                  데이트 보기
+                  선택
                 </button>
-              )
-            }
-          >
-            <div className="media-grid">
-              {items.map((m) => (
-                <figure key={m.id}>
-                  <SignedMedia
-                    onOpen={() => open({ type: "media", media: m })}
-                    path={m.path}
-                    mime={m.mime}
-                    alt={m.caption || "둘의 사진"}
-                  />
-                  <figcaption>
-                    <button onClick={() => open({ type: "media", media: m })}>
-                      {m.fourcut && <Icon name="album" size={14} />}{" "}
-                      {m.caption ||
-                        (m.fourcut
-                          ? "인생네컷"
-                          : m.mime.startsWith("video")
-                            ? "영상 상세"
-                            : "사진 상세")}{" "}
-                      <Icon name="right" size={14} />
-                    </button>
-                  </figcaption>
-                </figure>
-              ))}
-            </div>
-          </Section>
-        );
-      })}
+              )}
+              <button className={"primary " + styles.add} onClick={upload}>
+                <Icon name="plus" size={18} /> 사진·영상 추가
+              </button>
+            </>
+          )}
+        </div>
+        {selection && (
+          <div className={styles.select}>
+            <button
+              className="link"
+              disabled={!accessible.length}
+              onClick={() =>
+                setSelection(new Set(all ? [] : accessible.map((m) => m.id)))
+              }
+            >
+              <Icon name="check" size={15} /> {all ? "선택 해제" : "전체 선택"}
+            </button>
+            <span>직접 올린 항목만 삭제할 수 있어요</span>
+          </div>
+        )}
+      </div>
+      {!selection && (
+        <div role="group" aria-label="앨범 분류" className={styles.filters}>
+          {albums.map((name) => (
+            <button
+              key={name}
+              aria-pressed={name === filter}
+              onClick={() => {
+                setFilter(name);
+                setLimit(pageSize);
+              }}
+            >
+              {name === "즐겨찾기" && <Icon name="heart" size={15} />}
+              {name}
+            </button>
+          ))}
+        </div>
+      )}
+      {!selection && !!space.media.length && readable && (
+        <div className={styles.order}>
+          <span>
+            {filter} <b>{records.length}</b>
+          </span>
+          <label>
+            <Icon name="sort" size={16} />
+            <select
+              aria-label="앨범 정렬"
+              value={order}
+              onChange={(e) => {
+                setOrder(e.target.value as Order);
+                setLimit(pageSize);
+              }}
+            >
+              <option>최신순</option>
+              <option>오래된 순</option>
+              <option value="등록순">최근 등록순</option>
+            </select>
+          </label>
+        </div>
+      )}
+      {legacy.busy && (
+        <small className={styles.status} role="status">
+          이전 추억의 미리보기를 만들고 있어요…
+        </small>
+      )}
+      {!legacy.busy && legacy.failed > 0 && (
+        <div className={styles.status}>
+          미리보기 {legacy.failed}개를 만들지 못했어요.
+          <button className="link" onClick={legacy.retry}>
+            다시 시도
+          </button>
+        </div>
+      )}
+      {readable && !records.length && (
+        <Empty
+          icon={filter === "즐겨찾기" ? "heart" : "album"}
+          title={
+            !space.media.length
+              ? "첫 추억을 남겨 볼까요?"
+              : filter === "즐겨찾기"
+                ? "마음에 드는 추억에 하트를 눌러 보세요"
+                : filter === "인생네컷"
+                  ? "사진 정보에서 인생네컷을 선택해 보세요"
+                  : filter + "이 아직 없어요"
+          }
+          action={
+            filter === "즐겨찾기" && !!space.media.length ? (
+              <button className="secondary" onClick={() => setFilter("전체")}>
+                전체 보기
+              </button>
+            ) : (
+              <button className="secondary" onClick={upload}>
+                사진·영상 추가
+              </button>
+            )
+          }
+        />
+      )}
+      {readable &&
+        Array.from(groups).map(([key, list]) => {
+          if (!visible.has(list[0].id)) return null;
+          const plan =
+            filter === "데이트별"
+              ? space.plans.find((p) => p.id === key)
+              : null;
+          return (
+            <section key={key} className={styles.group}>
+              <div className={styles.groupHead}>
+                <h2>
+                  {filter === "데이트별"
+                    ? (plan?.title ?? "데이트 미연결")
+                    : pretty(key, true)}
+                </h2>
+                <small>{list.length}개</small>
+                {plan && !selection && (
+                  <button
+                    className="link"
+                    onClick={() => open({ type: "detail", id: plan.id })}
+                  >
+                    데이트 보기 <Icon name="right" size={14} />
+                  </button>
+                )}
+              </div>
+              <div className={styles.grid}>
+                {list
+                  .filter((m) => visible.has(m.id))
+                  .map((m) => (
+                    <MediaTile
+                      key={m.id}
+                      item={m}
+                      open={() =>
+                        open({
+                          type: "media",
+                          media: m,
+                          ids: records.map((r) => r.id),
+                        })
+                      }
+                      selecting={!!selection}
+                      selected={selection?.has(m.id)}
+                      locked={!canRemove(m, uid, space.couple.cover_path)}
+                      select={() => toggle(m.id)}
+                      hold={() => setSelection(new Set([m.id]))}
+                    />
+                  ))}
+              </div>
+            </section>
+          );
+        })}
       {records.length > limit && (
-        <button className="secondary wide" onClick={() => setLimit(limit + 24)}>
-          더 보기
+        <button
+          className="secondary wide"
+          onClick={() => setLimit((v) => v + pageSize)}
+        >
+          더 보기 · {records.length - limit}개 남음
         </button>
       )}
-    </>
-  );
-}
-function DateOptions({ plans }: { plans: Plan[] }) {
-  return (
-    <>
-      <option value="">연결하지 않음</option>
-      {plans
-        .filter((p) => p.kind === "date" && p.start_day)
-        .sort((a, b) => b.start_day!.localeCompare(a.start_day!))
-        .map((p) => (
-          <option value={p.id} key={p.id}>
-            {p.title} · {p.start_day}
-          </option>
-        ))}
-    </>
-  );
-}
-export function Upload({ plan }: { plan?: Plan }) {
-  const { space, uid, today, open, refresh, notify } = useRoom(),
-    a = useAction();
-  const [files, setFiles] = useState<File[]>([]),
-    [day, setDay] = useState(plan?.start_day || today),
-    [link, setLink] = useState(plan?.id || ""),
-    [progress, setProgress] = useState("");
-  const [individualDays, setIndividualDays] = useState(true);
-  const uploadIds = useRef(new WeakMap<File, string>());
-  function close() {
-    if (!a.busy) open(plan ? { type: "detail", id: plan.id } : null);
-  }
-  function save(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    void a.run(async () => {
-      if (!files.length) throw new Error("먼저 올릴 파일을 골라 주세요.");
-      let done = 0;
-      try {
-        for (const file of files) {
-          setProgress(done + 1 + " / " + files.length + " 올리는 중");
-          const id = uploadIds.current.get(file) ?? crypto.randomUUID();
-          uploadIds.current.set(file, id);
-          const uploaded = await uploadFile(file, space.couple.id, uid, id);
-          const result = await db()
-            .from("media")
-            .insert({
-              id,
-              couple_id: space.couple.id,
-              ...uploaded,
-              day:
-                !plan &&
-                individualDays &&
-                f.has("individual") &&
-                file.lastModified
-                  ? koreaDay(new Date(file.lastModified))
-                  : day,
-              plan_id: link || null,
-              fourcut: f.has("strip"),
-              caption: String(f.get("caption") || "").trim(),
-            });
-          if (result.error?.code === "23505") {
-            const saved = check(
-              await db()
-                .from("media")
-                .select("path")
-                .eq("id", id)
-                .maybeSingle(),
-            );
-            if (saved?.path !== uploaded.path)
-              throw new Error("파일 등록 상태를 확인하고 다시 시도해 주세요.");
-          } else if (result.error) {
-            if (result.status >= 400 && result.status < 500)
-              await bucket().remove([uploaded.path]);
-            check(result);
-          }
-          done++;
-          setFiles(files.slice(done));
-          if (
-            f.has("individual") &&
-            files.length - done === 1 &&
-            files[done].lastModified
-          ) {
-            setDay(koreaDay(new Date(files[done].lastModified)));
-          }
-        }
-        await refresh();
-        notify(done + "개를 앨범에 저장했어요.");
-        open(plan ? { type: "detail", id: plan.id } : null);
-      } catch (err) {
-        if (done) await refresh().catch(() => {});
-        throw new Error((done ? done + "개 저장 완료. " : "") + message(err));
-      } finally {
-        setProgress("");
-      }
-    });
-  }
-  return (
-    <Dialog title="사진·영상 올리기" onClose={close}>
-      <form className="stack" onSubmit={save}>
-        <Field label="사진 또는 동영상">
-          <input
-            type="file"
-            accept="image/*,video/*"
-            multiple
-            disabled={a.busy}
-            onChange={(e) => {
-              const list = Array.from(e.target.files || []);
-              setFiles(list);
-              if (!plan && list[0]?.lastModified)
-                setDay(koreaDay(new Date(list[0].lastModified)));
-            }}
-          />
-        </Field>
-        <small className="muted">
-          {files.length ? files.length + "개 선택 · " : ""}파일당 최대 50MB
-        </small>
-        {!plan && files.length > 1 && (
-          <label className="check">
-            <input
-              type="checkbox"
-              name="individual"
-              checked={individualDays}
-              onChange={(e) => setIndividualDays(e.target.checked)}
-            />
-            각 파일의 날짜로 정리
-          </label>
-        )}
-        <Field label="앨범 날짜">
-          <input
-            type="date"
-            required
-            value={day}
-            disabled={!plan && files.length > 1 && individualDays}
-            onChange={(e) => setDay(e.target.value)}
-          />
-        </Field>
-        <Field label="연결할 데이트">
-          <select value={link} onChange={(e) => setLink(e.target.value)}>
-            <DateOptions plans={space.plans} />
-          </select>
-        </Field>
-        <label className="check">
-          <input type="checkbox" name="strip" />
-          인생네컷 모음에도 담기
-        </label>
-        <Field label="사진 설명">
-          <input
-            maxLength={160}
-            name="caption"
-            placeholder="이 순간을 한마디로"
-          />
-        </Field>
-        <Notice text={a.error} />
-        <button className="primary" disabled={a.busy || !files.length}>
-          {progress || "앨범에 저장"}
-        </button>
-      </form>
-    </Dialog>
-  );
-}
-export function MediaDetail({ media }: { media: Media }) {
-  const { space, open, refresh, notify } = useRoom();
-  const m = space.media.find((x) => x.id === media.id) ?? media,
-    a = useAction();
-  const plan = space.plans.find((p) => p.id === m.plan_id);
-  function edit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    void a.run(async () => {
-      check(
-        await db()
-          .from("media")
-          .update({
-            day: f.get("day"),
-            caption: String(f.get("caption") || "").trim(),
-            plan_id: f.get("plan") || null,
-            fourcut: f.has("strip"),
-          })
-          .eq("id", m.id)
-          .select("id")
-          .single(),
-      );
-      await refresh();
-      notify("앨범 정보를 저장했어요.");
-      open(null);
-    });
-  }
-  return (
-    <Dialog
-      title={m.caption || "추억 상세"}
-      onClose={() => {
-        if (!a.busy) open(null);
-      }}
-    >
-      <div className="stack">
-        <SignedMedia
-          className="full-media"
-          path={m.path}
-          mime={m.mime}
-          alt={m.caption || "우리의 사진"}
+      {confirm && (
+        <DeleteMedia
+          items={chosen}
+          onCancel={() => setConfirm(false)}
+          onDone={reset}
         />
-        {plan && (
-          <button
-            className="invite-banner"
-            onClick={() => open({ type: "detail", id: plan.id })}
-          >
-            <span>
-              <Icon name="date" />
-              {plan.title} · 두 사람의 소감
-            </span>
-            <Icon name="right" />
-          </button>
-        )}
-        <form className="stack" onSubmit={edit}>
-          <Field label="앨범 날짜">
-            <input type="date" name="day" defaultValue={m.day} required />
-          </Field>
-          <Field label="연결할 데이트">
-            <select name="plan" defaultValue={m.plan_id || ""}>
-              <DateOptions plans={space.plans} />
-            </select>
-          </Field>
-          <Field label="설명">
-            <input name="caption" defaultValue={m.caption} maxLength={160} />
-          </Field>
-          <label className="check">
-            <input type="checkbox" name="strip" defaultChecked={m.fourcut} />
-            인생네컷
-          </label>
-          <Notice text={a.error} />
-          <button className="primary" disabled={a.busy}>
-            변경사항 저장
-          </button>
-        </form>
-      </div>
-    </Dialog>
+      )}
+    </div>
   );
 }

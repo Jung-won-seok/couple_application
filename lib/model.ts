@@ -31,6 +31,7 @@ export type Plan = {
 export type Couple = {
   id: string;
   revision: number;
+  media_revision: number;
   start_day: string;
   cover_path: string | null;
 };
@@ -44,6 +45,13 @@ export type Member = {
 export type Media = {
   id: string;
   couple_id: string;
+  author_id: string;
+  thumbnail_path: string | null;
+  duration: number | null;
+  width: number | null;
+  height: number | null;
+  file_size: number | null;
+  favorite: boolean;
   plan_id: string | null;
   path: string;
   mime: string;
@@ -88,6 +96,7 @@ export type Answer = {
 };
 export type Space = {
   couple: Couple;
+  mediaLoaded: boolean;
   members: Member[];
   plans: Plan[];
   media: Media[];

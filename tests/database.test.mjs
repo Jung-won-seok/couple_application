@@ -47,6 +47,255 @@ async function database(t) {
   return { db, q, as, migrate, upgrade, setup };
 }
 
+async function albumDatabase(t) {
+  const env = await database(t);
+  const { q, as, migrate, upgrade, setup } = env;
+  await upgrade();
+  await migrate("20261214031718_welcome.sql");
+  await migrate("20261214061605_login_attempts.sql");
+  const room = await setup();
+  await as(A);
+  const put = (path) =>
+    q("insert into storage.objects(bucket_id,name) values ('saitnal-media',$1)", [path]);
+  const remove = (path) =>
+    q("delete from storage.objects where bucket_id='saitnal-media' and name=$1 returning name", [path]);
+  const album = () => migrate("20261214080000_album.sql");
+  return { ...env, room, put, remove, album };
+}
+
+test("기존 영상과 작성자 보존, 썸네일 생성권 만료 및 중복 방지, 공동 즐겨찾기", async (t) => {
+  const { db, q, as, room, put, remove, album } = await albumDatabase(t);
+  const path = `${room}/${A}/legacy clip.mov`;
+  await put(path);
+  const [before] = await q(
+    `insert into media(couple_id,path,mime,day,caption)
+     values($1,$2,'video/quicktime','2026-11-27','기존 영상') returning *`,
+    [room, path],
+  );
+  const { id } = before;
+  const thumb = `${room}/${A}/${id}.thumb.jpg`;
+  await album();
+  await as(B);
+  assert.deepEqual(await q("select * from media"), [
+    { ...before, favorite: false, width: null, height: null, file_size: null, thumbnail_path: null, duration: null },
+  ]);
+  const claim = async () =>
+    (await q("select public.claim_media_thumbnail($1) token", [id]))[0].token;
+  const release = async (token) =>
+    (await q("select public.release_media_thumbnail($1,$2) released", [id, token]))[0].released;
+  const revision = async () => (await q("select revision from couples"))[0].revision;
+  const attach = (target) => q(
+    "update media set thumbnail_path=$2, duration=1.75, width=1080, height=1920, file_size=4567 where id=$1",
+    [id, target],
+  );
+  assert.equal(await claim(), null);
+  await assert.rejects(put(thumb));
+  await assert.rejects(attach(thumb));
+  const initial = await revision();
+  await q("update media set favorite=true where id=$1", [id]);
+  await as(A);
+  const favorited = await revision();
+  assert.ok(favorited > initial);
+  const first = await claim();
+  assert.ok(first);
+  assert.equal(await claim(), null);
+  assert.equal(await release(C), false);
+  await as(B);
+  assert.equal(await release(first), false);
+  await assert.rejects(q("select * from saitnal_private.thumbnail_leases"));
+  await as(A);
+  assert.equal(await release(first), true);
+  const second = await claim();
+  await db.exec("reset role; update saitnal_private.thumbnail_leases set expires_at=now()-interval '1 second'");
+  await as(A);
+  const third = await claim();
+  assert.ok(second && third && second !== third);
+  assert.equal(await release(second), false);
+  assert.equal(await revision(), favorited);
+  await assert.rejects(attach(thumb)); // Thumbnail has not been stored yet.
+  await put(thumb);
+  await assert.rejects(attach(path));
+  await attach(thumb);
+  assert.equal(await release(third), false);
+  assert.equal(await claim(), null);
+  assert.ok((await revision()) > favorited);
+  await assert.rejects(q("update media set thumbnail_path=null"));
+  await assert.rejects(q("update media set path=$1", [thumb]));
+  assert.deepEqual(await remove(path), []);
+  assert.deepEqual(await remove(thumb), []);
+  await as(B);
+  await assert.rejects(q("update media set duration=90"));
+  assert.deepEqual(await q("select path,author_id,thumbnail_path,favorite,duration::text from media"), [
+    { path, author_id: A, thumbnail_path: thumb, favorite: true, duration: "1.75" },
+  ]);
+  await as(C);
+  assert.deepEqual(await q("select * from media"), []);
+  assert.deepEqual(await q("select * from storage.objects"), []);
+  assert.equal(await claim(), null);
+  await db.exec("reset role; set role anon");
+  await assert.rejects(claim());
+  await assert.rejects(q("select * from media_cleanup"));
+  await assert.rejects(q("delete from media"));
+});
+
+test("작성자만 일괄 삭제, 원본과 썸네일 정리 실패 후 재시도, 데이트와 소감 보존", async (t) => {
+  const { q, as, room, put, remove, album } = await albumDatabase(t);
+  await album();
+  const [{ id: plan }] = await q(
+    "insert into plans(couple_id,kind,title) values($1,'date','산책') returning id", [room],
+  );
+  await q("insert into moments(couple_id,plan_id,body) values($1,$2,'기억')", [room, plan]);
+  const add = async (uid, video) => {
+    await as(uid);
+    const id = crypto.randomUUID();
+    const path = `${room}/${uid}/${id}.${video ? "mp4" : "jpg"}`;
+    const thumb = `${room}/${uid}/${id}.thumb.jpg`;
+    await assert.rejects(put(thumb));
+    await put(path);
+    await put(thumb);
+    await q(
+      `insert into media(id,couple_id,path,mime,day,plan_id,fourcut,favorite,thumbnail_path)
+       values($1,$2,$3,$4,current_date,$5,true,true,$6)`,
+      [id, room, path, video ? "video/mp4" : "image/jpeg", plan, thumb],
+    );
+    return { id, path, thumb };
+  };
+  const video = await add(A, true);
+  const photo = await add(A, false);
+  const peer = await add(B, false);
+  const del = () =>
+    q("delete from media where id in ($1,$2,$3) returning id", [video.id, photo.id, peer.id]);
+  const pending = () => q("select id,path,thumbnail_path from media_cleanup");
+  const ack = () => q("delete from media_cleanup returning id");
+  await assert.rejects(q(
+    "insert into media_cleanup(id,couple_id,author_id,path) values($1,$2,$3,$4)",
+    [video.id, room, B, video.path],
+  ));
+  assert.deepEqual(await q("delete from media where id=$1 returning id", [video.id]), []);
+  assert.deepEqual(await remove(video.path), []);
+  await as(C);
+  assert.deepEqual(await del(), []);
+  await as(A);
+  assert.deepEqual(await remove(video.path), []);
+  assert.deepEqual(await remove(video.thumb), []);
+  await assert.rejects(q(
+    "insert into media(couple_id,path,mime,day) values($1,$2,'image/jpeg',current_date)", [room, video.thumb],
+  ));
+  const cover = (value) => q("update couples set cover_path=$1", [value]);
+  await cover(photo.path);
+  await assert.rejects(del(), /프로필/);
+  assert.equal((await q("select * from media")).length, 3);
+  assert.deepEqual(await pending(), []);
+  await cover(null);
+  const [{ revision, media_revision }] = await q("select revision,media_revision from couples");
+  assert.equal(media_revision, 3);
+  await assert.rejects(q("update couples set media_revision=0"));
+  assert.deepEqual((await del()).map((x) => x.id).sort(), [video.id, photo.id].sort());
+  assert.deepEqual(await del(), []);
+  assert.equal((await pending()).length, 2);
+  assert.deepEqual(await ack(), []);
+  await assert.rejects(cover(photo.path));
+  await as(B);
+  assert.deepEqual(await pending(), []);
+  assert.deepEqual(await ack(), []);
+  assert.deepEqual(await remove(video.thumb), []);
+  assert.deepEqual(await q("select id from media"), [{ id: peer.id }]);
+  assert.deepEqual(await q("select revision,media_revision from couples"), [
+    { revision: revision + 1, media_revision: media_revision + 1 },
+  ]);
+  await q("update plans set memo='산책 준비' where id=$1", [plan]);
+  assert.deepEqual(await q("select media_revision from couples"), [{ media_revision: media_revision + 1 }]);
+  assert.deepEqual(await q("select id from plans"), [{ id: plan }]);
+  assert.deepEqual(await q("select body from moments"), [{ body: "기억" }]);
+  await as(A);
+  await remove(photo.path);
+  await remove(photo.thumb);
+  await remove(video.path);
+  assert.deepEqual(await ack(), [{ id: photo.id }]);
+  assert.deepEqual(await pending(), [{ id: video.id, path: video.path, thumbnail_path: video.thumb }]);
+  await assert.rejects(put(video.path)); // Can't revive an item with unfinished cleanup.
+  assert.deepEqual(await remove(video.path), []);
+  await remove(video.thumb);
+  assert.deepEqual(await ack(), [{ id: video.id }]);
+  await assert.rejects(put(video.thumb)); // A late thumbnail job cannot recreate a deleted file.
+  const files = await q("select name from storage.objects");
+  assert.deepEqual(files.map((x) => x.name).sort(), [peer.thumb, peer.path].sort());
+});
+
+test("중단된 등록은 자기 경로만 정리하고 다른 파일과 프로필을 보호한다", async (t) => {
+  const { q, as, room, put, remove, album } = await albumDatabase(t);
+  await album();
+  const id = crypto.randomUUID();
+  const path = `${room}/${A}/${id}.heic`;
+  const thumb = `${room}/${A}/${id}.thumb.jpg`;
+  const abandon = async (file = path) =>
+    (await q("select public.queue_abandoned_upload($1,$2) ok", [id, file]))[0].ok;
+  await put(path);
+  await as(B);
+  assert.equal(await abandon(), false);
+  await as(C);
+  assert.equal(await abandon(), false);
+  await as(A);
+  assert.equal(await abandon(`${room}/${A}/../${id}.heic`), false);
+  assert.equal(await abandon(thumb), false);
+  await q("update couples set cover_path=$1", [path]);
+  assert.equal(await abandon(), false);
+  assert.deepEqual(await remove(path), []);
+  await q("update couples set cover_path=null");
+  assert.equal(await abandon(), true);
+  assert.equal(await abandon(), true);
+  const register = () =>
+    q("insert into media(id,couple_id,path,mime,day) values($1,$2,$3,'image/heic',current_date)", [id, room, path]);
+  await assert.rejects(register());
+  await assert.rejects(put(thumb));
+  await remove(path);
+  assert.deepEqual(await q("delete from media_cleanup returning id"), [{ id }]);
+  await assert.rejects(register());
+  await put(path);
+  await register();
+  assert.equal(await abandon(), false);
+  await put(thumb);
+  await q("delete from media where id=$1", [id]);
+  assert.deepEqual(await q("select path,thumbnail_path from media_cleanup"), [{ path, thumbnail_path: thumb }]);
+});
+
+test("사진 1,000개와 영상 100개의 최근 추억, 페이지 경계 및 일괄 삭제 동기화", async (t) => {
+  const { q, as, room, album } = await albumDatabase(t);
+  await album();
+  const prefix = `${room}/${A}/`;
+  await q(
+    `insert into storage.objects(bucket_id,name)
+     select 'saitnal-media',$1 || i::text || case when i<=1000 then '.jpg' else '.mp4' end
+     from generate_series(1,1100) i`, [prefix],
+  );
+  await q(
+    `insert into media(couple_id,path,mime,day,created_at)
+     select $1,name,case when name like '%.jpg' then 'image/jpeg' else 'video/mp4' end,
+       current_date,now() + split_part(split_part(name,'/',3),'.',1)::int * interval '1 second'
+     from storage.objects where bucket_id='saitnal-media'`, [room],
+  );
+  await as(B);
+  const recent = () => q(
+    "select path from media where couple_id=$1 order by created_at desc,id limit 4", [room],
+  );
+  const videos = (numbers) => numbers.map((i) => ({ path: prefix + i + ".mp4" }));
+  assert.deepEqual(await recent(), videos([1100, 1099, 1098, 1097]));
+  const ids = new Set();
+  for (let offset = 0; offset < 1100; offset += 300) {
+    const rows = await q(
+      "select id from media where couple_id=$1 order by id limit 300 offset $2", [room, offset],
+    );
+    for (const row of rows) ids.add(row.id);
+  }
+  assert.equal(ids.size, 1100);
+  await as(A);
+  await q("delete from media where id in (select id from media order by created_at desc limit 40)");
+  assert.equal((await q("select count(*)::int n from media_cleanup"))[0].n, 40);
+  await as(B);
+  assert.deepEqual(await q("select media_revision from couples"), [{ media_revision: 2 }]);
+  assert.deepEqual(await recent(), videos([1060, 1059, 1058, 1057]));
+});
+
 test("로그인 제한은 서버만 초기화하고, 아이디별로 15분에 다섯 번 적용된다", async (t) => {
   const { db, q } = await database(t);
   await db.exec(await readFile(new URL("../supabase/migrations/20261214061605_login_attempts.sql", import.meta.url), "utf8"));

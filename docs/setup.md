@@ -15,6 +15,9 @@
 | 2 | [20261214031210_private_pair.sql](../supabase/migrations/20261214031210_private_pair.sql) | 초대 코드와 관련 함수 제거, 생일 추가, 두 UID와 공간 연결을 위한 관리 함수 |
 | 3 | [20261214031718_welcome.sql](../supabase/migrations/20261214031718_welcome.sql) | Realtime 채널 권한, 한국 날짜 기준 계정별 마지막 축하 모션 기록 |
 | 4 | [20261214061605_login_attempts.sql](../supabase/migrations/20261214061605_login_attempts.sql) | 아이디별 로그인 시도 제한과 관리자용 초기화 함수 |
+| 5 | [20261214080000_album.sql](../supabase/migrations/20261214080000_album.sql) | 앨범 즐겨찾기와 썸네일, 작성자 삭제 권한, 파일 정리 대기열, 변경 번호 |
+
+기존 서비스의 경우 5번 적용 전에 [앨범 데이터 보존과 복구 절차](album-db.md)를 확인합니다. SQL은 기존 원본을 변경하거나 이전 동영상을 변환하지 않습니다. 새 앱을 연결하면 작성자가 앨범을 열 때 누락된 미리보기 생성을 시작하므로 테스트에서는 운영 프로젝트를 연결하지 마세요.
 
 ## 2. 환경변수
 

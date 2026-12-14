@@ -1,7 +1,13 @@
 "use client";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { bucket, check, message } from "../lib/db";
+import { message } from "../lib/db";
+import { useSignedUrl } from "./useSignedUrl";
 export const paths = {
+  trash:
+    "M3 6h18M10 10v7m4-7v7M5 6l1.2 14a1 1 0 0 0 1 1h9.6a1 1 0 0 0 1-1L19 6M9 6V3h6v3",
+  check: "M5 12l4.5 4.5L19 7",
+  sort: "M7 20V4M3 8l4-4 4 4M17 4v16m-4-4 4 4 4-4",
+  play: "M6 4l13 8-13 8z",
   home: "M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10",
   calendar: "M4 6h16v15H4zM8 3v6m8-6v6M4 11h16",
   date: "M12 21s8-6.1 8-12a8 8 0 0 0-16 0c0 5.9 8 12 8 12z M14.5 9a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0",
@@ -99,12 +105,25 @@ export function Dialog({
   title,
   onClose,
   children,
+  confirmDiscard,
+  dirty,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
+  confirmDiscard?: boolean;
+  dirty?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const changed = useRef(false);
+  function close() {
+    if (
+      (dirty || (confirmDiscard && changed.current)) &&
+      !window.confirm("저장하지 않은 내용이 있어요. 작성 중인 내용을 버릴까요?")
+    )
+      return;
+    onClose();
+  }
   useEffect(() => {
     const el = ref.current;
     const previous = document.activeElement;
@@ -114,15 +133,19 @@ export function Dialog({
     return () => {
       el?.close();
       document.body.style.overflow = old;
-      if (previous instanceof HTMLElement) previous.focus();
+      if (previous instanceof HTMLElement)
+        previous.focus({ preventScroll: true });
     };
   }, []);
   return (
     <dialog
       ref={ref}
+      onChangeCapture={() => {
+        changed.current = true;
+      }}
       onCancel={(e) => {
         e.preventDefault();
-        onClose();
+        close();
       }}
       aria-label={title}
       className="dialog"
@@ -132,7 +155,7 @@ export function Dialog({
         <button
           type="button"
           className="icon-btn"
-          onClick={onClose}
+          onClick={close}
           aria-label="닫기"
         >
           <Icon name="close" />
@@ -185,90 +208,43 @@ export function Notice({ text }: { text: string }) {
 }
 export function SignedMedia({
   path,
-  mime,
   alt,
   className = "",
-  onOpen,
 }: {
   path: string;
-  mime: string;
   alt: string;
   className?: string;
-  onOpen?: () => void;
+  mime: string;
 }) {
-  const [url, setUrl] = useState(""),
-    [error, setError] = useState(false),
-    [attempt, retry] = useState(0);
-  useEffect(() => {
-    let active = true;
-    setUrl("");
-    setError(false);
-    const sign = async () => {
-      try {
-        const data = check(await bucket().createSignedUrl(path, 3600));
-        if (!data) throw new Error("미디어 링크를 열 수 없어요.");
-        if (active) {
-          setUrl(data.signedUrl);
-          setError(false);
-        }
-      } catch {
-        if (active) setError(true);
-      }
-    };
-    void sign();
-    const timer = setInterval(sign, 50 * 60 * 1000);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [path, attempt]);
-  if (error)
+  const { url, failed, retry } = useSignedUrl(path);
+  const [broken, setBroken] = useState("");
+  if (failed || broken === url)
     return (
       <button
         type="button"
         className="media-fallback"
-        onClick={() => retry((n) => n + 1)}
+        onClick={() => {
+          setBroken("");
+          retry();
+        }}
       >
-        미디어 다시 열기
+        사진 다시 열기
       </button>
     );
   if (!url)
     return (
       <span
         className={"media-loading " + className}
-        aria-label="미디어 불러오는 중"
+        aria-label="사진 불러오는 중"
       />
     );
-  if (mime.startsWith("video/"))
-    return (
-      <video
-        controls
-        playsInline
-        preload="metadata"
-        className={className}
-        src={url}
-        aria-label={alt}
-      />
-    );
-  const photo = (
+  return (
     <img
-      className={className}
       src={url}
-      loading="lazy"
       alt={alt}
-      onError={() => setError(true)}
+      className={className}
+      loading="lazy"
+      onError={() => setBroken(url)}
     />
-  );
-  return onOpen ? (
-    <button
-      type="button"
-      className="photo-open"
-      aria-label={alt + " 크게 보기"}
-      onClick={onOpen}
-    >
-      {photo}
-    </button>
-  ) : (
-    photo
   );
 }

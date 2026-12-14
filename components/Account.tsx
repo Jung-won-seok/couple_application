@@ -162,7 +162,7 @@ export function Gate() {
               aria-describedby="pin-format"
               aria-invalid={feedback === "invalid"}
               type={visible ? "text" : "password"}
-              placeholder="숫자 4자리 비밀번호"
+              placeholder={person ? "숫자 4자리 비밀번호" : "캐릭터를 골라 주세요"}
               inputMode="numeric"
               enterKeyHint="go"
               pattern="[0-9]{4}"
@@ -247,6 +247,7 @@ export function Settings() {
   const { space, uid, open, refresh, today, notify } = useRoom();
   const a = useAction();
   const me = space.members.find((m) => m.user_id === uid)!;
+  const [dirty, setDirty] = useState(false);
   // A refresh while the form is open shouldn't make an untouched field
   // look like a local edit that overwrites the other device's change.
   const [initial] = useState({
@@ -258,6 +259,8 @@ export function Settings() {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     void a.run(async () => {
+      const nick = String(f.get("nick")).trim();
+      if (!nick) throw new Error("내 닉네임을 입력해 주세요.");
       const file = f.get("photo") as File;
       let photo: string | null = null;
       if (file?.size) {
@@ -270,7 +273,6 @@ export function Settings() {
       }
       const since = String(f.get("since"));
       const birthday = String(f.get("birthday")) || null;
-      const nick = String(f.get("nick")).trim();
       const change = await db().rpc("save_profile", {
         nick: nick === initial.nick ? me.nickname : nick,
         since_day: since === initial.since ? null : since,
@@ -290,12 +292,17 @@ export function Settings() {
   }
   return (
     <Dialog
+      dirty={dirty}
       title="커플 프로필"
       onClose={() => {
         if (!a.busy) open(null);
       }}
     >
-      <form onSubmit={submit} className="stack">
+      <form onSubmit={submit} className="stack" onChange={() => setDirty(true)}>
+        <div className={styles.identity}>
+          <Icon name="us" size={18} />
+          <span>로그인 계정 <strong>{me.slot === 1 ? loginIds.won : loginIds.yana}</strong></span>
+        </div>
         {space.couple.cover_path && (
           <SignedMedia
             className="cover-preview"
@@ -312,7 +319,7 @@ export function Settings() {
             defaultValue={initial.nick}
           />
         </Field>
-        <Field label="내 생일">
+        <Field label="내 생일 (선택)">
           <input
             type="date"
             name="birthday"
@@ -321,7 +328,7 @@ export function Settings() {
             defaultValue={initial.birthday ?? ""}
           />
         </Field>
-        <Field label="사귀기 시작한 날">
+        <Field label="사귀기 시작한 날 · 둘이 함께 사용">
           <input
             type="date"
             name="since"
@@ -330,18 +337,21 @@ export function Settings() {
             defaultValue={initial.since}
           />
         </Field>
-        <Field label="커플 사진">
+        <Field label="커플 사진 (선택)">
           <input type="file" accept="image/*" name="photo" />
         </Field>
         <Notice text={a.error} />
-        <button className="primary" disabled={a.busy}>
-          프로필 저장
+        <button className="primary" disabled={a.busy || !dirty}>
+          {a.busy ? "처리 중…" : "프로필 저장"}
         </button>
         <button
           type="button"
           className="link"
           disabled={a.busy}
-          onClick={() => void a.run(signOut)}
+          onClick={() => {
+            if (!dirty || window.confirm("프로필 변경을 저장하지 않고 로그아웃할까요?"))
+              void a.run(signOut);
+          }}
         >
           로그아웃
         </button>

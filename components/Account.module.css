@@ -326,6 +326,27 @@
   font-size: 15px;
 }
 
+.password input:disabled {
+  opacity: 1;
+  -webkit-text-fill-color: #6b6687;
+}
+
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #524b88;
+  border-radius: 14px;
+  padding: 10px 14px;
+  background: linear-gradient(114deg, #eaf4ff, #f3edff);
+  font-size: 14px;
+}
+
+.identity strong {
+  margin-left: 4px;
+  letter-spacing: 0;
+}
+
 .password input:not(:placeholder-shown) {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.22em;

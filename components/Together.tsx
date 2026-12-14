@@ -13,8 +13,9 @@ import {
   useAction,
 } from "./ui";
 import { PageHead } from "./Views";
+import styles from "./Everyday.module.css";
 const features: { title: string; icon: IconName; desc: string }[] = [
-  { title: "위시리스트", icon: "gift", desc: "좋아하는 것과 선물 아이디어" },
+  { title: "위시리스트", icon: "gift", desc: "공유 목록과 비공개 선물 메모" },
   { title: "커플 게임", icon: "cards", desc: "서로의 선택과 마음 알아보기" },
   {
     title: "함께 듣는 음악",
@@ -30,7 +31,7 @@ export function Together() {
     return (
       <>
         <button className="back" onClick={() => setActive(null)}>
-          <Icon name="left" size={15} /> 우리
+          <Icon name="left" size={15} /> 우리 메뉴로
         </button>
         <PageHead title={features[active].title} />
         {active === 0 ? (
@@ -47,22 +48,19 @@ export function Together() {
   return (
     <>
       <PageHead title="우리" />
-      <div className="pair-card">
-        <div className="title-sign">
+      <button
+        className={"pair-card " + styles.profile}
+        onClick={() => open({ type: "settings" })}
+      >
+        <span className="title-sign">
           <Icon name="us" />
-        </div>
-        <div>
+        </span>
+        <span className={styles.profileText}>
           <strong>{space.members.map((m) => m.nickname).join(" · ")}</strong>
-          <small>둘만의 공간</small>
-        </div>
-        <button
-          className="icon-btn"
-          aria-label="커플 프로필 설정"
-          onClick={() => open({ type: "settings" })}
-        >
-          <Icon name="settings" />
-        </button>
-      </div>
+          <small>커플 프로필 설정 · 생일 · 로그아웃</small>
+        </span>
+        <Icon name="settings" />
+      </button>
       <div className="feature-grid">
         {features.map((f, i) => (
           <button key={f.title} onClick={() => setActive(i)}>
@@ -79,7 +77,7 @@ export function Together() {
   );
 }
 function Wishes() {
-  const { space, uid, refresh } = useRoom(),
+  const { space, uid, refresh, notify } = useRoom(),
     [view, setView] = useState("공유 목록"),
     [form, setForm] = useState(false);
   const a = useAction(),
@@ -88,6 +86,8 @@ function Wishes() {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     void a.run(async () => {
+      const title = String(f.get("title")).trim();
+      if (!title) throw new Error("저장할 내용을 입력해 주세요.");
       check(
         await db()
           .from("wishes")
@@ -95,14 +95,17 @@ function Wishes() {
             couple_id: space.couple.id,
             private: privateList,
             kind: privateList ? "깜짝 선물" : f.get("kind"),
-            title: String(f.get("title")).trim(),
+            title,
           }),
       );
       await refresh();
       setForm(false);
+      notify(privateList ? "나만 보는 메모를 저장했어요." : "공유 목록에 추가했어요.");
     });
   }
-  const items = space.wishes.filter((w) => w.private === privateList);
+  const items = space.wishes.filter(
+    (w) => w.private === privateList && (!w.private || w.author_id === uid),
+  );
   return (
     <div className="stack">
       <div className="seg">
@@ -143,12 +146,17 @@ function Wishes() {
       )}
       {form && (
         <Dialog
+          confirmDiscard
           title={privateList ? "깜짝 선물 메모" : "위시 추가"}
           onClose={() => {
             if (!a.busy) setForm(false);
           }}
         >
           <form className="stack" onSubmit={save}>
+            <p className="info">
+              <Icon name={privateList ? "lock" : "us"} size={16} />{" "}
+              {privateList ? "나만 볼 수 있는 메모예요." : "두 사람의 공유 목록에 표시돼요."}
+            </p>
             {!privateList && (
               <Field label="종류">
                 <select name="kind">
@@ -162,7 +170,7 @@ function Wishes() {
             </Field>
             <Notice text={a.error} />
             <button className="primary" disabled={a.busy}>
-              저장
+              {a.busy ? "저장 중…" : privateList ? "비공개로 저장" : "공유 목록에 저장"}
             </button>
           </form>
         </Dialog>
@@ -171,12 +179,20 @@ function Wishes() {
   );
 }
 function Games() {
-  const { space, uid, refresh } = useRoom(),
+  const { space, uid, refresh, notify } = useRoom(),
     a = useAction(),
-    [selected, setSelected] = useState(0);
+    [selected, setSelected] = useState(0),
+    [drafts, setDrafts] = useState<Record<string, string>>({});
   const q = questions[selected],
     answers = space.answers.filter((r) => r.question === q.id),
     mine = answers.find((r) => r.author_id === uid);
+  const answered = new Set(
+    space.answers.filter((r) => r.author_id === uid).map((r) => r.question),
+  );
+  const unanswered = questions.findIndex((question) => !answered.has(question.id));
+  function answer(value: string) {
+    setDrafts((values) => ({ ...values, [q.id]: value }));
+  }
   function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
@@ -189,18 +205,20 @@ function Games() {
           .insert({ couple_id: space.couple.id, question: q.id, body }),
       );
       await refresh();
+      notify("내 답변을 저장했어요.");
     });
   }
   return (
     <div className="stack">
-      <Field label="질문 선택">
+      <Field label={`질문 선택 · 내가 답한 질문 ${answered.size}/${questions.length}`}>
         <select
           value={selected}
+          disabled={a.busy}
           onChange={(e) => setSelected(Number(e.target.value))}
         >
           {questions.map((x, i) => (
             <option key={x.id} value={i}>
-              {i + 1}. {x.text}
+              {answered.has(x.id) ? "✓ " : ""}{i + 1}. {x.text}
             </option>
           ))}
         </select>
@@ -215,17 +233,33 @@ function Games() {
             {q.choices.length ? (
               q.choices.map((x) => (
                 <label key={x} className="option">
-                  <input type="radio" value={x} name="answer" required />
+                  <input
+                    type="radio"
+                    name="answer"
+                    value={x}
+                    checked={drafts[q.id] === x}
+                    disabled={a.busy}
+                    onChange={() => answer(x)}
+                    required
+                  />
                   {x}
                 </label>
               ))
             ) : (
               <Field label="내 답변">
-                <textarea name="answer" required maxLength={240} />
+                <textarea
+                  name="answer"
+                  required
+                  maxLength={240}
+                  value={drafts[q.id] ?? ""}
+                  disabled={a.busy}
+                  onChange={(e) => answer(e.target.value)}
+                />
               </Field>
             )}
+            <small>둘 다 답하면 공개돼요. 확정한 답변은 바꿀 수 없어요.</small>
             <button className="primary" disabled={a.busy}>
-              내 답변 확정
+              {a.busy ? "저장 중…" : "내 답변 확정"}
             </button>
           </form>
         ) : (
@@ -247,6 +281,11 @@ function Games() {
                 열려요.
               </p>
             )}
+            {unanswered >= 0 && (
+              <button className="secondary" onClick={() => setSelected(unanswered)}>
+                남은 질문에 답하기 <Icon name="arrow" size={16} />
+              </button>
+            )}
           </div>
         )}
         <Notice text={a.error} />
@@ -255,7 +294,7 @@ function Games() {
   );
 }
 function Music() {
-  const { space, refresh } = useRoom(),
+  const { space, refresh, notify } = useRoom(),
     [form, setForm] = useState(false),
     a = useAction();
   function save(e: FormEvent<HTMLFormElement>) {
@@ -263,6 +302,9 @@ function Music() {
     const f = new FormData(e.currentTarget);
     void a.run(async () => {
       const url = webUrl(String(f.get("url")));
+      const title = String(f.get("title")).trim();
+      const artist = String(f.get("artist")).trim();
+      if (!title || !artist) throw new Error("곡 제목과 아티스트를 입력해 주세요.");
       if (!url)
         throw new Error("음악 서비스의 http 또는 https 링크를 입력해 주세요.");
       check(
@@ -270,14 +312,15 @@ function Music() {
           .from("songs")
           .insert({
             couple_id: space.couple.id,
-            title: String(f.get("title")).trim(),
-            artist: String(f.get("artist")).trim(),
+            title,
+            artist,
             url,
             reason: String(f.get("reason")).trim(),
           }),
       );
       await refresh();
       setForm(false);
+      notify("추천곡을 플레이리스트에 담았어요.");
     });
   }
   return (
@@ -311,6 +354,7 @@ function Music() {
       ))}
       {form && (
         <Dialog
+          confirmDiscard
           title="추천곡 추가"
           onClose={() => {
             if (!a.busy) setForm(false);
@@ -321,20 +365,22 @@ function Music() {
               ["곡 제목", "title"],
               ["아티스트", "artist"],
               ["음악 서비스 링크", "url"],
-              ["추천 이유", "reason"],
+              ["추천 이유 (선택)", "reason"],
             ].map(([l, n]) => (
               <Field key={n} label={l}>
                 <input
                   name={n}
                   required={n !== "reason"}
                   type={n === "url" ? "url" : "text"}
+                  placeholder={n === "url" ? "음악 앱에서 복사한 링크" : undefined}
+                  autoCapitalize={n === "url" ? "none" : undefined}
                   maxLength={n === "url" ? 2048 : 160}
                 />
               </Field>
             ))}
             <Notice text={a.error} />
             <button className="primary" disabled={a.busy}>
-              플레이리스트에 담기
+              {a.busy ? "저장 중…" : "플레이리스트에 담기"}
             </button>
           </form>
         </Dialog>
@@ -343,25 +389,28 @@ function Music() {
   );
 }
 function Goals() {
-  const { space, refresh } = useRoom(),
+  const { space, refresh, notify } = useRoom(),
     a = useAction(),
     [editing, setEditing] = useState<Goal | "new" | null>(null);
   function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     void a.run(async () => {
-      if (editing === "new")
+      if (editing === "new") {
+        const title = String(f.get("title")).trim();
+        const unit = String(f.get("unit")).trim();
+        if (!title || !unit) throw new Error("목표 이름과 단위를 입력해 주세요.");
         check(
           await db()
             .from("goals")
             .insert({
               couple_id: space.couple.id,
-              title: String(f.get("title")).trim(),
+              title,
               target: Number(f.get("target")),
-              unit: String(f.get("unit")).trim(),
+              unit,
             }),
         );
-      else if (editing)
+      } else if (editing)
         check(
           await db()
             .from("goal_entries")
@@ -373,6 +422,7 @@ function Goals() {
         );
       await refresh();
       setEditing(null);
+      notify(editing === "new" ? "함께할 목표를 만들었어요." : "진행 기록을 추가했어요.");
     });
   }
   return (
@@ -396,6 +446,7 @@ function Goals() {
               <span className="mini-pill">{percent}%</span>
             </div>
             <progress
+              aria-label={g.title + " 달성률"}
               max={Number(g.target)}
               value={Math.min(sum, Number(g.target))}
             />
@@ -429,6 +480,7 @@ function Goals() {
       })}
       {editing && (
         <Dialog
+          confirmDiscard
           title={
             editing === "new" ? "공동 목표 만들기" : editing.title + " 기록"
           }
@@ -450,6 +502,7 @@ function Goals() {
                 <Field label="목표 수치">
                   <input
                     type="number"
+                    inputMode="decimal"
                     min=".01"
                     step=".01"
                     name="target"
@@ -469,6 +522,7 @@ function Goals() {
               <Field label={"추가할 수치 (" + editing.unit + ")"}>
                 <input
                   type="number"
+                  inputMode="decimal"
                   min=".01"
                   step=".01"
                   name="amount"
@@ -478,7 +532,7 @@ function Goals() {
             )}
             <Notice text={a.error} />
             <button className="primary" disabled={a.busy}>
-              저장
+              {a.busy ? "저장 중…" : editing === "new" ? "목표 만들기" : "진행 기록 추가"}
             </button>
           </form>
         </Dialog>

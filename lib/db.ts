@@ -1,3 +1,4 @@
+import { mediaType } from "./upload";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Couple, Member, Space } from "./model";
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -58,7 +59,11 @@ export function message(error: unknown) {
     return "기록이 변경됐어요. 다시 열어 확인해 주세요.";
   return raw;
 }
-export async function readSpace(uid: string): Promise<Space | null> {
+export async function readSpace(
+  uid: string,
+  fullAlbum = false,
+  previous?: Space | null,
+): Promise<Space | null> {
   const me = check(
     await db()
       .from("members")
@@ -87,6 +92,28 @@ export async function readSpace(uid: string): Promise<Space | null> {
   const couple = check(
     await db().from("couples").select("*").eq("id", cid).single(),
   ) as Couple;
+  // Home needs only four rows. Keep an already-open album across tab switches
+  // and unrelated changes to the calendar, games, or couple profile.
+  const reuse =
+    previous?.couple.id === cid &&
+    previous?.members.some((m) => m.user_id === uid) &&
+    couple.media_revision != null &&
+    previous.couple.media_revision === couple.media_revision;
+  const mediaLoaded = fullAlbum || Boolean(reuse && previous?.mediaLoaded);
+  async function album() {
+    if (previous && reuse && previous.mediaLoaded === mediaLoaded)
+      return previous.media;
+    if (mediaLoaded) return rows<Space["media"][number]>("media");
+    return check(
+      await db()
+        .from("media")
+        .select("*")
+        .eq("couple_id", cid)
+        .order("created_at", { ascending: false })
+        .order("id")
+        .limit(4),
+    ) as Space["media"];
+  }
   const [
     members,
     plans,
@@ -100,7 +127,7 @@ export async function readSpace(uid: string): Promise<Space | null> {
   ] = await Promise.all([
     rows<Member>("members"),
     rows<Space["plans"][number]>("plans"),
-    rows<Space["media"][number]>("media"),
+    album(),
     rows<Space["moments"][number]>("moments"),
     rows<Space["wishes"][number]>("wishes"),
     rows<Space["songs"][number]>("songs"),
@@ -109,12 +136,14 @@ export async function readSpace(uid: string): Promise<Space | null> {
     rows<Space["answers"][number]>("answers"),
   ]);
   plans.sort((a, b) => b.created_at.localeCompare(a.created_at));
-  media.sort(
-    (a, b) =>
-      b.day.localeCompare(a.day) || b.created_at.localeCompare(a.created_at),
-  );
+  if (media !== previous?.media)
+    media.sort(
+      (a, b) =>
+        b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id),
+    );
   return {
     couple,
+    mediaLoaded,
     members,
     plans,
     media,
@@ -133,32 +162,11 @@ export async function uploadFile(
   uid: string,
   retryId?: string,
 ) {
-  if (file.size > 50 * 1024 * 1024 || file.size === 0)
-    throw new Error("파일은 0바이트보다 크고 50MB 이하여야 해요.");
-  const ext = file.name.split(".").pop()?.toLowerCase() || "";
-  const types: Record<string, string> = {
-    jpg: "image/jpeg",
-    jpeg: "image/jpeg",
-    heic: "image/heic",
-    heif: "image/heif",
-    png: "image/png",
-    webp: "image/webp",
-    gif: "image/gif",
-    avif: "image/avif",
-    mov: "video/quicktime",
-    mp4: "video/mp4",
-    webm: "video/webm",
-    m4v: "video/x-m4v",
-  };
-  const mime = file.type || types[ext];
-  if (!Object.values(types).includes(mime))
-    throw new Error("지원되는 사진이나 동영상 파일을 골라 주세요.");
+  const { mime, extension } = mediaType(file);
   const path = [
     cid,
     uid,
-    (retryId ?? crypto.randomUUID()) +
-      "." +
-      (Object.keys(types).find((k) => types[k] === mime) || "bin"),
+    (retryId ?? crypto.randomUUID()) + "." + extension,
   ].join("/");
   const result = await bucket().upload(path, file, {
     contentType: mime,

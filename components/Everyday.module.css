@@ -1,0 +1,63 @@
+.author {
+  display: block;
+  font-weight: 500;
+}
+
+.calendarFilters[role="group"] {
+  gap: 5px;
+}
+
+.calendarFilters[role="group"] > button {
+  min-height: 44px;
+  padding-inline: clamp(6px, 2vw, 14px);
+}
+
+.calendarFilters > button:first-child {
+  min-width: 44px;
+}
+
+.profile {
+  text-align: left;
+  width: 100%;
+}
+
+.profile > svg {
+  color: var(--blue);
+}
+
+.profileText {
+  flex: 1;
+  min-width: 0;
+}
+
+.profileText small {
+  margin-top: 2px;
+  letter-spacing: -0.02em;
+}
+
+.stopActions > button[type="button"] {
+  min-height: 44px;
+  flex: 1;
+  padding-inline: 7px;
+}
+
+.confirmActions {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  gap: 8px;
+}
+
+.confirmActions button {
+  flex: 1 0 max-content;
+}
+
+@media (max-width: 370px) {
+  .calendarFilters[role="group"] > button {
+    font-size: 12px;
+  }
+
+  .stopActions {
+    gap: 6px;
+  }
+}

@@ -1,12 +1,19 @@
 "use client";
 import { createContext, useContext } from "react";
-import type { Space, Plan, Media, Kind } from "../lib/model";
+import type { Space, Plan, Media, Kind, Category } from "../lib/model";
 export type Tab = "home" | "calendar" | "date" | "album" | "us";
 export type Panel =
-  | { type: "edit"; plan?: Plan; day?: string; kind?: Kind; bucket?: boolean }
+  | {
+      type: "edit";
+      plan?: Plan;
+      day?: string;
+      kind?: Kind;
+      bucket?: boolean;
+      category?: Category;
+    }
   | { type: "detail"; id: string }
-  | { type: "upload"; plan?: Plan }
-  | { type: "media"; media: Media }
+  | { type: "upload"; plan?: Plan; onSaved?: () => void }
+  | { type: "media"; media: Media; ids?: string[]; returnPlanId?: string }
   | { type: "settings" };
 export type Room = {
   space: Space;
@@ -14,7 +21,7 @@ export type Room = {
   today: string;
   refresh: () => Promise<void>;
   open: (p: Panel | null) => void;
-  go: (t: Tab) => void;
+  go: (t: Tab, day?: string) => void;
   notify: (text: string) => void;
 };
 export const RoomContext = createContext<Room | null>(null);

@@ -864,13 +864,11 @@ button:active:not(:disabled) {
 .route small {
   display: block;
 }
-.media-grid,
 .recent-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
   gap: 10px;
 }
-.media-grid figure,
 .recent-item {
   overflow: hidden;
   border-radius: 15px;
@@ -882,11 +880,8 @@ button:active:not(:disabled) {
   width: 100%;
   padding: 0;
 }
-.media-grid img,
-.media-grid video,
 .recent-grid img,
-.recent-grid video,
-.media-loading {
+.media-loading:not(.couple-photo) {
   display: block;
   width: 100%;
   aspect-ratio: 1;
@@ -896,14 +891,6 @@ button:active:not(:disabled) {
 .recent-item > .link {
   padding: 6px 10px;
 }
-.media-grid figcaption button {
-  width: 100%;
-  min-height: 42px;
-  padding: 8px;
-  text-align: left;
-  font-size: 13px;
-}
-.full-media,
 .cover-preview {
   display: block;
   width: 100%;
@@ -974,12 +961,12 @@ button:active:not(:disabled) {
     top: auto;
     bottom: 0;
     width: 100%;
+    max-width: none;
     max-height: 92dvh;
     margin: 0;
     border-radius: 23px 23px 0 0;
     padding: 20px 18px calc(20px + env(safe-area-inset-bottom));
   }
-  .media-grid,
   .recent-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1062,3 +1049,22 @@ html[data-paused] *::after {
     animation: none !important;
   }
 }
+/* Consistent touch targets, including the bottom sheet's close control. */
+:is(.link,.back,.check,.option,.account-button,.icon-btn),
+.seg > button, .chips > button, .mini-actions button, .stop-edit .mini-actions button {min-height:44px}
+.icon-btn {width:44px;flex-shrink:0}
+.dialog-head {
+  position:sticky;
+  top:-22px;
+  padding-block:8px;
+  margin-top:-8px;
+  margin-bottom:9px;
+  background:var(--paper);
+  z-index:2;
+}
+.dialog {scroll-padding-block:80px calc(36px + env(safe-area-inset-bottom));}
+.field input,.field textarea,.field select {scroll-margin-block:20px}
+.toast { width:max-content; max-width:calc(100vw - 36px); }
+.recent-item > .link {width:100%;padding:6px;overflow-wrap:anywhere}
+@media (max-width:640px) {.dialog-head {top:-20px}}
+@media (max-height:500px) {.dialog-head {position:static}}

@@ -1,0 +1,733 @@
+"use client";
+
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type PointerEvent,
+} from "react";
+import { canRemove } from "../lib/album";
+import { pretty } from "../lib/calendar";
+import { check, db } from "../lib/db";
+import { toggleFavorite } from "../lib/mediaActions";
+import {
+  measure,
+  origin,
+  swipeAction,
+  zoomPhoto,
+  type Point,
+} from "../lib/mediaGesture";
+import type { Media } from "../lib/model";
+import { DeleteMedia } from "./DeleteMedia";
+import { useRoom } from "./room";
+import { Dialog, Field, Icon, Notice, useAction } from "./ui";
+import { useSignedUrl } from "./useSignedUrl";
+import styles from "./MediaDetail.module.css";
+
+const glyph = {
+  more: "M5 12h.1M12 12h.1M19 12h.1",
+  save: "M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4",
+  delete: "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
+  edit: "M14 5l5 5M4 20l4.5-1L21 6.5 17.5 3 5 15.5z",
+  zoom: "M16.5 16.5 21 21M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0M7 10.5h7m-3.5-3.5v7",
+  fit: "M9 4v5H4m11-5v5h5M9 20v-5H4m11 5v-5h5",
+};
+function Glyph({ name }: { name: keyof typeof glyph }) {
+  return (
+    <svg
+      width="22"
+      height="22"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={name === "more" ? 3.4 : 1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={glyph[name]} />
+    </svg>
+  );
+}
+
+type Navigate = (delta: number) => void;
+type StageEvent = PointerEvent<HTMLDivElement>;
+
+function useGestures(video: boolean, step: Navigate, close: () => void) {
+  const stage = useRef<HTMLDivElement>(null);
+  const surface = useRef<HTMLDivElement>(null);
+  const pose = useRef(origin);
+  const points = useRef(new Map<number, Point>());
+  const gesture = useRef({
+    start: measure(origin),
+    initial: origin,
+    single: false,
+  });
+  const tap = useRef<{ time: number; at: Point } | null>(null);
+  const [zoomed, setZoomed] = useState(false);
+
+  function paint(next: typeof origin, animate = false) {
+    const element = surface.current;
+    if (!element) return;
+    element.style.transitionDuration = animate ? "180ms" : "0ms";
+    element.style.transform =
+      "translate3d(" +
+      next.x +
+      "px," +
+      next.y +
+      "px,0) scale(" +
+      next.scale +
+      ")";
+    if (next.scale > 1 !== pose.current.scale > 1) setZoomed(next.scale > 1);
+    pose.current = next;
+  }
+
+  useEffect(() => {
+    const element = stage.current;
+    if (!element) return;
+    const reset = new ResizeObserver(() => {
+      points.current.clear();
+      paint(origin);
+    });
+    reset.observe(element);
+    return () => reset.disconnect();
+  }, []);
+
+  function bounds() {
+    const el = stage.current!;
+    const img = el.querySelector("img");
+    return {
+      width: el.clientWidth,
+      height: el.clientHeight,
+      aspect:
+        img?.naturalWidth && img.naturalHeight
+          ? img.naturalWidth / img.naturalHeight
+          : el.clientWidth / (el.clientHeight || 1) || 1,
+    };
+  }
+  function toggleZoom(at: Point = origin) {
+    paint(
+      pose.current.scale > 1
+        ? origin
+        : zoomPhoto(origin, at, at, 2.5, bounds()),
+      true,
+    );
+  }
+  function relative(e: StageEvent) {
+    const area = e.currentTarget.getBoundingClientRect();
+    return {
+      x: e.clientX - area.left - area.width / 2,
+      y: e.clientY - area.top - area.height / 2,
+    };
+  }
+  function center() {
+    const [a, b] = points.current.values();
+    return measure(a, b);
+  }
+  function start(e: StageEvent) {
+    if (
+      e.button !== 0 ||
+      points.current.size >= 2 ||
+      (e.target as Element).closest("button, a")
+    )
+      return;
+    // Leave the player controls, including its seek bar, to the browser.
+    if (
+      video &&
+      (e.pointerType === "mouse" ||
+        points.current.size ||
+        e.clientY > e.currentTarget.getBoundingClientRect().bottom - 70)
+    )
+      return;
+    if (!video) e.currentTarget.setPointerCapture(e.pointerId);
+    points.current.set(e.pointerId, relative(e));
+    const single = points.current.size === 1;
+    if (!single) tap.current = null;
+    if (!single && pose.current.scale === 1) paint(origin);
+    gesture.current = { start: center(), initial: pose.current, single };
+  }
+  function move(e: StageEvent) {
+    if (!points.current.has(e.pointerId)) return;
+    points.current.set(e.pointerId, relative(e));
+    const { start, initial, single } = gesture.current;
+    const now = center();
+    if (!single || initial.scale > 1) {
+      const ratio = start.distance ? now.distance / start.distance : 1;
+      paint(zoomPhoto(initial, start, now, initial.scale * ratio, bounds()));
+    } else if (!video) {
+      const dx = now.x - start.x,
+        dy = now.y - start.y;
+      if (Math.abs(dx) > Math.abs(dy)) paint({ scale: 1, x: dx * 0.6, y: 0 });
+      else paint({ scale: 1, x: 0, y: Math.max(0, dy) * 0.75 });
+    }
+  }
+  function finish(e: StageEvent) {
+    if (!points.current.delete(e.pointerId)) return;
+    if (points.current.size) {
+      gesture.current = {
+        start: center(),
+        initial: pose.current,
+        single: false,
+      };
+      return;
+    }
+    const { start, initial, single } = gesture.current;
+    if (pose.current.scale <= 1.02) paint(origin, true);
+    if (!single || e.type !== "pointerup") return;
+    const end = relative(e);
+    const dx = end.x - start.x,
+      dy = end.y - start.y;
+    if (!video && Math.hypot(dx, dy) < 10) {
+      const last = tap.current;
+      if (
+        last &&
+        e.timeStamp - last.time < 310 &&
+        Math.hypot(last.at.x - end.x, last.at.y - end.y) < 32
+      ) {
+        tap.current = null;
+        toggleZoom(end);
+      } else tap.current = { at: end, time: e.timeStamp };
+      return;
+    }
+    tap.current = null;
+    if (initial.scale > 1) return;
+    const action = swipeAction(dx, dy);
+    if (action === "close") close();
+    if (action === "previous") step(-1);
+    if (action === "next") step(1);
+  }
+
+  return {
+    zoomed,
+    toggleZoom,
+    surface,
+    events: {
+      ref: stage,
+      onPointerDown: start,
+      onPointerMove: move,
+      onPointerUp: finish,
+      onPointerCancel: finish,
+      onLostPointerCapture: finish,
+    },
+  };
+}
+
+function Movie({
+  url,
+  item,
+  onError,
+  paused,
+}: {
+  url: string;
+  item: Media;
+  onError: () => void;
+  paused: boolean;
+}) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const poster = useSignedUrl(item.thumbnail_path);
+  useEffect(() => {
+    const player = ref.current!;
+    const pause = () => player.pause();
+    const whenHidden = () => {
+      if (document.hidden) pause();
+    };
+    player.src = url;
+    window.addEventListener("pagehide", pause);
+    document.addEventListener("visibilitychange", whenHidden);
+    return () => {
+      window.removeEventListener("pagehide", pause);
+      document.removeEventListener("visibilitychange", whenHidden);
+      pause();
+      player.removeAttribute("src");
+      player.load();
+    };
+  }, [url]);
+  useEffect(() => {
+    if (paused) ref.current?.pause();
+  }, [paused]);
+  return (
+    <video
+      ref={ref}
+      controls
+      playsInline
+      preload="metadata"
+      poster={poster.url ?? undefined}
+      aria-label={item.caption || "동영상"}
+      onError={onError}
+    />
+  );
+}
+
+function MediaEditor({
+  item,
+  close,
+  remove,
+}: {
+  item: Media;
+  close: () => void;
+  remove?: () => void;
+}) {
+  const { space, uid, refresh } = useRoom();
+  const action = useAction();
+  const plans = space.plans
+    .filter((p) => p.kind === "date" && (p.start_day || p.id === item.plan_id))
+    .sort((a, b) => (b.start_day ?? "").localeCompare(a.start_day ?? ""));
+  const uploaded = new Intl.DateTimeFormat("ko-KR", {
+    timeZone: "Asia/Seoul",
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(item.created_at));
+  const [initial] = useState(item);
+  const [dirty, setDirty] = useState(false);
+  const changed =
+    initial.caption !== item.caption ||
+    initial.day !== item.day ||
+    initial.plan_id !== item.plan_id ||
+    initial.fourcut !== item.fourcut;
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (changed) return;
+    const fields = new FormData(event.currentTarget);
+    const link = String(fields.get("plan") || "");
+    const caption = String(fields.get("caption") || "").trim();
+    void action.run(async () => {
+      check(
+        await db()
+          .from("media")
+          .update({
+            day: fields.get("day"),
+            caption,
+            plan_id: link || null,
+            fourcut: fields.has("strip"),
+          })
+          .eq("id", item.id)
+          .select("id")
+          .single(),
+      );
+      await refresh();
+      close();
+    });
+  }
+
+  return (
+    <Dialog
+      title="추억 정보 수정"
+      onClose={() => {
+        if (!action.busy) close();
+      }}
+      confirmDiscard
+    >
+      <form className="stack" onSubmit={save} onChange={() => setDirty(true)}>
+        <small>등록일 · {uploaded}</small>
+        <Field label="앨범 날짜">
+          <input type="date" name="day" defaultValue={initial.day} required />
+        </Field>
+        <Field label="설명">
+          <textarea
+            name="caption"
+            rows={2}
+            maxLength={160}
+            defaultValue={initial.caption}
+            placeholder="이 순간을 한마디로"
+          />
+        </Field>
+        <Field label="연결할 데이트">
+          <select name="plan" defaultValue={initial.plan_id || ""}>
+            <option value="">연결하지 않음</option>
+            {plans.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.title}
+                {p.start_day && " · " + p.start_day}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <label className="check">
+          <input
+            type="checkbox"
+            name="strip"
+            defaultChecked={initial.fourcut}
+          />
+          인생네컷 모음에도 담기
+        </label>
+        <Notice
+          text={
+            changed
+              ? "다른 기기에서 수정했어요. 닫았다가 다시 열어 최신 정보를 확인해 주세요."
+              : action.error
+          }
+        />
+        <button className="primary" disabled={changed || action.busy}>
+          {action.busy ? "저장 중…" : "변경사항 저장"}
+        </button>
+        {remove ? (
+          !dirty && (
+            <button
+              type="button"
+              className={styles.remove}
+              onClick={remove}
+              disabled={action.busy}
+            >
+              <Glyph name="delete" /> 이 추억 삭제
+            </button>
+          )
+        ) : (
+          <small>
+            {item.author_id === uid
+              ? "프로필에 사용 중인 사진은 먼저 다른 사진으로 바꿔 주세요."
+              : "올린 사람만 삭제할 수 있어요."}
+          </small>
+        )}
+      </form>
+    </Dialog>
+  );
+}
+
+function Frame({
+  item,
+  position,
+  count,
+  step,
+  close,
+  remove,
+  deleting,
+}: {
+  item: Media;
+  position: number;
+  count: number;
+  step: Navigate;
+  close: () => void;
+  remove: () => void;
+  deleting: boolean;
+}) {
+  const { space, uid, open, refresh } = useRoom();
+  const action = useAction();
+  const [editing, setEditing] = useState(false);
+  const [broken, setBroken] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const { url, failed, retry } = useSignedUrl(item.path);
+  const video = item.mime.startsWith("video/");
+  const removable = canRemove(item, uid, space.couple.cover_path);
+  const author = space.members.find((m) => m.user_id === item.author_id);
+  const plan = space.plans.find((p) => p.id === item.plan_id);
+  const { zoomed, toggleZoom, surface, events } = useGestures(
+    video,
+    step,
+    close,
+  );
+  const title = item.caption || (video ? "동영상" : "사진");
+  const name = "saitnal-" + item.day + "-" + item.path.split("/").pop();
+  const download =
+    url &&
+    url +
+      (url.includes("?") ? "&" : "?") +
+      "download=" +
+      encodeURIComponent(name);
+
+  return (
+    <>
+      <header className={styles.top}>
+        <button type="button" aria-label="닫기" onClick={close}>
+          <Icon name="close" size={22} />
+        </button>
+        <div aria-live="polite" aria-atomic="true">
+          <strong>{pretty(item.day, true)}</strong>
+          <span>
+            {author?.nickname} ·{" "}
+            {item.fourcut ? "인생네컷" : video ? "동영상" : "사진"}
+          </span>
+        </div>
+        <button
+          type="button"
+          aria-label="더보기"
+          aria-haspopup="dialog"
+          onClick={() => setEditing(true)}
+        >
+          <Glyph name="more" />
+        </button>
+      </header>
+      <div className={styles.stage} {...events}>
+        {failed || broken ? (
+          <div className={styles.problem} role="alert">
+            <Icon name="album" size={30} />
+            <strong>
+              {video
+                ? "동영상을 재생할 수 없어요."
+                : "사진을 표시할 수 없어요."}
+            </strong>
+            <span>
+              {broken
+                ? "이 기기에서 지원하지 않는 형식일 수 있어요. 원본을 저장해 열어 보세요."
+                : "네트워크 연결을 확인해 주세요."}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setLoaded(false);
+                setBroken(false);
+                retry();
+              }}
+            >
+              다시 시도
+            </button>
+          </div>
+        ) : (
+          <>
+            {(!url || (!video && !loaded)) && (
+              <span role="status" className={styles.loading}>
+                불러오는 중…
+              </span>
+            )}
+            <div className={styles.surface} ref={surface}>
+              {url &&
+                (video ? (
+                  <Movie
+                    url={url}
+                    item={item}
+                    onError={() => setBroken(true)}
+                    paused={editing || deleting}
+                  />
+                ) : (
+                  <img
+                    alt={title}
+                    src={url}
+                    onLoad={() => setLoaded(true)}
+                    onError={() => setBroken(true)}
+                    draggable={false}
+                  />
+                ))}
+            </div>
+            {!video && loaded && (
+              <button
+                type="button"
+                className={styles.zoom}
+                onClick={() => toggleZoom()}
+                aria-label={zoomed ? "원래 크기로" : "사진 확대"}
+              >
+                <Glyph name={zoomed ? "fit" : "zoom"} />
+              </button>
+            )}
+          </>
+        )}
+      </div>
+      <footer className={styles.bottom}>
+        {action.error && (
+          <p role="alert" className={styles.error}>
+            {action.error}
+          </p>
+        )}
+        {(item.caption || plan) && (
+          <div className={styles.description}>
+            {item.caption && <p>{item.caption}</p>}
+            {plan && (
+              <button
+                type="button"
+                onClick={() => open({ type: "detail", id: plan.id })}
+              >
+                <Icon name="date" size={15} />
+                <span>{plan.title}</span>
+                <Icon name="right" size={15} />
+              </button>
+            )}
+          </div>
+        )}
+        {count > 1 && (
+          <div className={styles.pager}>
+            <button
+              aria-label="이전 추억"
+              disabled={position <= 0}
+              onClick={() => step(-1)}
+            >
+              <Icon name="left" />
+            </button>
+            <span role="status">
+              {position + 1} / {count}
+            </span>
+            <button
+              aria-label="다음 추억"
+              disabled={position >= count - 1}
+              onClick={() => step(1)}
+            >
+              <Icon name="right" />
+            </button>
+          </div>
+        )}
+        <div className={styles.actions}>
+          <a
+            href={download || undefined}
+            aria-disabled={!download}
+            download={name}
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            <Glyph name="save" />
+            원본 저장
+          </a>
+          <button
+            type="button"
+            aria-pressed={item.favorite}
+            disabled={action.busy}
+            onClick={() => {
+              void action.run(async () => {
+                await toggleFavorite(item);
+                await refresh();
+              });
+            }}
+          >
+            <Icon name="heart" size={22} />
+            즐겨찾기
+          </button>
+          <button
+            type="button"
+            onClick={() => setEditing(true)}
+            aria-haspopup="dialog"
+          >
+            <Glyph name="edit" />
+            정보 수정
+          </button>
+          <button
+            type="button"
+            onClick={remove}
+            className={styles.trash}
+            disabled={!removable}
+            aria-haspopup="dialog"
+          >
+            <Glyph name="delete" />
+            {removable
+              ? "삭제"
+              : item.author_id === uid
+                ? "프로필 사용 중"
+                : "작성자만 삭제"}
+          </button>
+        </div>
+      </footer>
+      {editing && (
+        <MediaEditor
+          item={item}
+          close={() => setEditing(false)}
+          remove={
+            removable
+              ? () => {
+                  setEditing(false);
+                  remove();
+                }
+              : undefined
+          }
+        />
+      )}
+    </>
+  );
+}
+
+export function MediaDetail({
+  media,
+  ids,
+  returnPlanId,
+}: {
+  media: Media;
+  ids?: string[];
+  returnPlanId?: string;
+}) {
+  const { space, open, notify } = useRoom();
+  const ref = useRef<HTMLDialogElement>(null);
+  const [current, setCurrent] = useState(media.id);
+  const [deleting, setDeleting] = useState<Media | null>(null);
+  const order = useMemo(() => {
+    if (!ids) return space.media.map((m) => m.id);
+    const live = new Set(space.media.map((m) => m.id));
+    return ids.filter((id) => live.has(id));
+  }, [space.media, ids]);
+  const item = space.media.find((m) => m.id === current);
+  const position = order.indexOf(current);
+  const parent = space.plans.find((p) => p.id === returnPlanId);
+  function close() {
+    open(parent ? { type: "detail", id: parent.id } : null);
+  }
+  function step(delta: number) {
+    if (position >= 0 && order[position + delta])
+      setCurrent(order[position + delta]);
+  }
+
+  useLayoutEffect(() => {
+    const viewer = ref.current!;
+    const previous = document.activeElement;
+    const scroll = document.documentElement.style.overflow;
+    document.documentElement.style.overflow = "hidden";
+    viewer.showModal();
+    return () => {
+      viewer.close();
+      document.documentElement.style.overflow = scroll;
+      if (previous instanceof HTMLElement && previous.isConnected)
+        previous.focus({ preventScroll: true });
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    // The old frame's focused arrow disappears when moving to a new file.
+    if (document.activeElement === document.body)
+      ref.current?.focus({ preventScroll: true });
+  }, [current]);
+
+  useEffect(() => {
+    // A partner may have removed the currently open item while we were viewing it.
+    if (!item && !deleting) {
+      notify("이 추억은 앨범에서 삭제됐어요.");
+      open(parent ? { type: "detail", id: parent.id } : null);
+    }
+  }, [item, deleting, open, parent, notify]);
+
+  return (
+    <>
+      <dialog
+        ref={ref}
+        aria-label="추억 상세"
+        className={styles.viewer}
+        onCancel={(event) => {
+          event.preventDefault();
+          if (event.target === event.currentTarget) close();
+        }}
+        onKeyDown={(event) => {
+          const target = event.target as Element;
+          if (
+            target.closest("dialog") !== event.currentTarget ||
+            target.closest("video") ||
+            event.altKey ||
+            event.metaKey ||
+            event.ctrlKey
+          )
+            return;
+          if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+            event.preventDefault();
+            step(event.key === "ArrowLeft" ? -1 : 1);
+          }
+        }}
+      >
+        {item && (
+          <Frame
+            key={current}
+            item={item}
+            step={step}
+            close={close}
+            count={order.length}
+            position={position}
+            remove={() => setDeleting(item)}
+            deleting={!!deleting}
+          />
+        )}
+      </dialog>
+      {deleting && (
+        <DeleteMedia
+          items={[deleting]}
+          onCancel={() => setDeleting(null)}
+          onDone={(removed) => {
+            if (removed.includes(current)) close();
+            else setDeleting(null);
+          }}
+        />
+      )}
+    </>
+  );
+}

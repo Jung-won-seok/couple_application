@@ -1,0 +1,151 @@
+import { db } from "./db";
+import { retryCleanupLater } from "./mediaActions";
+import type { Transport, UploadItem } from "./upload";
+
+const network = "연결이 불안정해요. 네트워크를 확인하고 다시 시도해 주세요.";
+const denied = "저장 권한을 확인할 수 없어요. 다시 로그인해 주세요.";
+
+// Use the same multipart protocol as storage-js. XHR provides both upload
+// progress and an abort handle on iOS. No admin token or public bucket.
+export function albumTransport(uid: string): Transport {
+  return {
+    async put(path, body, mime, signal, progress) {
+      const {
+        data: { session },
+      } = await db().auth.getSession();
+      const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+      if (!url || !key || session?.user.id !== uid) throw new Error(denied);
+      signal.throwIfAborted();
+      await new Promise<void>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        const abort = () => xhr.abort();
+        xhr.open(
+          "POST",
+          url.replace(/\/$/, "") + "/storage/v1/object/saitnal-media/" + path,
+        );
+        xhr.setRequestHeader("Authorization", "Bearer " + session.access_token);
+        xhr.setRequestHeader("apikey", key);
+        xhr.setRequestHeader("x-upsert", "false");
+        xhr.timeout = 10 * 60 * 1000;
+        const form = new FormData();
+        form.append("cacheControl", "3600");
+        form.append(
+          "",
+          body.slice(0, body.size, mime),
+          "asset." + path.split(".").pop(),
+        );
+        if (progress) {
+          let last = -1;
+          xhr.upload.onprogress = ({ loaded, total, lengthComputable }) => {
+            if (!lengthComputable || !total) return;
+            const current = Math.floor((100 * loaded) / total);
+            if (current !== last) progress(current);
+            last = current;
+          };
+        }
+        xhr.onload = () => {
+          // A previous attempt can have succeeded despite losing its response.
+          // Reuse only this job's random immutable path. Never overwrite it.
+          if (
+            (xhr.status >= 200 && xhr.status < 300) ||
+            ([400, 409].includes(xhr.status) &&
+              /already exists|duplicate/i.test(xhr.responseText))
+          ) {
+            resolve();
+          } else {
+            reject(
+              new Error(
+                xhr.status === 401 || xhr.status === 403
+                  ? denied
+                  : xhr.status === 413
+                    ? "파일이 너무 커요. 50MB 이하로 줄여 주세요."
+                    : xhr.status >= 500
+                      ? network
+                      : "파일을 저장하지 못했어요. 형식과 저장 공간을 확인해 주세요.",
+              ),
+            );
+          }
+        };
+        xhr.onerror = xhr.ontimeout = () => reject(new Error(network));
+        xhr.onabort = () => reject(new DOMException("전송 취소", "AbortError"));
+        xhr.onloadend = () => signal.removeEventListener("abort", abort);
+        signal.addEventListener("abort", abort, { once: true });
+        xhr.send(form);
+      });
+    },
+    async register(row) {
+      const result = await db().from("media").insert(row);
+      if (!result.error) return;
+      if (result.error.code === "23505") {
+        const { data } = await db()
+          .from("media")
+          .select("path,author_id")
+          .eq("id", row.id)
+          .maybeSingle();
+        if (data?.path === row.path && data.author_id === uid) return;
+      }
+      throw new Error(
+        !result.status
+          ? network
+          : result.status === 403
+            ? denied
+            : "앨범에 등록하지 못했어요. 연결할 데이트와 날짜를 확인해 주세요.",
+      );
+    },
+  };
+}
+
+// Supabase Storage and PostgreSQL do not share a transaction. Remember only
+// opaque IDs for interrupted transfers. The server rejects cleanup of live
+// media (including an insert whose response never reached the browser).
+const prefix = (uid: string) => "saitnal:pending-upload:" + uid + ":";
+type Pending = Pick<UploadItem, "id" | "path">;
+function remember(uid: string, item: Pending, after: number | null) {
+  const key = prefix(uid) + item.id;
+  try {
+    if (after === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify({ path: item.path, after }));
+  } catch {
+    // A private browsing context may have disabled localStorage.
+  }
+}
+
+export function startTransfer(uid: string, item: Pending) {
+  // A crashed/closed tab may not run its unmount callback.
+  remember(uid, item, Date.now() + 24 * 3600 * 1000);
+}
+
+export function finishTransfer(uid: string, item: Pending) {
+  remember(uid, item, null);
+}
+
+export async function abandonTransfer(uid: string, item: Pending) {
+  remember(uid, item, 0);
+  try {
+    const result = await db().rpc("queue_abandoned_upload", {
+      media_id: item.id,
+      original_path: item.path,
+    });
+    if (!result.error) finishTransfer(uid, item);
+    else retryCleanupLater(uid);
+  } catch {
+    retryCleanupLater(uid);
+  }
+}
+
+export async function retryAbandoned(uid: string) {
+  const pending: Pending[] = [];
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith(prefix(uid))) continue;
+      const id = key.slice(prefix(uid).length);
+      const record = JSON.parse(localStorage.getItem(key) || "null");
+      if (record?.after <= Date.now() && typeof record.path === "string")
+        pending.push({ id, path: record.path });
+    }
+  } catch {
+    // Storage unavailable.
+  }
+  for (const item of pending) await abandonTransfer(uid, item);
+}

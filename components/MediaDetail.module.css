@@ -1,0 +1,367 @@
+.viewer {
+  --glass: rgb(200 198 255 / 11%);
+  --tint: #c6c1ef;
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  max-width: 100%;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  color: #fff;
+  background: linear-gradient(155deg, #222237, #12121f 48%, #211c32);
+}
+
+.viewer[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.viewer::backdrop {
+  background: #131324;
+}
+
+.top,
+.bottom,
+.stage {
+  min-width: 0;
+  min-height: 0;
+}
+
+.top,
+.bottom {
+  width: min(100%, 760px);
+  margin-inline: auto;
+  text-align: center;
+}
+
+.top {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+}
+
+.top strong,
+.top span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.top strong {
+  font-size: 16px;
+}
+
+.top span,
+.pager {
+  font-size: 13px;
+  color: var(--tint);
+}
+
+.top button,
+.pager button,
+.zoom,
+.problem button,
+.remove {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  min-width: 44px;
+  border-radius: 32px;
+  background: var(--glass);
+}
+
+.stage {
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.surface {
+  position: absolute;
+  inset: 0;
+  transform-origin: center center;
+  transition: transform 180ms cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+.surface img,
+.surface video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  max-height: 100%;
+  display: block;
+  animation: show 190ms ease-out;
+}
+
+.surface img {
+  pointer-events: none;
+}
+
+.surface video {
+  color-scheme: dark;
+  background: #0f0e19;
+}
+
+@keyframes show {
+  from {
+    opacity: 0.28;
+  }
+}
+
+.zoom {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  background: #19182ca6;
+  box-shadow: inset 0 0 0 1px #ffffff26;
+}
+
+.problem {
+  text-align: center;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  max-height: 100%;
+  overflow: auto;
+  touch-action: pan-y;
+  width: min(100%, 345px);
+  padding: 15px;
+}
+
+.loading,
+.problem span {
+  font-size: 14px;
+  color: var(--tint);
+}
+
+.problem button {
+  padding-inline: 20px;
+}
+
+.bottom {
+  padding: 6px 12px 10px;
+}
+
+.description {
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.description p {
+  margin: 6px 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 3.1em;
+  line-height: 1.55;
+  font-size: 15px;
+  word-break: normal;
+}
+
+.description button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-inline: 10px;
+  max-width: 95%;
+  min-height: 42px;
+  color: var(--tint);
+  font-size: 14px;
+}
+
+.description span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 5px;
+}
+
+.pager span {
+  min-width: 56px;
+}
+
+.pager button {
+  background: none;
+  color: white;
+}
+
+.pager button:disabled {
+  opacity: 0.32;
+}
+
+.actions {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 4px;
+  border-radius: 20px;
+  background: var(--glass);
+  box-shadow: inset 0 0 0 1px #e6ddff14;
+  margin: 0 auto;
+  max-width: 420px;
+}
+
+.actions button,
+.actions a {
+  display: inline-flex;
+  min-width: 0;
+  min-height: 56px;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  border-radius: 15px;
+  gap: 4px;
+  padding: 4px 0;
+  color: #f6f3ff;
+  background: none;
+  text-decoration: none;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.actions button[aria-pressed="true"] {
+  color: #ffafcb;
+}
+
+.actions button[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+
+.actions .trash {
+  color: #ffbcc9;
+}
+
+.actions :disabled,
+.actions [aria-disabled="true"] {
+  opacity: 0.7;
+  color: var(--tint);
+  font-size: 11px;
+}
+
+@media (hover: hover) {
+  .actions button:enabled:hover,
+  .actions a[href]:hover,
+  .pager button:enabled:hover,
+  .top button:hover {
+    background: #e7dcff26;
+  }
+}
+
+.error {
+  font-size: 13px;
+  line-height: 1.4;
+  max-height: 3em;
+  overflow-y: auto;
+  color: #ffc1d1;
+}
+
+.remove {
+  width: 100%;
+  color: #a23452;
+  font-size: 14px;
+  background: #fff0f4;
+  border-radius: 14px;
+  font-weight: 650;
+}
+
+/* Keep the player and its controls visible in landscape. */
+@media (max-height: 540px) {
+  .top {
+    padding-block: 2px;
+  }
+  .top strong {
+    font-size: 14px;
+  }
+  .top span {
+    font-size: 12px;
+  }
+  .bottom {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    padding: 4px;
+    gap: 2px;
+    align-items: center;
+  }
+  .description,
+  .error {
+    grid-column: 1 / -1;
+  }
+  .description {
+    flex-direction: row;
+    justify-content: center;
+    gap: 4px;
+  }
+  .description p {
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+    margin: 0;
+    font-size: 13px;
+  }
+  .description button {
+    font-size: 13px;
+    min-height: 36px;
+    max-width: 60%;
+  }
+  .actions {
+    grid-column: 2;
+    width: 100%;
+    padding: 0;
+  }
+  .actions button,
+  .actions a {
+    min-height: 44px;
+    font-size: 11px;
+    line-height: 1.15;
+    gap: 2px;
+  }
+  .actions svg {
+    width: 19px;
+    height: 19px;
+  }
+  .pager {
+    gap: 0;
+    margin: 0;
+  }
+  .pager span {
+    min-width: 38px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .surface,
+  .surface img,
+  .surface video {
+    animation: none;
+    transition: none;
+  }
+}
