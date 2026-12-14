@@ -17,7 +17,7 @@
 
 ## 2. 환경변수
 
-프로젝트 루트의 [.env.example](../.env.example)을 참고해 `.env.local`을 설정합니다. 기존 파일이 있으면 필요한 항목만 추가합니다. 실행 환경에는 다음 네 값만 필요합니다.
+프로젝트 루트의 [.env.example](../.env.example)을 참고합니다. 로컬 실행 시 `.env.local`에 필요한 항목만 추가합니다. Vercel Production과 앱 실행 환경에는 다음 네 값만 필요합니다.
 
 | 환경변수 | 값과 사용 범위 |
 | --- | --- |
@@ -34,7 +34,17 @@
 
 ## 3. 한 번만 초기화
 
-Node.js 24.x에서 의존성을 설치한 후 실행합니다.
+Node.js 24.x에서 `npm ci`로 의존성을 설치한 후 아래 두 방법 중 하나를 사용합니다.
+
+**Windows에서 새 프로젝트를 설정하는 경우** PowerShell 7에서 [계정 입력 창](../scripts/setup-pair-windows.ps1)을 엽니다. 아래 두 항목은 해당 프로젝트의 Reference ID와 공개용 Publishable key로 바꿉니다. 창에 표시된 주소가 사잇날 전용 프로젝트와 일치할 때만 진행합니다.
+
+```powershell
+./scripts/setup-pair-windows.ps1 -ProjectRef '<project-ref>' -PublishableKey '<publishable-key>'
+```
+
+이메일, 비밀번호, Secret key는 입력 창에만 입력합니다. 도우미는 `.env.local`을 읽거나 쓰지 않고 초기화 스크립트에만 값을 전달합니다. Vercel에는 위 표의 네 값만 설정합니다. 표시된 주소와 키가 다른 프로젝트의 것이면 창을 닫습니다.
+
+**기존 사용자의 UID를 지정하거나 다른 운영체제에서 설정하는 경우** 로컬 초기화에 필요한 값까지 설정한 뒤 실행합니다.
 
 ```sh
 npm run setup:pair
