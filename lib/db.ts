@@ -6,7 +6,30 @@ export const configured = Boolean(url && key);
 let client: SupabaseClient | undefined;
 export function db() {
   if (!url || !key) throw new Error("Supabase 연결 설정을 먼저 완료해 주세요.");
-  return (client ??= createClient(url, key));
+  return (client ??= createClient(url, key, {
+    auth: { detectSessionInUrl: false },
+  }));
+}
+export async function signIn(person: "won" | "yana", password: string) {
+  const response = await fetch("/api/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ person, password }),
+    cache: "no-store",
+  });
+  if (response.status === 429)
+    throw new Error("시도가 너무 많아요. 잠시 후 다시 로그인해 주세요.");
+  if (response.status === 503)
+    throw new Error("두 계정의 연결 설정을 확인해 주세요.");
+  if (!response.ok)
+    throw new Error(
+      response.status === 401
+        ? "선택한 캐릭터와 비밀번호를 확인해 주세요."
+        : "로그인할 수 없어요. 잠시 후에 다시 시도해 주세요.",
+    );
+  const { access_token, refresh_token } = await response.json();
+  const { error } = await db().auth.setSession({ access_token, refresh_token });
+  if (error) throw new Error("로그인 시간이 만료됐어요. 다시 시도해 주세요.");
 }
 export function check<T>(result: {
   data: T;
@@ -16,15 +39,11 @@ export function check<T>(result: {
   return result.data;
 }
 export async function signOut() {
-  const { error } = await db().auth.signOut();
+  const { error } = await db().auth.signOut({ scope: "local" });
   if (error) throw new Error(error.message);
 }
 export function message(error: unknown) {
   const raw = error instanceof Error ? error.message : String(error);
-  if (/invalid login credentials/i.test(raw))
-    return "이메일 또는 비밀번호를 확인해 주세요.";
-  if (/email not confirmed/i.test(raw))
-    return "이메일의 인증 링크를 먼저 열어 주세요.";
   if (/rate limit/i.test(raw))
     return "요청이 많아요. 잠시 후 다시 시도해 주세요.";
   if (/failed to fetch|networkerror/i.test(raw))

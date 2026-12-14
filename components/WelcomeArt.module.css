@@ -1,0 +1,75 @@
+.party, .scatter {
+  position:absolute;
+  inset:0;
+  pointer-events:none;
+  overflow:hidden;
+}
+.quilt,.snowFriend,.treat {
+  position:absolute;
+  pointer-events:none;
+  bottom:9.6%;
+  left:50%;
+  transform:translateX(-50%);
+  width:calc(var(--size) * 1.75);
+}
+.snowFriend, .treat {
+  width:calc(var(--size) * .44);
+  bottom:6%;
+}
+.treat {width:calc(var(--size) * .49);z-index:1;}
+.balloon {
+  width:min(9cqw,13cqh);
+  position:absolute;
+  top:18%;
+  left:3.2%;
+}
+.balloon:nth-child(2) {top:26%;left:9%;width:min(6.4cqw,10cqh)}
+.balloon:nth-child(3) {top:24%;left:auto;right:3%}
+.balloon:nth-child(4) {top:12%;left:auto;right:9%;width:min(7cqw,11cqh)}
+.scatter {z-index:2;}
+.scatter i {
+  position:absolute;
+  left:50%;
+  top:61%;
+  background:var(--hue);
+  width:clamp(6px,2.15cqw,14px);
+  aspect-ratio:.8;
+  opacity:0;
+  border-radius:65% 12% 65% 15%;
+}
+.scatter i:nth-child(3n) {
+  clip-path:polygon(50% 0,63% 37%,100% 50%,63% 63%,50% 100%,37% 63%,0 50%,37% 37%);
+  width:clamp(10px,3.6cqw,21px);
+  background:#fffbd0;
+}
+@media (prefers-reduced-motion:no-preference) {
+  .scatter i {animation:bloom 1.37s var(--delay) ease-out both;}
+  .lid {animation:openGift 2.8s cubic-bezier(.4,0,.15,1) both;transform-origin:50px 41px;}
+  .snowBase {animation:roll 1s ease-out both;transform-origin:38px 62px;}
+  .snowHead {animation:drop 1s .9s ease-out both;transform-origin:38px 34px;}
+  .balloon {animation:rise 4s ease-in-out infinite alternate;animation-delay:calc(var(--i)*-1.7s);}
+  .flame {animation:flicker .9s ease-in-out infinite alternate;transform-origin:center;transform-box:fill-box;}
+  .quilt {animation:breathe 5.6s ease-in-out infinite;transform-origin:bottom;}
+}
+@keyframes roll {from{transform:translateX(-60px) rotate(-180deg) scale(.45);opacity:0}}
+@keyframes drop {
+  0% {transform:translate(53px,12px) rotate(25deg) scale(.5);opacity:0}
+  45% {transform:translate(15px,-13px) rotate(8deg);opacity:1}
+  72% {transform:translateY(2px) scale(1.05,.94)}
+  100% {transform:translateY(0)}
+}
+@keyframes openGift {
+  0%,25%,100% {transform:none}
+  32% {transform:rotate(-8deg)}
+  37% {transform:rotate(6deg)}
+  46%,72% {transform:translate(28px,-28px) rotate(28deg)}
+}
+@keyframes rise {to{transform:translate(3px,-9px) rotate(6deg)}}
+@keyframes breathe {50%{transform:translate(-50%,-3px) scaleY(1.04)}}
+@keyframes flicker {to{transform:rotate(8deg) scale(.9,1.13)}}
+@keyframes bloom {
+  0%{transform:translate(0,0) scale(.1);opacity:0}
+  16%{opacity:1}
+  54%{transform:translate(var(--dx),var(--dy)) rotate(var(--spin));opacity:1}
+  100%{transform:translate(calc(var(--dx) * 1.14),calc(var(--dy) + 33cqh)) rotate(calc(var(--spin) + 90deg));opacity:0}
+}

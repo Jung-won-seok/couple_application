@@ -53,11 +53,7 @@ export function Together() {
         </div>
         <div>
           <strong>{space.members.map((m) => m.nickname).join(" · ")}</strong>
-          <small>
-            {space.members.length === 2
-              ? "둘만의 공간"
-              : "상대를 기다리고 있어요"}
-          </small>
+          <small>둘만의 공간</small>
         </div>
         <button
           className="icon-btn"
@@ -67,17 +63,6 @@ export function Together() {
           <Icon name="settings" />
         </button>
       </div>
-      {space.members.length === 1 && (
-        <button
-          className="invite-banner"
-          onClick={() => open({ type: "invite" })}
-        >
-          <span>
-            <Icon name="us" /> 상대 초대하기
-          </span>
-          <Icon name="arrow" />
-        </button>
-      )}
       <div className="feature-grid">
         {features.map((f, i) => (
           <button key={f.title} onClick={() => setActive(i)}>

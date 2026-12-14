@@ -54,20 +54,6 @@ export function Brand() {
     </span>
   );
 }
-export function Art() {
-  return (
-    <div className="print-art" aria-hidden="true">
-      <span className="paper paper-back">
-        <i className="orb" />
-      </span>
-      <span className="paper paper-front">
-        <i className="petals" />
-        <i className="paper-rule" />
-      </span>
-      <span className="tape" />
-    </div>
-  );
-}
 export function Empty({
   icon,
   title,

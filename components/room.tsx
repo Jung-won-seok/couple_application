@@ -7,8 +7,7 @@ export type Panel =
   | { type: "detail"; id: string }
   | { type: "upload"; plan?: Plan }
   | { type: "media"; media: Media }
-  | { type: "settings" }
-  | { type: "invite" };
+  | { type: "settings" };
 export type Room = {
   space: Space;
   uid: string;

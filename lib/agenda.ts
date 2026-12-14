@@ -1,5 +1,6 @@
 import { milestones, yearly } from "./calendar.ts";
-import type { Plan, Kind } from "./model";
+import { celebrations } from "./welcome.ts";
+import type { Plan, Kind, Member } from "./model";
 export type Occurrence = {
   id: string;
   title: string;
@@ -13,8 +14,10 @@ export function agenda(
   start: string,
   from: string,
   to: string,
+  members?: Member[],
 ): Occurrence[] {
-  const result: Occurrence[] = milestones(start, from, to).map((m) => ({
+  const dates = members ? celebrations(start, members, from, to) : milestones(start, from, to);
+  const result: Occurrence[] = dates.map((m) => ({
     id: "auto-" + m.day + m.title,
     title: m.title,
     day: m.day,

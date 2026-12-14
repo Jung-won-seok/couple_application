@@ -1,0 +1,453 @@
+.landscape,
+.scene,
+.terrain,
+.fill {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.landscape {
+  isolation: isolate;
+  contain: paint;
+}
+
+.scene {
+  --cloud: #fff;
+  --cloud-alpha: 0.85;
+  --tint: transparent;
+  background:
+    radial-gradient(ellipse at 85% 40%, var(--light), transparent 38%),
+    linear-gradient(175deg, var(--zenith), var(--sky) 38%, var(--haze) 60%);
+}
+
+.scene + .scene {
+  animation: dissolve 0.8s ease-in-out both;
+}
+
+.scene[data-period="morning"] {
+  --zenith: #a2d1f3;
+  --sky: #e4edfa;
+  --haze: #ffd5b1;
+  --light: #fff1c5;
+  --ridge: #cdb6d4;
+  --far: #a7a8d2;
+  --near: #9fc0c4;
+  --tint: #ffdba925;
+}
+
+.scene[data-period="day"] {
+  --zenith: #93c6fa;
+  --sky: #c1e5ff;
+  --haze: #eeeaff;
+  --light: #fffcdf;
+  --ridge: #9bb7da;
+  --far: #83a2c9;
+  --near: #88bdc4;
+}
+
+.scene[data-period="sunset"] {
+  --zenith: #d5afdf;
+  --sky: #ffc0b7;
+  --haze: #ffdb97;
+  --light: #ffdfac;
+  --ridge: #d28ca1;
+  --far: #b07e9a;
+  --near: #a67e93;
+  --cloud: #fff5d3;
+  --tint: #ed767042;
+}
+
+.scene[data-period="night"] {
+  --zenith: #302c65;
+  --sky: #5d64b3;
+  --haze: #ceb4e6;
+  --light: #9484d76b;
+  --ridge: #8384c9;
+  --far: #636fb0;
+  --near: #5e69a4;
+  --cloud: #f2cdff;
+  --cloud-alpha: 0.24;
+  --tint: #4a489d66;
+}
+
+.scene[data-period="dawn"] {
+  --zenith: #191b48;
+  --sky: #42457f;
+  --haze: #9685c0;
+  --light: #917ad447;
+  --ridge: #6467a0;
+  --far: #434879;
+  --near: #383c6b;
+  --cloud: #ccc6ee;
+  --cloud-alpha: 0.19;
+  --tint: #29296794;
+}
+
+.scene[data-season="winter"] {
+  --meadow: #dde5ff;
+  --lit: #f9fbff;
+  --bank: #e9efff;
+  --shade: #b5c9ee;
+}
+
+.scene[data-season="autumn"] {
+  --meadow: #e79f67;
+  --lit: #fce3ae;
+  --bank: #f2c485;
+  --shade: #d58151;
+  --fern: #b86b48;
+}
+
+.scene[data-season="spring"] {
+  --meadow: #9dcdb8;
+  --lit: #e6f5c8;
+  --bank: #c0e0a7;
+  --shade: #7bbda1;
+  --fern: #65ab84;
+}
+
+.scene[data-season="summer"] {
+  --meadow: #5aa6c5;
+  --lit: #fff2d7;
+  --bank: #ffdfac;
+  --shade: #efa663;
+}
+
+.terrain::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(transparent 25%, var(--tint) 66%, var(--tint));
+}
+
+.clouds {
+  opacity: var(--cloud-alpha);
+  animation: drift 35s ease-in-out alternate infinite;
+}
+
+.orb {
+  position: absolute;
+  right: 9.5%;
+  top: 28%;
+  width: 12%;
+  height: 14%;
+  overflow: visible;
+  filter: drop-shadow(0 0 9px #ffecaa9c);
+}
+
+.scene[data-period="morning"] .orb {
+  top: 35%;
+  right: 13%;
+  animation: rise 24s ease-out both;
+}
+
+.scene[data-period="sunset"] .orb {
+  top: 37%;
+  right: 13.5%;
+  animation: rise 36s ease-in reverse both;
+}
+
+.scene[data-period="dawn"] .orb,
+.scene[data-period="night"] .orb {
+  right: 8%;
+  height: 12%;
+}
+
+.tree,
+.farTree,
+.pines,
+.cabin,
+.snowman {
+  position: absolute;
+  overflow: visible;
+}
+
+.tree {
+  left: -2.3%;
+  bottom: 27%;
+  width: 32%;
+  height: 43%;
+}
+
+.farTree {
+  right: -1.7%;
+  bottom: 25%;
+  width: 25%;
+  height: 33%;
+  transform: scaleX(-1);
+  opacity: 0.94;
+}
+
+.pines {
+  left: -1.5%;
+  bottom: 26%;
+  width: 30%;
+  height: 41%;
+}
+
+.cabin {
+  right: -0.7%;
+  bottom: 22%;
+  width: 24%;
+  height: 32%;
+}
+
+.snowman {
+  left: 3.3%;
+  bottom: 13%;
+  width: 13%;
+  height: 18%;
+  transform: rotate(-5deg);
+}
+
+.windowLight {
+  position: absolute;
+  right: 1.5%;
+  bottom: 29%;
+  width: 21%;
+  height: 19%;
+  background: radial-gradient(ellipse, #ffd78796, transparent 67%);
+}
+
+.shimmer {
+  animation: twinkle 3s ease-in-out infinite alternate;
+}
+
+.twinkle {
+  animation: twinkle 1.65s ease-in-out infinite alternate;
+}
+
+.meteor {
+  opacity: 0;
+  animation: shoot 13s linear infinite;
+}
+
+.swell {
+  animation: shimmer 3.5s ease-in-out infinite alternate;
+}
+
+.boat {
+  transform-origin: 81px 219px;
+  animation: bob 4s ease-in-out infinite alternate;
+}
+
+.gulls {
+  animation: drift 19s ease-in-out infinite alternate;
+}
+
+.wave {
+  animation: tide 6s ease-in-out infinite alternate;
+}
+
+.rustle {
+  transform-origin: 36px 176px;
+  animation: breeze 4s ease-in-out infinite alternate;
+}
+
+.grass {
+  transform-origin: 275px 360px;
+  animation: sway 2.5s ease-in-out infinite alternate;
+}
+
+.butterfly {
+  transform: translate(404px, 199px);
+  animation: flutter 8s ease-in-out infinite alternate;
+}
+
+.firefly {
+  animation: glow 5s ease-in-out infinite alternate;
+}
+
+.smoke {
+  opacity: 0.4;
+  animation: smoke 5s ease-in-out infinite;
+}
+
+.fall {
+  animation: fall linear infinite;
+  opacity: 0.76;
+}
+
+/* Leave the centered salutation clear, even while a petal crosses it. */
+.particles {
+  -webkit-mask-image: radial-gradient(ellipse 43% 32% at 50% 0%, transparent 70%, black);
+  mask-image: radial-gradient(ellipse 43% 32% at 50% 0%, transparent 70%, black);
+}
+
+@keyframes dissolve {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes drift {
+  from {
+    transform: translateX(-22px);
+  }
+  to {
+    transform: translateX(39px);
+  }
+}
+
+@keyframes rise {
+  from {
+    transform: translateY(16px);
+  }
+  to {
+    transform: translateY(-7px);
+  }
+}
+
+@keyframes twinkle {
+  from {
+    opacity: 0.42;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes shoot {
+  0%,
+  84% {
+    transform: translate(48px, -27px);
+    opacity: 0;
+  }
+  87% {
+    opacity: 0.95;
+  }
+  92%,
+  100% {
+    transform: translate(-167px, 96px);
+    opacity: 0;
+  }
+}
+
+@keyframes shimmer {
+  from {
+    opacity: 0.6;
+    transform: translateX(4px);
+  }
+  to {
+    opacity: 0.95;
+    transform: translateX(-8px);
+  }
+}
+
+@keyframes bob {
+  from {
+    transform: translate(-2px, -2px) rotate(-4deg);
+  }
+  to {
+    transform: translate(3px, 2px) rotate(4deg);
+  }
+}
+
+@keyframes tide {
+  from {
+    transform: translate(-14px, 4px);
+  }
+  to {
+    transform: translate(26px, -5px);
+  }
+}
+
+@keyframes breeze {
+  from {
+    transform: rotate(-1deg);
+  }
+  to {
+    transform: rotate(1.7deg);
+  }
+}
+
+@keyframes sway {
+  from {
+    transform: skewX(-4deg);
+  }
+  to {
+    transform: skewX(8deg);
+  }
+}
+
+@keyframes flutter {
+  0% {
+    transform: translate(404px, 199px) rotate(-20deg);
+  }
+  26% {
+    transform: translate(440px, 166px) rotate(12deg) scaleX(0.7);
+  }
+  53% {
+    transform: translate(458px, 194px) rotate(-8deg);
+  }
+  72% {
+    transform: translate(490px, 164px) rotate(12deg) scaleX(0.6);
+  }
+  100% {
+    transform: translate(466px, 129px) rotate(29deg);
+  }
+}
+
+@keyframes glow {
+  0% {
+    transform: translate(6px, 8px);
+    opacity: 0.15;
+  }
+  52% {
+    transform: translate(-13px, 1px);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(4px, -10px);
+    opacity: 0.38;
+  }
+}
+
+@keyframes smoke {
+  0% {
+    transform: translate(0, 5px);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.48;
+  }
+  100% {
+    transform: translate(6px, -18px);
+    opacity: 0;
+  }
+}
+
+@keyframes fall {
+  0% {
+    transform: translate(-9px, var(--start)) rotate(0deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.75;
+  }
+  50% {
+    transform: translate(20px, calc((var(--start) + var(--end)) / 2)) rotate(230deg);
+  }
+  85% {
+    opacity: 0.86;
+  }
+  100% {
+    transform: translate(-4px, var(--end)) rotate(340deg);
+    opacity: 0;
+  }
+}
+
+:global(html[data-paused]) .landscape * {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landscape .scene,
+  .landscape .scene * {
+    animation: none !important;
+  }
+}

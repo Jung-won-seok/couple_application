@@ -33,14 +33,13 @@ export type Couple = {
   revision: number;
   start_day: string;
   cover_path: string | null;
-  invite_code: string;
-  invite_until: string;
 };
 export type Member = {
   user_id: string;
   couple_id: string;
   nickname: string;
-  slot: number;
+  slot: 1 | 2;
+  birthday: string | null;
 };
 export type Media = {
   id: string;

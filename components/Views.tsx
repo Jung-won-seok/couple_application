@@ -10,7 +10,9 @@ import {
   pretty,
 } from "../lib/calendar";
 import { categories, kindName, type Plan, type Kind } from "../lib/model";
-import { Art, Empty, Icon, Section, SignedMedia } from "./ui";
+import { Empty, Icon, Section, SignedMedia } from "./ui";
+import { WelcomeScene } from "./WelcomeScene";
+import type { useWelcome } from "./useWelcome";
 import { useRoom } from "./room";
 export function PageHead({
   title,
@@ -34,7 +36,7 @@ function KindTag({ kind }: { kind: Kind }) {
     </span>
   );
 }
-export function Home() {
+export function Home({ welcome }: { welcome: ReturnType<typeof useWelcome> }) {
   const { space, today, open, go } = useRoom();
   const days = distance(space.couple.start_day, today) + 1;
   const upcoming = space.plans
@@ -45,8 +47,13 @@ export function Home() {
     space.couple.start_day,
     today,
     plusDays(today, 370),
+    space.members,
   ).filter((x) => x.kind === "anniversary")[0];
   const recent = space.media.slice(0, 4);
+  const past = space.plans
+    .filter(p => p.kind === "date" && p.end_day && p.end_day < today)
+    .sort((a, b) => b.end_day!.localeCompare(a.end_day!))
+    .slice(0, 3);
   const latestMoments = space.moments
     .map((m) => ({ m, p: space.plans.find((p) => p.id === m.plan_id) }))
     .filter((x) => x.p)
@@ -54,46 +61,20 @@ export function Home() {
     .slice(0, 2);
   return (
     <>
-      <div className="home-date">{pretty(today, true)}</div>
-      <PageHead title="우리의 오늘" />
-      <section
-        className={
-          "home-cover " + (space.couple.cover_path ? "with-photo" : "")
-        }
-        aria-label="함께한 일수"
-      >
-        {space.couple.cover_path ? (
-          <SignedMedia
-            className="hero-img"
-            path={space.couple.cover_path}
-            mime="image/jpeg"
-            alt="우리의 커플 사진"
-          />
-        ) : (
-          <Art />
-        )}
-        <div className="home-caption">
-          <span>
-            <Icon name="heart" size={17} /> 함께한 지
-          </span>
-          <h2>
-            {days.toLocaleString()}
-            <small>일째</small>
-          </h2>
-          <p>{pretty(space.couple.start_day, true)}부터</p>
+      <section className="postcard" aria-label="우리의 오늘">
+        <WelcomeScene {...welcome} />
+        <div className="together-since">
+          {space.couple.cover_path && (
+            <SignedMedia className="couple-photo" path={space.couple.cover_path}
+              mime="image/jpeg" alt="우리의 커플 사진" />
+          )}
+          <div>
+            <strong>함께한 지 <b>{days.toLocaleString("ko-KR")}</b>일째</strong>
+            <small>{pretty(space.couple.start_day, true)}부터</small>
+          </div>
+          <time dateTime={today}>{pretty(today)}</time>
         </div>
       </section>
-      {space.members.length === 1 && (
-        <button
-          className="invite-banner"
-          onClick={() => open({ type: "invite" })}
-        >
-          <span>
-            <Icon name="us" /> 상대 초대하기
-          </span>
-          <Icon name="arrow" />
-        </button>
-      )}
       <div className="summary-grid">
         <Section title="다음 데이트">
           {upcoming ? (
@@ -117,7 +98,7 @@ export function Home() {
               <span className="sum-icon">
                 <Icon name="date" />
               </span>
-              <strong>첫 데이트 등록하기</strong>
+                <strong>데이트 등록하기</strong>
               <small>
                 만날 날을 정해 봐요 <Icon name="arrow" size={14} />
               </small>
@@ -198,6 +179,19 @@ export function Home() {
           </button>
         ))}
       </Section>
+      {past.length > 0 && (
+        <Section title="최근 데이트">
+          <div className="card list">
+            {past.map(plan => (
+              <button key={plan.id} className="list-row"
+                onClick={() => open({type:"detail", id:plan.id})}>
+                <small>{pretty(plan.start_day!)}</small>
+                <strong>{plan.title}</strong><Icon name="right" size={16} />
+              </button>
+            ))}
+          </div>
+        </Section>
+      )}
     </>
   );
 }
@@ -212,6 +206,7 @@ export function Calendar() {
     space.couple.start_day,
     days[0],
     days[days.length - 1],
+    space.members,
   );
   const visible = filter ? all.filter((a) => a.kind === filter) : all;
   const selectedEvents = visible.filter(

@@ -11,23 +11,24 @@
     "build": "next build --webpack",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/calendar.test.mjs",
+    "setup:pair": "node --env-file-if-exists=.env.local scripts/setup-pair.mjs",
+    "test": "node --experimental-strip-types --test tests/calendar.test.mjs tests/welcome.test.mjs tests/setup-pair.test.mjs",
     "test:database": "node --test tests/database.test.mjs"
   },
   "dependencies": {
-    "@supabase/supabase-js": "2.100.0",
+    "@supabase/supabase-js": "2.110.0",
     "next": "^16.2.0",
     "react": "^19.2.5",
     "react-dom": "^19.2.5"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.3.7",
+    "@electric-sql/pglite": "0.4.1",
     "@types/node": "^22.0.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "autoprefixer": "^10.4.20",
     "postcss": "^8.5.6",
-    "tailwindcss": "3.4.17",
+    "tailwindcss": "3.4.19",
     "typescript": "~5.9.3"
   }
 }

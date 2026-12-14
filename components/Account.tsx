@@ -1,9 +1,15 @@
 "use client";
-import { useState, type FormEvent } from "react";
-import { check, configured, db, uploadFile, bucket, signOut } from "../lib/db";
-import { koreaDay, pretty } from "../lib/calendar";
+import { useEffect, useState, type FormEvent } from "react";
 import {
-  Art,
+  bucket,
+  check,
+  configured,
+  db,
+  signIn,
+  signOut,
+  uploadFile,
+} from "../lib/db";
+import {
   Brand,
   Dialog,
   Field,
@@ -12,275 +18,199 @@ import {
   SignedMedia,
   useAction,
 } from "./ui";
+import { Character } from "./Character";
 import { useRoom } from "./room";
-export function Gate({ invite }: { invite: string }) {
-  const [signup, setSignup] = useState(false),
-    [sent, setSent] = useState(false);
-  const a = useAction();
-  function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const form = new FormData(e.currentTarget);
-    void a.run(async () => {
-      const email = String(form.get("email")).trim(),
-        password = String(form.get("password"));
-      if (signup) {
-        const redirect = new URL("/", window.location.origin);
-        if (invite) redirect.searchParams.set("invite", invite);
-        const data = check(
-          await db().auth.signUp({
-            email,
-            password,
-            options: { emailRedirectTo: redirect.href },
-          }),
-        );
-        if (!data.session) setSent(true);
-      } else check(await db().auth.signInWithPassword({ email, password }));
-    });
-  }
+import styles from "./Account.module.css";
+
+const people = [
+  { id: "won", name: "원석", greeting: "wag" },
+  { id: "yana", name: "야나", greeting: "ears" },
+] as const;
+type Person = (typeof people)[number]["id"];
+
+function Sky() {
   return (
-    <main className="entrance">
-      <header className="entry-head">
-        <Brand />
-      </header>
-      <div className="gate-layout">
-        <section className="gate-cover">
-          <div className="cover-caption">
-            <Icon name="book" /> 커플 다이어리
-          </div>
-          <Art />
-          <div className="gate-heading">
-            <h1>
-              둘이 모은
-              <br />
-              <em>날들.</em>
-            </h1>
-            <p>가고 싶은 곳부터 함께한 순간까지.</p>
-          </div>
-        </section>
-        <section className="entry-form">
-          <div className="title-sign">
-            <Icon name="heart" size={24} />
-          </div>
-          <h2>
-            {invite
-              ? "초대장이 도착했어요"
-              : signup
-                ? "사잇날 시작하기"
-                : "우리 공간 열기"}
-          </h2>
-          <p className="muted">
-            {invite
-              ? "로그인하고 상대의 커플 공간에 참여하세요."
-              : "각자의 계정으로 둘만의 다이어리를 열어요."}
-          </p>
-          <div className="seg">
-            <button
-              type="button"
-              aria-pressed={!signup}
-              onClick={() => {
-                setSignup(false);
-                setSent(false);
-              }}
-            >
-              로그인
-            </button>
-            <button
-              type="button"
-              aria-pressed={signup}
-              onClick={() => {
-                setSignup(true);
-                setSent(false);
-              }}
-            >
-              회원가입
-            </button>
-          </div>
-          <form onSubmit={submit} className="stack">
-            <Field label="이메일">
-              <input
-                type="email"
-                name="email"
-                required
-                autoComplete="email"
-                placeholder="you@example.com"
-              />
-            </Field>
-            <Field label="비밀번호">
-              <input
-                name="password"
-                type="password"
-                required
-                minLength={signup ? 8 : 1}
-                autoComplete={signup ? "new-password" : "current-password"}
-                placeholder={signup ? "8자 이상 입력" : "비밀번호 입력"}
-              />
-            </Field>
-            <Notice text={a.error} />
-            {sent && (
-              <p role="status" className="info">
-                인증 메일을 보냈어요. 링크를 연 뒤 로그인해 주세요.
-              </p>
-            )}
-            {!configured && (
-              <p className="info">
-                연결 준비 중이에요. 프로젝트에 Supabase URL과 공개 키를 설정하면
-                로그인할 수 있어요.
-              </p>
-            )}
-            <button className="primary wide" disabled={a.busy || !configured}>
-              {a.busy ? "잠시만요…" : signup ? "계정 만들기" : "로그인"}{" "}
-              <Icon name="arrow" />
-            </button>
-          </form>
-        </section>
+    <div className={styles.sky} aria-hidden="true">
+      <div className={styles.clouds} />
+      <div className={styles.sparkles}>
+        <Icon name="spark" size={18} />
+        <Icon name="spark" size={12} />
+        <Icon name="spark" size={22} />
+        <Icon name="spark" size={14} />
       </div>
+    </div>
+  );
+}
+
+export function Gate() {
+  const [person, select] = useState<Person | null>(null);
+  const [greeting, setGreeting] = useState(true);
+  const [visible, setVisible] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+  const action = useAction();
+  const canLogin = configured && !action.busy && person !== null;
+
+  useEffect(() => {
+    const timer = setTimeout(() => setGreeting(false), 1600);
+    return () => clearTimeout(timer);
+  }, [person]);
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!canLogin) return;
+    const password = new FormData(event.currentTarget).get("password");
+    if (typeof password !== "string" || !password) return;
+    setVisible(false);
+    setSubmitted(true);
+    void action.run(() => signIn(person, password));
+  }
+
+  return (
+    <main className={styles.gate}>
+      <Sky />
+      <section className={styles.panel} aria-labelledby="welcome">
+        <Brand />
+        <h1 id="welcome">누가 왔을까요?</h1>
+        <form
+          onSubmit={submit}
+          onChange={() => setSubmitted(false)}
+          method="post"
+          className={styles.login}
+        >
+          <fieldset className={styles.picker} disabled={action.busy}>
+            <legend className={styles.srOnly}>내 캐릭터 선택</legend>
+            {people.map(({ id, name, greeting: reaction }) => {
+              const selected = person === id;
+              const pose = selected ? "smile" : "idle";
+              const hello = selected ? reaction : "wave";
+              return (
+                <label key={id} className={styles.choice} data-person={id}>
+                  <input
+                    className={styles.srOnly}
+                    type="radio"
+                    name="person"
+                    value={id}
+                    checked={selected}
+                    required
+                    onChange={() => {
+                      select(id);
+                      setGreeting(true);
+                      setVisible(false);
+                    }}
+                  />
+                  <span className={styles.portrait}>
+                    <span className={styles.check} aria-hidden="true">
+                      <svg
+                        viewBox="0 0 16 16"
+                        width="16"
+                        height="16"
+                        fill="none"
+                      >
+                        <path
+                          d="m3 8 3.5 3.5L13 5"
+                          stroke="currentColor"
+                          strokeWidth="2.1"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    </span>
+                    <span className={styles.figure} aria-hidden="true">
+                      <Character person={id} action={greeting ? hello : pose} />
+                    </span>
+                    <span className={styles.name}>{name}</span>
+                  </span>
+                </label>
+              );
+            })}
+          </fieldset>
+          <div className={styles.password}>
+            <Icon name="lock" size={19} />
+            <input
+              key={person}
+              name="password"
+              aria-label="비밀번호"
+              type={visible ? "text" : "password"}
+              placeholder="비밀번호"
+              autoComplete="current-password"
+              autoCapitalize="none"
+              spellCheck={false}
+              maxLength={1024}
+              required
+              disabled={!canLogin}
+            />
+            <button
+              type="button"
+              aria-label={visible ? "비밀번호 숨기기" : "비밀번호 보기"}
+              disabled={!canLogin}
+              onClick={() => setVisible(!visible)}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                width="21"
+                height="21"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <path d="M2 12Q12-3 22 12Q12 27 2 12Z" />
+                <circle cx="12" cy="12" r="3.3" />
+                {visible && <path d="M3.5 3.5 20.5 20.5" />}
+              </svg>
+            </button>
+          </div>
+          <Notice text={submitted ? action.error : ""} />
+          <button className={styles.enter} disabled={!canLogin}>
+            {action.busy ? "열고 있어요…" : "로그인"}
+            <Icon name="arrow" size={18} />
+          </button>
+          {!configured && (
+            <p className={styles.setup} role="status">
+              Supabase 연결 설정을 마치면 로그인할 수 있어요.
+            </p>
+          )}
+        </form>
+      </section>
     </main>
   );
 }
-export function Connect({
-  invite,
-  refresh,
-}: {
-  invite: string;
-  refresh: () => Promise<void>;
-}) {
-  const [join, setJoin] = useState(Boolean(invite));
-  const a = useAction();
-  function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    void a.run(async () => {
-      check(
-        await db().rpc("connect_space", {
-          nick: String(f.get("nick")).trim(),
-          since_day: join ? null : f.get("since"),
-          code: join ? String(f.get("code")).trim() : null,
-        }),
-      );
-      await refresh();
-    });
-  }
+
+export function Locked() {
+  const action = useAction();
   return (
-    <main className="entrance">
-      <header className="entry-head">
+    <main className={styles.gate}>
+      <Sky />
+      <section className={styles.panel}>
         <Brand />
-        <button className="link" onClick={() => void a.run(signOut)}>
+        <h1>공간을 열 수 없어요</h1>
+        <p>이 계정의 커플 프로필이 준비되지 않았어요.</p>
+        <Notice text={action.error} />
+        <button
+          type="button"
+          className={styles.enter}
+          disabled={action.busy}
+          onClick={() => void action.run(signOut)}
+        >
           로그아웃
         </button>
-      </header>
-      <div className="onboard card">
-        <div className="title-sign">
-          <Icon name="us" />
-        </div>
-        <h1>둘만의 공간 만들기</h1>
-        <p className="muted">한 사람이 공간을 만들고 상대를 초대해요.</p>
-        <div className="seg">
-          <button aria-pressed={!join} onClick={() => setJoin(false)}>
-            새 공간
-          </button>
-          <button aria-pressed={join} onClick={() => setJoin(true)}>
-            초대로 참여
-          </button>
-        </div>
-        <form className="stack" onSubmit={submit}>
-          <Field label="내 닉네임">
-            <input
-              name="nick"
-              autoComplete="nickname"
-              maxLength={30}
-              required
-            />
-          </Field>
-          {join ? (
-            <Field label="초대 코드">
-              <input
-                name="code"
-                defaultValue={invite}
-                autoCapitalize="none"
-                spellCheck={false}
-                required
-              />
-            </Field>
-          ) : (
-            <Field label="사귀기 시작한 날">
-              <input type="date" name="since" max={koreaDay()} required />
-            </Field>
-          )}
-          <Notice text={a.error} />
-          <button className="primary" disabled={a.busy}>
-            {join ? "공간에 참여하기" : "공간 만들기"}
-          </button>
-        </form>
-      </div>
+      </section>
     </main>
   );
 }
-export function Invite() {
-  const { space, open, refresh, notify } = useRoom();
-  const a = useAction();
-  const c = space.couple;
-  const expired = Date.parse(c.invite_until) < Date.now();
-  const url = window.location.origin + "/?invite=" + c.invite_code;
-  return (
-    <Dialog title="상대 초대하기" onClose={() => open(null)}>
-      {space.members.length === 2 ? (
-        <p>두 사람이 모두 연결됐어요.</p>
-      ) : (
-        <div className="stack">
-          <p className="muted">
-            상대가 자신의 계정으로 로그인한 뒤 이 초대를 열면 둘의 기록이
-            연결돼요.
-          </p>
-          <Field label="초대 코드">
-            <input
-              readOnly
-              value={c.invite_code}
-              onFocus={(e) => e.target.select()}
-            />
-          </Field>
-          <Field label="초대 링크">
-            <input readOnly value={url} onFocus={(e) => e.target.select()} />
-          </Field>
-          <small>
-            {expired
-              ? "만료된 초대예요. 새 코드를 받아 주세요."
-              : pretty(koreaDay(new Date(c.invite_until))) + "까지 유효해요."}
-          </small>
-          <button
-            className="primary"
-            disabled={expired || a.busy}
-            onClick={() =>
-              void a.run(async () => {
-                await navigator.clipboard.writeText(url);
-                notify("초대 링크를 복사했어요.");
-              })
-            }
-          >
-            초대 링크 복사
-          </button>
-          <button
-            className="secondary"
-            disabled={a.busy}
-            onClick={() =>
-              void a.run(async () => {
-                check(await db().rpc("renew_invite"));
-                await refresh();
-                notify("새 초대 코드를 발급했어요.");
-              })
-            }
-          >
-            새 코드 발급
-          </button>
-          <Notice text={a.error} />
-        </div>
-      )}
-    </Dialog>
-  );
-}
+
 export function Settings() {
   const { space, uid, open, refresh, today, notify } = useRoom();
   const a = useAction();
   const me = space.members.find((m) => m.user_id === uid)!;
+  // A refresh while the form is open shouldn't make an untouched field
+  // look like a local edit that overwrites the other device's change.
+  const [initial] = useState({
+    since: space.couple.start_day,
+    birthday: me.birthday,
+    nick: me.nickname,
+  });
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
@@ -296,10 +226,14 @@ export function Settings() {
         photo = (await uploadFile(file, space.couple.id, uid)).path;
       }
       const since = String(f.get("since"));
+      const birthday = String(f.get("birthday")) || null;
+      const nick = String(f.get("nick")).trim();
       const change = await db().rpc("save_profile", {
-        nick: String(f.get("nick")).trim(),
-        since_day: since === space.couple.start_day ? null : since,
+        nick: nick === initial.nick ? me.nickname : nick,
+        since_day: since === initial.since ? null : since,
         photo_path: photo,
+        birthday_day: birthday,
+        change_birthday: birthday !== initial.birthday,
       });
       if (change.error) {
         if (photo && change.status >= 400 && change.status < 500)
@@ -332,7 +266,16 @@ export function Settings() {
             required
             maxLength={30}
             name="nick"
-            defaultValue={me.nickname}
+            defaultValue={initial.nick}
+          />
+        </Field>
+        <Field label="내 생일">
+          <input
+            type="date"
+            name="birthday"
+            autoComplete="bday"
+            max={today}
+            defaultValue={initial.birthday ?? ""}
           />
         </Field>
         <Field label="사귀기 시작한 날">
@@ -341,7 +284,7 @@ export function Settings() {
             name="since"
             required
             max={today}
-            defaultValue={space.couple.start_day}
+            defaultValue={initial.since}
           />
         </Field>
         <Field label="커플 사진">

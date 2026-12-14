@@ -1,9 +1,9 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { check, configured, db, message, readSpace } from "../lib/db";
-import { koreaDay } from "../lib/calendar";
+import { useWelcome } from "./useWelcome";
 import type { Space } from "../lib/model";
-import { Gate, Connect, Settings, Invite } from "./Account";
+import { Gate, Locked, Settings } from "./Account";
 import { Icon, Brand, type IconName } from "./ui";
 import { RoomContext, type Tab, type Panel } from "./room";
 import { Home, Calendar, Dates } from "./Views";
@@ -28,19 +28,14 @@ export default function Saitnal() {
   const [tab, setTab] = useState<Tab>("home"),
     [panel, open] = useState<Panel | null>(null),
     [error, setError] = useState(""),
-    [toast, notify] = useState(""),
-    [invite, setInvite] = useState(""),
-    [today, setToday] = useState(koreaDay);
+    [toast, notify] = useState("");
+  const welcome = useWelcome(uid, space, tab === "home" && !panel);
   const generation = useRef(0),
     user = useRef<string | null>(null);
   const loaded = useRef<Space | null | undefined>(undefined),
     running = useRef<Promise<void> | null>(null),
     queued = useRef(false);
   useEffect(() => {
-    const incoming = new URLSearchParams(location.search).get("invite");
-    if (incoming && /^[a-f\d]{32}$/i.test(incoming))
-      sessionStorage.setItem("saitnal-invite", incoming);
-    setInvite(sessionStorage.getItem("saitnal-invite") || "");
     const tabChanged = () => {
       setTab(currentTab());
       open(null);
@@ -50,9 +45,14 @@ export default function Saitnal() {
     if ("serviceWorker" in navigator && process.env.NODE_ENV === "production")
       void navigator.serviceWorker.register("/sw.js").catch(() => {});
     const sub = configured
-      ? db().auth.onAuthStateChange((_event, session) => {
+      ? db().auth.onAuthStateChange((event, session) => {
           const next = session?.user.id ?? null;
           if (user.current !== next) {
+            // Keep deep links when restoring a session, but greet a new login at home.
+            if (next && event === "SIGNED_IN") {
+              setTab("home");
+              if (location.hash) history.replaceState(history.state, "", "#home");
+            }
             generation.current++;
             user.current = next;
             loaded.current = undefined;
@@ -87,12 +87,6 @@ export default function Saitnal() {
           loaded.current = data;
           setSpace(data);
           setError("");
-          setToday(koreaDay());
-          if (data) {
-            sessionStorage.removeItem("saitnal-invite");
-            if (new URLSearchParams(location.search).has("invite"))
-              history.replaceState(null, "", location.pathname + location.hash);
-          }
         } while (queued.current);
       } catch (e) {
         if (seq === generation.current && user.current === uid)
@@ -120,7 +114,6 @@ export default function Saitnal() {
           await db().from("couples").select("id,revision").maybeSingle(),
         );
         if (!active || uid !== user.current) return;
-        setToday(koreaDay());
         if (
           loaded.current === undefined ||
           v?.id !== loaded.current?.couple.id ||
@@ -153,7 +146,7 @@ export default function Saitnal() {
     if (location.hash !== "#" + t) location.hash = t;
     window.scrollTo({ top: 0 });
   }
-  if (uid === null) return <Gate invite={invite} />;
+  if (uid === null) return <Gate />;
   if (uid === undefined || space === undefined)
     return (
       <main className="loading-screen">
@@ -169,10 +162,10 @@ export default function Saitnal() {
         )}
       </main>
     );
-  if (!space) return <Connect invite={invite} refresh={refresh} />;
+  if (!space || space.members.length !== 2) return <Locked />;
   return (
     <RoomContext.Provider
-      value={{ space, uid, today, refresh, open, go, notify }}
+      value={{ space, uid, today: welcome.today, refresh, open, go, notify }}
     >
       <div className="shell">
         <header className="app-head">
@@ -197,7 +190,7 @@ export default function Saitnal() {
             </div>
           )}
           {tab === "home" ? (
-            <Home />
+            <Home welcome={welcome} />
           ) : tab === "calendar" ? (
             <Calendar />
           ) : tab === "date" ? (
@@ -222,7 +215,6 @@ export default function Saitnal() {
         </nav>
       </div>
       {panel?.type === "settings" && <Settings />}
-      {panel?.type === "invite" && <Invite />}
       {panel?.type === "edit" && (
         <PlanEditor key={panel.plan?.id ?? "new"} panel={panel} />
       )}

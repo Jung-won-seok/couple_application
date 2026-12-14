@@ -1,0 +1,499 @@
+.character {
+  --toward: 1;
+  --rest: 0px;
+  --beat: 3.8s;
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  overflow: visible;
+  pointer-events: none;
+}
+.character[data-person="yana"] {
+  --toward: -1;
+  --beat: 4.6s;
+}
+.pose,
+.breath {
+  transform-origin: 100px 187px;
+}
+.head {
+  transform-origin: 100px 123px;
+  transform: translateY(var(--rest));
+  transition: transform 360ms cubic-bezier(0.2, 0.82, 0.3, 1.14);
+}
+.floppy {
+  transform-origin: 52px 56px;
+}
+.upright {
+  transform-origin: 74px 59px;
+}
+.blink {
+  transform-origin: 74px 93px;
+}
+.tail {
+  transform-origin: 62px 162px;
+}
+.leftLeg,
+.rightLeg {
+  transform-origin: 78px 164px;
+}
+.outerPaw,
+.prop {
+  transform-origin: 62px 133px;
+}
+.innerPaw {
+  transform-origin: 138px 133px;
+}
+.outerPaw,
+.innerPaw {
+  transition: transform 0.25s ease;
+}
+
+.character:is([data-action="sleep"], [data-action="sit"], [data-action="gaze"]) {
+  --rest: 5px;
+}
+.character[data-action="sleep"] .head {
+  transform: translateY(9px) rotate(calc(7deg * var(--toward)));
+}
+.character[data-action="sleep"] .upright {
+  transform: rotate(-21deg);
+}
+.character[data-action="gaze"] .head {
+  transform: translateY(-3px) rotate(calc(-8deg * var(--toward)));
+}
+.character:is([data-action="look"], [data-action="hold"]) .head {
+  transform: translateX(calc(4px * var(--toward))) rotate(calc(5deg * var(--toward)));
+}
+.character[data-action="hug"] .head {
+  transform: rotate(calc(9deg * var(--toward)));
+}
+.character[data-action="hug"] .outerPaw {
+  transform: rotate(-44deg);
+}
+.character[data-action="stretch"] .outerPaw {
+  transform: rotate(112deg);
+}
+.character[data-action="stretch"] .innerPaw {
+  transform: rotate(-112deg);
+}
+.character[data-action="wave"] .outerPaw {
+  transform: rotate(87deg);
+}
+.character[data-action="play"] .outerPaw {
+  transform: rotate(19deg);
+}
+.character[data-action="tilt"] .head {
+  transform: rotate(calc(12deg * var(--toward)));
+}
+.character[data-action="shy"] .head {
+  transform: translateY(6px);
+}
+.character[data-action="ears"] .upright {
+  transform: rotate(9deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .breath {
+    animation: breathe var(--beat) ease-in-out infinite;
+  }
+  .blink {
+    animation: blink var(--beat) ease-in-out infinite;
+  }
+  .floppy {
+    animation: flutter var(--beat) ease-in-out infinite;
+  }
+  .upright {
+    animation: twitch var(--beat) ease-in-out infinite;
+  }
+  .tail {
+    animation: sway 2.4s ease-in-out infinite;
+  }
+  .character:is([data-action="idle"], [data-action="sit"]) .head {
+    animation: breatheHead var(--beat) ease-in-out infinite;
+  }
+  .character:is([data-action="wag"], [data-action="wave"], [data-action="smile"], [data-action="run"])
+    .tail {
+    animation: wag 0.36s ease-in-out infinite;
+  }
+  .character[data-action="wave"] .outerPaw {
+    animation: wave 0.44s ease-in-out infinite;
+  }
+  .character:is([data-action="jump"], [data-action="smile"], [data-action="wag"]) .pose {
+    animation: spring 0.68s cubic-bezier(0.34, 0.05, 0.38, 1) both;
+  }
+  .character[data-action="jump"] .outerPaw {
+    transform: rotate(51deg);
+  }
+  .character[data-action="jump"] .innerPaw {
+    transform: rotate(-51deg);
+  }
+  .character[data-action="jump"] .floppy,
+  .character[data-action="ears"] .floppy {
+    animation: floppyBounce 0.66s ease-in-out;
+  }
+  .character:is([data-action="jump"], [data-action="ears"]) .upright {
+    animation: perk 0.78s cubic-bezier(0.2, 0.7, 0.3, 1);
+  }
+  .character[data-action="stretch"] .pose {
+    animation: stretch 3.8s ease-in-out infinite;
+  }
+  .character[data-action="rub"] .outerPaw {
+    animation: rub 0.55s ease-in-out infinite;
+  }
+  .character[data-action="sleep"] .pose {
+    animation: breathe 5.6s ease-in-out infinite;
+  }
+  .character[data-action="sleep"] .upright {
+    animation: drowsy 6s ease-in-out infinite;
+  }
+  .character[data-action="sleep"] .tail {
+    animation: none;
+  }
+  .character[data-action="shy"] .pose {
+    animation: shy 0.86s ease-in-out;
+  }
+  .character[data-action="look"] .blink {
+    animation: glance var(--beat) ease-in-out infinite;
+  }
+  .character[data-action="gaze"] .blink {
+    animation: gaze 4.7s ease-in-out infinite;
+  }
+  .character[data-action="hug"] .pose {
+    animation: cuddle 0.85s ease-in-out both;
+  }
+  .character[data-action="hug"] .outerPaw {
+    animation: squeeze 0.73s ease-in-out;
+  }
+  .character[data-action="hold"] .innerPaw {
+    animation: swing 2.8s ease-in-out infinite;
+  }
+  .character[data-action="play"] .prop,
+  .character[data-action="play"] .outerPaw {
+    animation: show 2.9s ease-in-out infinite;
+  }
+  .character[data-action="play"] .head {
+    animation: nod 2.9s ease-in-out infinite;
+  }
+  .character[data-action="walk"] {
+    --step: 1.08s;
+  }
+  .character[data-action="run"] {
+    --step: 0.49s;
+  }
+  .character:is([data-action="walk"], [data-action="run"]) .pose {
+    animation: bounce calc(var(--step) / 2) ease-in-out infinite;
+  }
+  .character:is([data-action="walk"], [data-action="run"]) .floppy {
+    animation: floppyBounce var(--step) ease-in-out infinite;
+  }
+  .character:is([data-action="walk"], [data-action="run"]) .upright {
+    animation-duration: var(--step);
+  }
+  .character:is([data-action="walk"], [data-action="run"]) .leftLeg {
+    animation: stride var(--step) ease-in-out infinite;
+  }
+  .character:is([data-action="walk"], [data-action="run"]) .rightLeg {
+    animation: stride var(--step) ease-in-out infinite;
+    animation-delay: calc(var(--step) / -2);
+  }
+  .character:is([data-action="walk"], [data-action="run"]) .innerPaw,
+  .character:is([data-action="walk"], [data-action="run"]) .outerPaw {
+    animation: pump var(--step) ease-in-out infinite;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .character * {
+    transition: none;
+  }
+}
+@keyframes breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.012, 1.032);
+  }
+}
+@keyframes breatheHead {
+  0%,
+  100% {
+    transform: translateY(var(--rest));
+  }
+  50% {
+    transform: translateY(calc(var(--rest) - 2px));
+  }
+}
+@keyframes blink {
+  0%,
+  68%,
+  73%,
+  100% {
+    transform: scaleY(1);
+  }
+  70% {
+    transform: scaleY(0.09);
+  }
+}
+@keyframes flutter {
+  0%,
+  48%,
+  60%,
+  100% {
+    transform: rotate(0);
+  }
+  52% {
+    transform: rotate(6deg);
+  }
+  56% {
+    transform: rotate(-3deg);
+  }
+}
+@keyframes twitch {
+  0%,
+  26%,
+  44%,
+  100% {
+    transform: rotate(0);
+  }
+  30% {
+    transform: rotate(-6deg);
+  }
+  36% {
+    transform: rotate(5deg);
+  }
+}
+@keyframes sway {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+  38% {
+    transform: rotate(12deg);
+  }
+  65% {
+    transform: rotate(-5deg);
+  }
+}
+@keyframes wag {
+  0%,
+  100% {
+    transform: rotate(-19deg);
+  }
+  50% {
+    transform: rotate(25deg);
+  }
+}
+@keyframes wave {
+  0%,
+  100% {
+    transform: rotate(66deg);
+  }
+  50% {
+    transform: rotate(114deg);
+  }
+}
+@keyframes spring {
+  0%,
+  100% {
+    transform: none;
+  }
+  17% {
+    transform: scale(1.055, 0.91);
+  }
+  49% {
+    transform: translateY(-18px) scale(0.98, 1.03);
+  }
+  75% {
+    transform: scale(1.05, 0.92);
+  }
+  87% {
+    transform: translateY(-4px);
+  }
+}
+@keyframes floppyBounce {
+  0%,
+  100% {
+    transform: none;
+  }
+  33% {
+    transform: rotate(-9deg);
+  }
+  58% {
+    transform: rotate(24deg);
+  }
+  82% {
+    transform: rotate(-4deg);
+  }
+}
+@keyframes perk {
+  0% {
+    transform: rotate(-13deg) scaleY(0.88);
+  }
+  42% {
+    transform: rotate(13deg) scaleY(1.08);
+  }
+  66% {
+    transform: rotate(-3deg);
+  }
+  100% {
+    transform: rotate(8deg);
+  }
+}
+@keyframes stretch {
+  0%,
+  70%,
+  100% {
+    transform: scale(1);
+  }
+  30%,
+  40% {
+    transform: scale(0.98, 1.05) rotate(calc(4deg * var(--toward)));
+  }
+}
+@keyframes rub {
+  0%,
+  100% {
+    transform: translate(0, 3px);
+  }
+  50% {
+    transform: translate(4px, -4px);
+  }
+}
+@keyframes drowsy {
+  0%,
+  68%,
+  85%,
+  100% {
+    transform: rotate(-21deg);
+  }
+  72%,
+  79% {
+    transform: rotate(-16deg);
+  }
+  75% {
+    transform: rotate(-24deg);
+  }
+}
+@keyframes shy {
+  0%,
+  100% {
+    transform: none;
+  }
+  30%,
+  64% {
+    transform: scaleY(0.95) rotate(-4deg);
+  }
+  49% {
+    transform: scaleY(0.93) rotate(4deg);
+  }
+}
+@keyframes glance {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+  48% {
+    transform: translateY(-2px);
+  }
+  52% {
+    transform: scaleY(0.08);
+  }
+  55% {
+    transform: scaleY(1);
+  }
+}
+@keyframes gaze {
+  0%,
+  100% {
+    transform: translateY(-3px);
+  }
+  48% {
+    transform: translateY(-5px);
+  }
+  51% {
+    transform: translateY(-4px) scaleY(0.1);
+  }
+  54% {
+    transform: translateY(-4px);
+  }
+}
+@keyframes cuddle {
+  0% {
+    transform: none;
+  }
+  46% {
+    transform: rotate(calc(3deg * var(--toward))) scale(1.02, 0.97);
+  }
+  100% {
+    transform: rotate(calc(1deg * var(--toward)));
+  }
+}
+@keyframes squeeze {
+  0% {
+    transform: rotate(0);
+  }
+  48% {
+    transform: rotate(-69deg);
+  }
+  100% {
+    transform: rotate(-44deg);
+  }
+}
+@keyframes swing {
+  0%,
+  100% {
+    transform: none;
+  }
+  50% {
+    transform: rotate(-9deg);
+  }
+}
+@keyframes show {
+  0%,
+  72%,
+  100% {
+    transform: rotate(7deg);
+  }
+  38% {
+    transform: translate(3px, -4px) rotate(-12deg);
+  }
+}
+@keyframes nod {
+  0%,
+  72%,
+  100% {
+    transform: none;
+  }
+  36% {
+    transform: rotate(calc(-6deg * var(--toward))) translateY(4px);
+  }
+}
+@keyframes bounce {
+  0%,
+  100% {
+    transform: scale(1.01, 0.985);
+  }
+  49% {
+    transform: translateY(-5px);
+  }
+}
+@keyframes stride {
+  0%,
+  100% {
+    transform: rotate(9deg);
+  }
+  50% {
+    transform: rotate(-18deg) translateY(-6px);
+  }
+}
+@keyframes pump {
+  0%,
+  100% {
+    transform: rotate(-24deg);
+  }
+  50% {
+    transform: rotate(28deg);
+  }
+}

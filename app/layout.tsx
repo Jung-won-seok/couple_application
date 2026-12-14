@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import { MotionVisibility } from "../components/MotionVisibility";
 export const metadata: Metadata = {
   title: "사잇날 · 둘이 모은 날들",
   description: "둘이 계획하고 함께 기록하는 데이트 앨범",
@@ -18,7 +19,10 @@ export default function Layout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="ko">
-      <body>{children}</body>
+      <body>
+        <MotionVisibility />
+        {children}
+      </body>
     </html>
   );
 }
