@@ -12,7 +12,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "setup:pair": "node --env-file-if-exists=.env.local scripts/setup-pair.mjs",
-    "test": "node --experimental-strip-types --test tests/calendar.test.mjs tests/welcome.test.mjs tests/setup-pair.test.mjs tests/album.test.mjs tests/upload.test.mjs tests/media-gesture.test.mjs tests/thumbnail.test.mjs",
+    "test": "node --experimental-strip-types --test tests/calendar.test.mjs tests/welcome.test.mjs tests/setup-pair.test.mjs tests/album.test.mjs tests/upload.test.mjs tests/media-gesture.test.mjs tests/thumbnail.test.mjs tests/naver.test.mjs tests/places-search.test.mjs tests/map.test.mjs tests/places.test.mjs",
     "test:database": "node --test tests/database.test.mjs"
   },
   "dependencies": {

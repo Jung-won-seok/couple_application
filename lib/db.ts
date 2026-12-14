@@ -100,6 +100,11 @@ export async function readSpace(
     couple.media_revision != null &&
     previous.couple.media_revision === couple.media_revision;
   const mediaLoaded = fullAlbum || Boolean(reuse && previous?.mediaLoaded);
+  const unchangedPlaces =
+    previous?.couple.id === cid &&
+    previous.members.some((m) => m.user_id === uid) &&
+    couple.places_revision != null &&
+    previous.couple.places_revision === couple.places_revision;
   async function album() {
     if (previous && reuse && previous.mediaLoaded === mediaLoaded)
       return previous.media;
@@ -124,6 +129,8 @@ export async function readSpace(
     goals,
     entries,
     answers,
+    places,
+    placeReviews,
   ] = await Promise.all([
     rows<Member>("members"),
     rows<Space["plans"][number]>("plans"),
@@ -134,8 +141,21 @@ export async function readSpace(
     rows<Space["goals"][number]>("goals"),
     rows<Space["entries"][number]>("goal_entries"),
     rows<Space["answers"][number]>("answers"),
+    // A local client connected to a pre-map schema can still open the diary.
+    couple.places_revision == null
+      ? []
+      : unchangedPlaces
+        ? previous.places
+        : rows<Space["places"][number]>("places"),
+    couple.places_revision == null
+      ? []
+      : unchangedPlaces
+        ? previous.placeReviews
+        : rows<Space["placeReviews"][number]>("place_reviews"),
   ]);
   plans.sort((a, b) => b.created_at.localeCompare(a.created_at));
+  if (!unchangedPlaces)
+    places.sort((a, b) => b.created_at.localeCompare(a.created_at));
   if (media !== previous?.media)
     media.sort(
       (a, b) =>
@@ -153,6 +173,8 @@ export async function readSpace(
     goals,
     entries,
     answers,
+    places,
+    placeReviews,
   };
 }
 export const bucket = () => db().storage.from("saitnal-media");

@@ -16,6 +16,13 @@ import { WelcomeScene } from "./WelcomeScene";
 import type { useWelcome } from "./useWelcome";
 import { useRoom } from "./room";
 import styles from "./Everyday.module.css";
+import dynamic from "next/dynamic";
+import { PlaceEntry } from "./PlaceEntry";
+
+const Places = dynamic(() => import("./Places").then((m) => m.Places), {
+  loading: () => <p role="status">맛집 지도를 열고 있어요…</p>,
+});
+
 export function PageHead({
   title,
   children,
@@ -367,6 +374,7 @@ export function Calendar({ initialDay }: { initialDay?: string }) {
 }
 export function Dates() {
   const { space, open, today } = useRoom();
+  const [showPlaces, setShowPlaces] = useState(false);
   const [mode, setMode] = useState("계획"),
     [cat, setCat] = useState<Category | "전체">("전체");
   const items = space.plans
@@ -431,6 +439,15 @@ export function Dates() {
       </article>
     );
   }
+  if (showPlaces)
+    return (
+      <Places
+        leave={() => {
+          setShowPlaces(false);
+          window.scrollTo(0, 0);
+        }}
+      />
+    );
   return (
     <>
       <PageHead title="데이트">
@@ -446,6 +463,14 @@ export function Dates() {
           </button>
         ))}
       </div>
+      {space.couple.places_revision != null && (
+        <PlaceEntry
+          show={() => {
+            setShowPlaces(true);
+            window.scrollTo(0, 0);
+          }}
+        />
+      )}
       <div className="chips scroll">
         {(["전체", ...categories] as const).map((c) => (
           <button aria-pressed={cat === c} onClick={() => setCat(c)} key={c}>

@@ -1,6 +1,6 @@
 "use client";
 import { createContext, useContext } from "react";
-import type { Space, Plan, Media, Kind, Category } from "../lib/model";
+import type { Space, Plan, Media, Kind, Category, Place } from "../lib/model";
 export type Tab = "home" | "calendar" | "date" | "album" | "us";
 export type Panel =
   | {
@@ -10,6 +10,8 @@ export type Panel =
       kind?: Kind;
       bucket?: boolean;
       category?: Category;
+      presetPlaces?: Place[];
+      presetTime?: string;
     }
   | { type: "detail"; id: string }
   | { type: "upload"; plan?: Plan; onSaved?: () => void }

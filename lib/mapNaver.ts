@@ -1,0 +1,219 @@
+import {
+  MAX_ZOOM,
+  MIN_ZOOM,
+  sameView,
+  validPoint,
+  type MapPoint,
+  type MapView,
+  type Pixel,
+} from "./mapGeometry.ts";
+
+type Coord = { lat(): number; lng(): number };
+type MapInstance = {
+  getCenter(): Coord;
+  getZoom(): number;
+  updateBy(center: Coord, zoom: number): void;
+  getProjection(): { fromCoordToOffset(point: Coord): Pixel };
+  autoResize(): void;
+  destroy(): void;
+};
+type SDK = {
+  Map: new (el: HTMLElement, options: Record<string, unknown>) => MapInstance;
+  LatLng: new (lat: number, lng: number) => Coord;
+  Event: {
+    addListener(
+      map: MapInstance,
+      event: string,
+      handler: (e: { coord?: Coord }) => void,
+    ): unknown;
+    removeListener(listener: unknown): void;
+  };
+};
+type MapWindow = Window & {
+  naver?: { maps?: SDK };
+  navermap_authFailure?: () => void;
+  saitnalMapReady?: () => void;
+};
+
+let loading: Promise<SDK> | undefined;
+const failures = new Set<() => void>();
+let previousAuthFailure: (() => void) | undefined;
+
+function onAuthFailure() {
+  const previous = previousAuthFailure;
+  for (const fail of Array.from(failures)) fail();
+  previous?.();
+}
+
+function releaseListener(listener: () => void) {
+  const win = window as MapWindow;
+  failures.delete(listener);
+  if (!failures.size && win.navermap_authFailure === onAuthFailure) {
+    win.navermap_authFailure = previousAuthFailure;
+    previousAuthFailure = undefined;
+  }
+}
+
+// The main map and the picker's map may coexist. Load the SDK once and
+// remove per-map listeners on unmount without destroying the other view.
+function loadSDK(key: string): Promise<SDK> {
+  const win = window as MapWindow;
+  if (win.naver?.maps?.Map) return Promise.resolve(win.naver.maps);
+  if (loading) return loading;
+  loading = new Promise<SDK>((resolve, reject) => {
+    const script = document.createElement("script");
+    const done = () => {
+      window.clearTimeout(timer);
+      delete win.saitnalMapReady;
+      script.onerror = null;
+      releaseListener(fail);
+      loading = undefined;
+    };
+    const fail = () => {
+      done();
+      script.remove();
+      reject(new Error("네이버 지도를 불러오지 못했어요."));
+    };
+    const timer = window.setTimeout(fail, 12000);
+    failures.add(fail);
+    win.saitnalMapReady = () => {
+      const sdk = win.naver?.maps;
+      if (!sdk?.Map) return fail();
+      done();
+      resolve(sdk);
+    };
+    script.async = true;
+    script.onerror = fail;
+    script.src =
+      "https://oapi.map.naver.com/openapi/v3/maps.js?ncpKeyId=" +
+      encodeURIComponent(key) +
+      "&callback=saitnalMapReady";
+    document.head.appendChild(script);
+  });
+  return loading;
+}
+
+type Hooks = {
+  ready: () => void;
+  failed: (reason: "auth" | "loading") => void;
+  draw: () => void;
+  idle: (view: MapView) => void;
+  click: (point: MapPoint) => void;
+};
+
+export function mountNaver(
+  host: HTMLElement,
+  key: string,
+  initial: MapView,
+  hooks: Hooks,
+  locked = false,
+) {
+  const win = window as MapWindow;
+  let sdk: SDK | undefined, map: MapInstance | undefined;
+  let ready = false,
+    stopped = false;
+  let target = initial;
+  let timer: number | undefined;
+  const listeners: unknown[] = [];
+  const toCoord = ({ lat, lng }: MapPoint) => new sdk!.LatLng(lat, lng);
+  const point = (at: Coord) => ({ lat: at.lat(), lng: at.lng() });
+  function read() {
+    return { center: point(map!.getCenter()), zoom: map!.getZoom() };
+  }
+  function set(view: MapView) {
+    target = view;
+    if (ready && map && !sameView(read(), view))
+      map.updateBy(toCoord(view.center), view.zoom);
+  }
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    ready = false;
+    window.clearTimeout(timer);
+    releaseListener(denied);
+    for (const listener of listeners) sdk?.Event.removeListener(listener);
+    map?.destroy();
+    map = undefined;
+  }
+  function fail(reason: "auth" | "loading") {
+    if (stopped) return;
+    stop();
+    hooks.failed(reason);
+  }
+  function denied() {
+    fail("auth");
+  }
+  if (win.navermap_authFailure !== onAuthFailure) {
+    previousAuthFailure = win.navermap_authFailure;
+    win.navermap_authFailure = onAuthFailure;
+  }
+  failures.add(denied);
+  void loadSDK(key)
+    .then((api) => {
+      if (stopped) return;
+      sdk = api;
+      map = new api.Map(host, {
+        center: toCoord(target.center),
+        zoom: target.zoom,
+        minZoom: MIN_ZOOM,
+        maxZoom: MAX_ZOOM,
+        zoomControl: false,
+        scaleControl: false,
+        mapTypeControl: false,
+        keyboardShortcuts: false,
+        scrollWheel: false,
+        disableDoubleClickZoom: true,
+        draggable: !locked,
+        pinchZoom: !locked,
+        disableDoubleTapZoom: locked,
+        disableTwoFingerTapZoom: locked,
+      });
+      if (stopped) {
+        map.destroy();
+        map = undefined;
+        return;
+      }
+      const instance = map;
+      function listen(
+        event: string,
+        handler: (event: { coord?: Coord }) => void,
+      ) {
+        listeners.push(api.Event.addListener(instance, event, handler));
+      }
+      timer = window.setTimeout(() => fail("loading"), 12000);
+      listen("init", () => {
+        if (stopped) return;
+        window.clearTimeout(timer);
+        ready = true;
+        set(target);
+        hooks.ready();
+      });
+      listen("bounds_changed", hooks.draw);
+      listen("idle", () => {
+        if (ready && map) {
+          const view = read();
+          if (validPoint(view.center) && Number.isFinite(view.zoom))
+            hooks.idle(view);
+        }
+      });
+      listen("click", (event) => {
+        if (ready && !locked && event.coord) {
+          const clicked = point(event.coord);
+          if (validPoint(clicked)) hooks.click(clicked);
+        }
+      });
+    })
+    .catch(() => fail("loading"));
+
+  return {
+    set,
+    stop,
+    resize: () => {
+      if (ready && host.clientWidth && host.clientHeight) map?.autoResize();
+    },
+    project: (p: MapPoint): Pixel =>
+      ready && map
+        ? map.getProjection().fromCoordToOffset(toCoord(p))
+        : { x: NaN, y: NaN },
+  };
+}

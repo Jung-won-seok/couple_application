@@ -552,3 +552,207 @@ test("두 계정의 데이트, 앨범, 접근 정책을 실제 PostgreSQL 엔진
   );
   assert.equal((await q("select * from moments")).length, 0);
 });
+
+async function placeDatabase(t) {
+  const env = await albumDatabase(t);
+  await env.album();
+  await env.as(A);
+  const { q, room, migrate } = env;
+  const install = () => migrate("20261214100000_places.sql");
+  const revision = async () =>
+    (await q("select revision,places_revision,media_revision from couples where id=$1", [room]))[0];
+  const archive = async (id, version) =>
+    (await q("select archive_place($1,$2) ok", [id, version]))[0].ok;
+  const restore = async (id, version) =>
+    (await q("select restore_place($1,$2) ok", [id, version]))[0].ok;
+  const review = (place, rating = 4, body = "같이 또 오자") =>
+    q(`insert into place_reviews(couple_id,place_id,rating,body,menu)
+       values($1,$2,$3,$4,'대표 메뉴') returning id,author_id,revision`, [room, place, rating, body]);
+  return { ...env, install, revision, archive, restore, review };
+}
+
+test("맛집 지도에서 좌표·분류·날짜·문자 수와 네이버 링크를 DB에서도 검증한다", async (t) => {
+  const { q, as, room, install } = await placeDatabase(t);
+  await install();
+  await as(A);
+  const [item] = await q("insert into places(couple_id,name) values($1,'대전 빵집') returning *", [room]);
+  assert.equal(item.author_id, A);
+  assert.equal(item.category, "맛집");
+  assert.equal(item.lat, null);
+  assert.equal(item.lng, null);
+  assert.equal(item.visited_on, null);
+  assert.equal(item.revisit, false);
+  assert.equal(item.revision, 1);
+  await assert.rejects(q("insert into places(id,couple_id,name) values($1,$2,'중복 요청')", [item.id, room]));
+  await assert.rejects(q("insert into places(couple_id) values($1)", [room]));
+  for (const field of [
+    "name='  '", "name=repeat('가',101)", "category='여행'", "address=repeat('가',241)",
+    "menu=repeat('가',121)", "price=repeat('가',61)", "memo=repeat('가',1001)",
+    "lat=36", "lng=128", "lat=91,lng=0", "lat=0,lng=-181", "lat='NaN',lng=1",
+    "revisit=true", "visited_on=(now() at time zone 'Asia/Seoul')::date+1",
+  ]) {
+    await assert.rejects(q("update places set " + field), { code: "23514" });
+  }
+  await q("update places set lat=-90,lng=180,category='카페'");
+  const link = (url) => q("update places set naver_url=$1", [url]);
+  for (const url of [
+    "https://naver.me/Ax_7T3-4",
+    "https://m.place.naver.com/restaurant/12345/home",
+    "https://pcmap.place.naver.com/place/12345",
+    "https://place.naver.com/cafe/12345/menu",
+    "https://map.naver.com/p/entry/place/12345?c=15.00,0,0,0,dh",
+    "https://map.naver.com/p/entry/place/111?lat=36.349&lng=127.38&c=15.00,0,0,0,dh",
+    "https://map.naver.com/v5/search/%EB%8C%80%EA%B5%AC/place/13",
+    "https://map.naver.com/p?c=127.38,36.35,15,0,0,0,dh",
+    "",
+  ]) await link(url);
+  for (const url of [
+    "http://map.naver.com/p/entry/place/12",
+    "javascript:alert(1)", "nmap://place?name=test",
+    "https://map.naver.com.example.org/p/entry/place/12",
+    "https://user@map.naver.com/p/entry/place/12",
+    "https://map.naver.com:8080/p/entry/place/12",
+    "https://naver.me/abc-def?redirect=https://example.org",
+    "https://map.naver.com/redirect",
+    "https://map.naver.com/p/search/%2e%2e/place/12",
+    "https://map.naver.com/p/search/%2F",
+    "https://map.naver.com/p/search/%zz",
+    "https://map.naver.com/p/search/" + "a".repeat(2048),
+  ]) await assert.rejects(link(url), { code: "23514" });
+});
+
+test("두 사용자의 맛집 동기화, 선행 수정 충돌과 외부 계정 차단", async (t) => {
+  const { q, as, db, room, install, revision, review, archive, restore } = await placeDatabase(t);
+  await install();
+  // A different, unbound couple can remain from before the private-pair migration.
+  const [{ id: other }] = await q("insert into couples(start_day) values('2026-01-01') returning id");
+  await q("insert into members(user_id,couple_id,slot,nickname) values($1,$2,1,'외부')", [C, other]);
+  const [{ id: otherPlace }] = await q(
+    "insert into places(couple_id,author_id,name,visited_on) values($1,$2,'별도 공간','2020-01-01') returning id",
+    [other, C],
+  );
+  await as(A);
+  const start = await revision();
+  const [{ id }] = await q(
+    "insert into places(couple_id,name,lat,lng) values($1,'대전 식당',36.35,127.38) returning id", [room],
+  );
+  await as(B);
+  await q("insert into places(couple_id,name,category,lat,lng) values($1,'대구 카페','카페',35.87,128.60)", [room]);
+  assert.deepEqual(await q("select name,author_id from places order by author_id"), [
+    { name: "대전 식당", author_id: A }, { name: "대구 카페", author_id: B },
+  ]);
+  await assert.rejects(q("insert into places(couple_id,author_id,name) values($1,$2,'가짜')", [room, A]));
+  await assert.rejects(q("insert into places(couple_id,name) values($1,'타 공간')", [other]));
+  await assert.rejects(q("update places set author_id=$1", [B]));
+  await assert.rejects(q("update places set couple_id=$1", [other]));
+  await assert.rejects(q("update places set archived_at=now()"));
+  await assert.rejects(q("update places set revision=1"));
+  await assert.rejects(q("update couples set places_revision=0"));
+  await assert.rejects(q("delete from places"));
+  await assert.rejects(review(otherPlace));
+  await assert.rejects(review(crypto.randomUUID()));
+  assert.deepEqual(await q(
+    "update places set memo='함께' where id=$1 and revision=1 returning revision,updated_at>=created_at as stamped",
+    [id],
+  ), [{ revision: 2, stamped: true }]);
+  assert.equal(await archive(id, 2), false);
+  await as(A);
+  assert.deepEqual(await q("update places set memo='이전' where id=$1 and revision=1 returning id", [id]), []);
+  assert.equal(await archive(id, 1), false);
+  assert.deepEqual(await revision(), {
+    revision: start.revision + 3, places_revision: 3, media_revision: start.media_revision,
+  });
+  await as(C);
+  assert.deepEqual(await q("select id from places"), []);
+  assert.deepEqual(await q("select id from place_reviews"), []);
+  assert.deepEqual(await q("update places set name='타인' returning id"), []);
+  await assert.rejects(q("insert into places(couple_id,name) values($1,'외부')", [room]));
+  assert.equal(await archive(id, 2), false);
+  assert.equal(await restore(id, 2), false);
+  assert.deepEqual(await q("select * from archived_places()"), []);
+  await db.exec("reset role; set role anon");
+  await assert.rejects(q("select * from places"));
+  await assert.rejects(q("select * from place_reviews"));
+  await assert.rejects(q("select * from archived_places()"));
+  await assert.rejects(archive(id, 2));
+  await assert.rejects(restore(id, 2));
+});
+
+test("방문 후 각자의 후기, 작성자 보관과 복구, 과거 동선 및 앨범 보존", async (t) => {
+  const { q, as, room, put, install, revision, review, archive, restore } = await placeDatabase(t);
+  const oldStops = [{ name: "기존 장소", url: "https://example.org/old", day: "", time: "", memo: "" }];
+  const [{ id: plan }] = await q(
+    "insert into plans(couple_id,kind,title,stops) values($1,'date','지난 데이트',$2) returning id",
+    [room, JSON.stringify(oldStops)],
+  );
+  const path = room + "/" + A + "/memory.jpg";
+  await put(path);
+  await q(
+    "insert into media(couple_id,path,mime,plan_id,day) values($1,$2,'image/jpeg',$3,'2020-01-01')",
+    [room, path, plan],
+  );
+  await install();
+  await as(A);
+  assert.deepEqual(await q("select stops from plans"), [{ stops: oldStops }]);
+  const [{ id }] = await q("insert into places(couple_id,name) values($1,'방문 전') returning id", [room]);
+  const snapshot = {
+    name: "방문 전", place_id: id, lat: 36.35, lng: 127.38,
+    url: "https://naver.me/Abcd", day: "", time: "", memo: "",
+  };
+  await q("update plans set stops=stops || $1::jsonb where id=$2", [JSON.stringify([snapshot]), plan]);
+  await assert.rejects(review(id), /방문일/);
+  await q("update places set visited_on='2020-01-01',revisit=true,name='방문 후' where id=$1", [id]);
+  const start = await revision();
+  await assert.rejects(review(id, 0));
+  await assert.rejects(review(id, 6));
+  await assert.rejects(review(id, 5, "별".repeat(301)));
+  await assert.rejects(q(
+    "insert into place_reviews(couple_id,place_id,rating,menu) values($1,$2,1,repeat('가',121))", [room, id],
+  ));
+  const [mine] = await review(id);
+  await assert.rejects(review(id), { code: "23505" });
+  await as(B);
+  await assert.rejects(q(
+    "insert into place_reviews(couple_id,place_id,author_id,rating) values($1,$2,$3,5)", [room, id, A],
+  ));
+  assert.deepEqual(await q("update place_reviews set body='상대방' where id=$1 returning id", [mine.id]), []);
+  assert.deepEqual(await q("delete from place_reviews where id=$1 returning id", [mine.id]), []);
+  const [peer] = await review(id, 5, "좋았어");
+  await assert.rejects(q("update place_reviews set author_id=$1", [A]));
+  await assert.rejects(q("update place_reviews set place_id=$1", [crypto.randomUUID()]));
+  assert.deepEqual(await q(
+    "update place_reviews set rating=4 where id=$1 and revision=1 returning revision", [peer.id],
+  ), [{ revision: 2 }]);
+  assert.deepEqual(await q("delete from place_reviews where id=$1 and revision=1 returning id", [peer.id]), []);
+  assert.equal((await revision()).places_revision, start.places_revision + 3);
+  await as(C);
+  assert.deepEqual(await q("select id from place_reviews where place_id=$1", [id]), []);
+  assert.deepEqual(await q("update place_reviews set body='외부' where id=$1 returning id", [mine.id]), []);
+  assert.deepEqual(await q("delete from place_reviews where id=$1 returning id", [peer.id]), []);
+  await assert.rejects(review(id));
+  await as(A);
+  await assert.rejects(q("update places set visited_on=null,revisit=false"), /후기/);
+  assert.equal(await archive(id, 2), true);
+  assert.deepEqual(await q("select id from places"), []);
+  assert.deepEqual(await q("select id from place_reviews"), []);
+  assert.deepEqual(await q("select id,revision from archived_places()"), [{ id, revision: 3 }]);
+  await as(B);
+  assert.deepEqual(await q("select id from archived_places()"), []);
+  assert.deepEqual(await q("update place_reviews set rating=1 returning id"), []);
+  assert.deepEqual(await q("delete from place_reviews returning id"), []);
+  await assert.rejects(review(id));
+  assert.equal(await restore(id, 3), false);
+  await as(A);
+  assert.equal(await restore(id, 2), false);
+  assert.equal(await restore(id, 3), true);
+  assert.deepEqual(await q("select id,revision from places"), [{ id, revision: 4 }]);
+  assert.deepEqual(await q("select author_id from place_reviews order by author_id"), [{ author_id: A }, { author_id: B }]);
+  await q("delete from place_reviews where id=$1", [mine.id]);
+  await assert.rejects(q("update places set visited_on=null,revisit=false"), /후기/);
+  await as(B);
+  await q("delete from place_reviews where id=$1", [peer.id]);
+  await q("update places set visited_on=null,revisit=false");
+  assert.deepEqual(await q("select stops from plans"), [{ stops: [...oldStops, snapshot] }]);
+  assert.deepEqual(await q("select plan_id,path from media"), [{ plan_id: plan, path }]);
+  assert.equal((await revision()).media_revision, start.media_revision);
+});

@@ -7,6 +7,11 @@ export const kindName = {
   anniversary: "기념일",
 };
 export type Stop = {
+  // A snapshot keeps the route readable after a saved place changes.
+  place_id?: string;
+  address?: string;
+  lat?: number;
+  lng?: number;
   name: string;
   day: string;
   time: string;
@@ -32,6 +37,7 @@ export type Couple = {
   id: string;
   revision: number;
   media_revision: number;
+  places_revision?: number;
   start_day: string;
   cover_path: string | null;
 };
@@ -94,7 +100,45 @@ export type Answer = {
   body: string;
   author_id: string;
 };
+export const placeCategories = [
+  "맛집",
+  "카페",
+  "디저트",
+  "술집",
+  "기타",
+] as const;
+export type PlaceCategory = (typeof placeCategories)[number];
+type PlaceRecord = {
+  id: string;
+  couple_id: string;
+  author_id: string;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+};
+export type Place = PlaceRecord & {
+  name: string;
+  address: string;
+  category: PlaceCategory;
+  menu: string;
+  price: string;
+  memo: string;
+  naver_url: string;
+  lat: number | null;
+  lng: number | null;
+  visited_on: string | null;
+  revisit: boolean;
+  archived_at: string | null;
+};
+export type PlaceReview = PlaceRecord & {
+  place_id: string;
+  rating: number;
+  body: string;
+  menu: string;
+};
 export type Space = {
+  places: Place[];
+  placeReviews: PlaceReview[];
   couple: Couple;
   mediaLoaded: boolean;
   members: Member[];

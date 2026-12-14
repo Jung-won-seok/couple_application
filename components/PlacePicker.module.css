@@ -1,0 +1,236 @@
+.picker,
+.footer,
+.order {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.modes button,
+.picks button,
+.mapTo button,
+.order button,
+.directions button,
+.directions a,
+.directions summary {
+  min-height: 44px;
+}
+
+.modes {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr 1fr;
+  padding: 4px;
+  border-radius: 16px;
+  background: var(--bg);
+}
+
+.modes button,
+.mapTo button,
+.picks button,
+.directions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 12px;
+  font-size: clamp(12px, 3.6vw, 14px);
+  font-weight: 650;
+}
+
+.modes button[aria-pressed="true"] {
+  background: white;
+  box-shadow: 0 2px 7px #36339213;
+  color: var(--blue);
+}
+
+.results {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  max-height: clamp(
+    138px,
+    min(39dvh, 92dvh - 338px - env(safe-area-inset-bottom)),
+    350px
+  );
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.results button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  text-align: left;
+}
+
+.results button[aria-pressed="true"] {
+  border-color: #b4afe9;
+  background: #f6f5ff;
+}
+
+.number,
+.order b {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  font-weight: 700;
+  border-radius: 50%;
+  background: var(--lav);
+  color: var(--blue-dark);
+}
+
+.results button[aria-pressed="true"] .number,
+.mapTo button[aria-pressed="true"] {
+  color: white;
+  background: var(--blue);
+}
+
+.text,
+.jump {
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+}
+
+.text strong,
+.text small,
+.picks span,
+.jump strong {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mapTo,
+.directions details > div {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mapTo button,
+.picks button,
+.directions button {
+  padding-inline: 10px;
+  color: var(--blue-dark);
+  background: var(--lav);
+}
+
+.mapTo button:last-child {
+  margin-left: auto;
+}
+
+.map {
+  height: clamp(300px, 38dvh, 400px);
+  border-radius: 16px;
+  overflow: hidden;
+  position: relative;
+  isolation: isolate;
+  background: var(--bg);
+}
+
+.footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  gap: 8px;
+  padding-top: 8px;
+  background: var(--paper);
+}
+
+.picks {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+}
+
+.picks button {
+  flex: none;
+  max-width: 75%;
+}
+
+.picks svg {
+  flex: none;
+}
+
+.order {
+  margin: 0;
+  padding: 4px 8px;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  gap: 0;
+}
+
+.order li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.order li + li {
+  border-top: 1px solid var(--line);
+}
+
+.up,
+.down {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  color: var(--blue);
+}
+
+.up svg,
+.down svg {
+  transform: rotate(90deg);
+}
+
+.jump {
+  padding: 6px;
+}
+
+.directions a {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 12px;
+}
+
+.directions details {
+  display: inline-block;
+  vertical-align: top;
+}
+
+.directions summary {
+  color: var(--blue);
+  cursor: pointer;
+  line-height: 44px;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.directions details > div {
+  margin-top: 8px;
+}
+
+@media (max-height: 800px) {
+  .footer {
+    position: static;
+  }
+}
+
+@media (max-height: 620px) {
+  .results {
+    gap: 4px;
+  }
+
+  .results button {
+    padding-block: 6px;
+  }
+}

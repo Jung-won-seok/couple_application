@@ -1,39 +1,111 @@
 "use client";
 import { MediaTile } from "./MediaTile";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import {
   categories,
   kindName,
   webUrl,
   type Category,
   type Kind,
+  type Place,
   type Stop,
 } from "../lib/model";
 import { check, db } from "../lib/db";
 import { pretty } from "../lib/calendar";
 import { useRoom, type Panel } from "./room";
+import { canNavigate, naverApp, naverWeb } from "../lib/naver";
+import { alreadyAdded, PlacePicker, snapshotStop } from "./PlacePicker";
+import placeStyles from "./PlacePicker.module.css";
 import styles from "./Everyday.module.css";
-import {
-  Dialog,
-  Empty,
-  Field,
-  Icon,
-  Notice,
-  Section,
-  useAction,
-} from "./ui";
-const blankStop = (): Stop => ({
-  name: "",
-  day: "",
-  time: "",
-  url: "",
-  memo: "",
-});
-export function PlanEditor({
-  panel,
-}: {
-  panel: Extract<Panel, { type: "edit" }>;
-}) {
+import { Dialog, Empty, Field, Icon, Notice, Section, useAction } from "./ui";
+type EditPanel = Extract<Panel, { type: "edit" }>;
+function prepareItinerary(panel: EditPanel) {
+  const stops = [...(panel.plan?.stops ?? [])];
+  const presets = panel.presetPlaces ?? [];
+  let first: Place | undefined;
+  let skipped = 0;
+  for (const place of presets) {
+    if (alreadyAdded(stops, place)) {
+      skipped++;
+      continue;
+    }
+    stops.push(snapshotStop(place, first ? "" : panel.presetTime));
+    first ??= place;
+  }
+  const category: Category =
+    first?.category === "카페" || first?.category === "디저트"
+      ? "카페"
+      : first?.category === "맛집" || first?.category === "술집"
+        ? "맛집"
+        : "체험";
+  const title =
+    first &&
+    (panel.bucket || first.name.length > 95
+      ? first.name
+      : first.name + " 데이트");
+  return { stops, title, category, skipped, hasNew: Boolean(first) };
+}
+
+function mapDestination(s: Stop) {
+  return {
+    name: s.name,
+    address: s.address,
+    lat: s.lat ?? null,
+    lng: s.lng ?? null,
+    naver_url: s.url,
+  };
+}
+
+function StopPosition({ stop }: { stop: Stop }) {
+  if (stop.address) return <small>{stop.address}</small>;
+  if (typeof stop.lat !== "number" || typeof stop.lng !== "number") return null;
+  return (
+    <small>
+      지도 위치 · {stop.lat.toFixed(5)}, {stop.lng.toFixed(5)}
+    </small>
+  );
+}
+
+function StopLinks({ stop }: { stop: Stop }) {
+  const destination = mapDestination(stop);
+  const route = canNavigate(destination);
+  const web =
+    webUrl(stop.url) || (stop.place_id || route ? naverWeb(destination) : null);
+  if (!web) return null;
+  const search = web.startsWith("https://map.naver.com/p/search/");
+  return (
+    <div className={placeStyles.directions}>
+      <a href={web} target="_blank" rel="noreferrer">
+        {search ? "네이버 지도 검색 ↗" : "지도 열기 ↗"}
+      </a>
+      {route && (
+        <details>
+          <summary>길찾기</summary>
+          <small>네이버 지도 앱이 없다면 위의 웹 지도를 이용해 주세요.</small>
+          <div>
+            {(["walk", "transit", "car"] as const).map((mode) => (
+              <button
+                type="button"
+                key={mode}
+                onClick={() => {
+                  window.location.href = naverApp(
+                    destination,
+                    window.location.origin,
+                    mode,
+                  );
+                }}
+              >
+                {{ walk: "도보", transit: "대중교통", car: "자동차" }[mode]}
+              </button>
+            ))}
+          </div>
+        </details>
+      )}
+    </div>
+  );
+}
+
+export function PlanEditor({ panel }: { panel: EditPanel }) {
   const { space, open, refresh, today, notify } = useRoom(),
     p = panel.plan,
     a = useAction();
@@ -42,16 +114,41 @@ export function PlanEditor({
   const [from, setFrom] = useState(p?.start_day || panel.day || today),
     [to, setTo] = useState(p?.end_day || panel.day || today),
     [annual, setAnnual] = useState(p?.annual ?? false);
-  const [stops, setStops] = useState<Stop[]>(p?.stops ?? []),
-    [category, setCategory] = useState<Category>(p?.category ?? panel.category ?? "체험");
+  const [initial] = useState(() => prepareItinerary(panel));
+  const [stops, setStops] = useState<Stop[]>(initial.stops),
+    [category, setCategory] = useState<Category>(
+      p?.category ?? panel.category ?? initial.category,
+    );
   const [removingStop, setRemovingStop] = useState<number | null>(null);
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirty] = useState(initial.hasNew);
+  const [picking, setPicking] = useState(false);
+  const nameFields = useRef<(HTMLInputElement | null)[]>([]);
+  const order = useRef<HTMLOListElement>(null);
+  function addStops(next: Stop[]) {
+    const last = stops.length + next.length - 1;
+    const needsName = !next[next.length - 1].name;
+    setStops((prev) => [...prev, ...next]);
+    setDirty(true);
+    setRemovingStop(null);
+    setPicking(false);
+    requestAnimationFrame(() => {
+      if (needsName) nameFields.current[last]?.focus();
+      else
+        (order.current ?? nameFields.current[last])?.scrollIntoView({
+          block: "nearest",
+        });
+    });
+  }
   function deleteStop(i: number) {
     setDirty(true);
     setStops((prev) => prev.filter((_, index) => index !== i));
     setRemovingStop(null);
   }
-  function setStop(i: number, key: keyof Stop, value: string) {
+  function setStop(
+    i: number,
+    key: "name" | "day" | "time" | "url" | "memo",
+    value: string,
+  ) {
     setRemovingStop(null);
     setStops((s) =>
       s.map((stop, n) => (i === n ? { ...stop, [key]: value } : stop)),
@@ -80,7 +177,11 @@ export function PlanEditor({
           ? stops.map((s) => ({
               ...s,
               name: s.name.trim(),
-              url: s.url.trim(),
+              url:
+                s.url.trim() ||
+                (s.lat != null && s.lng != null && !s.place_id
+                  ? naverWeb(mapDestination(s))
+                  : ""),
               day: noDay ? "" : s.day,
             }))
           : [];
@@ -124,7 +225,7 @@ export function PlanEditor({
       open({ type: "detail", id: saved.id });
     });
   }
-  return (
+  const editor = (
     <Dialog
       dirty={dirty}
       title={
@@ -141,7 +242,7 @@ export function PlanEditor({
       }}
     >
       <form className="stack" onSubmit={save} onChange={() => setDirty(true)}>
-        {!p && !panel.bucket && (
+        {!p && !panel.bucket && !initial.hasNew && (
           <Field label="일정 종류">
             <select
               value={kind}
@@ -160,7 +261,24 @@ export function PlanEditor({
         )}
         {kind === "personal" && (
           <p className="info">
-            두 사람이 함께 보는 개인 일정이에요. 서로 수정하거나 삭제할 수 있어요.
+            두 사람이 함께 보는 개인 일정이에요. 서로 수정하거나 삭제할 수
+            있어요.
+          </p>
+        )}
+        {kind !== "date" && stops.length > 0 && (
+          <p className="info">
+            작성한 동선을 함께 저장하려면 일정 종류에서 데이트를 선택해 주세요.
+          </p>
+        )}
+        {initial.hasNew && (
+          <p className="info">
+            {p ? "기존 동선 끝에 장소를 담았어요." : "장소를 동선에 담았어요."}{" "}
+            아래에서 순서와 시간을 확인한 뒤 저장해 주세요.
+          </p>
+        )}
+        {initial.skipped > 0 && (
+          <p className="info" role="status">
+            이미 동선에 있는 {initial.skipped}곳은 중복해서 넣지 않았어요.
           </p>
         )}
         <Field label="제목">
@@ -168,7 +286,7 @@ export function PlanEditor({
             name="title"
             maxLength={100}
             required
-            defaultValue={p?.title}
+            defaultValue={p?.title ?? initial.title}
             placeholder={
               bucket ? "둘이 가고 싶은 곳이나 하고 싶은 일" : "어떤 날인가요?"
             }
@@ -208,7 +326,9 @@ export function PlanEditor({
                     const next = e.target.value;
                     if (from && next && from === to && kind === "date") {
                       setStops((prev) =>
-                        prev.map((s) => s.day === from ? { ...s, day: next } : s),
+                        prev.map((s) =>
+                          s.day === from ? { ...s, day: next } : s,
+                        ),
                       );
                     }
                     setFrom(next);
@@ -243,26 +363,77 @@ export function PlanEditor({
         {kind === "date" && (
           <div className="stack">
             <div className="section-head">
-              <h3>방문 순서 <small>(선택)</small></h3>
+              <h3>
+                방문 순서 <small>(선택)</small>
+              </h3>
               <button
                 type="button"
                 className="link"
-                onClick={() => setStops([...stops, blankStop()])}
+                disabled={a.busy}
+                onClick={() => setPicking(true)}
               >
                 <Icon name="plus" size={16} /> 장소 추가
               </button>
             </div>
+            {stops.length > 1 && (
+              <ol
+                ref={order}
+                className={placeStyles.order}
+                aria-label="방문 순서 변경"
+              >
+                {stops.map((s, i) => (
+                  <li key={i}>
+                    <b>{i + 1}</b>
+                    <button
+                      type="button"
+                      className={placeStyles.jump}
+                      onClick={() => nameFields.current[i]?.focus()}
+                    >
+                      <strong>{s.name || "장소 이름 입력"}</strong>
+                      {s.time && <small>{s.time}</small>}
+                    </button>
+                    <button
+                      type="button"
+                      className={placeStyles.up}
+                      aria-label={`${i + 1}번째 장소 위로`}
+                      disabled={!i || a.busy}
+                      onClick={() => move(i, -1)}
+                    >
+                      <Icon name="left" size={18} />
+                    </button>
+                    <button
+                      type="button"
+                      className={placeStyles.down}
+                      aria-label={`${i + 1}번째 장소 아래로`}
+                      disabled={i === stops.length - 1 || a.busy}
+                      onClick={() => move(i, 1)}
+                    >
+                      <Icon name="right" size={18} />
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            )}
             {stops.map((s, i) => (
               <fieldset key={i} className="stop-edit">
                 <legend>{i + 1}번째 장소</legend>
+                {s.place_id && (
+                  <small>
+                    이 동선에서 수정해도 저장한 맛집 정보는 그대로예요.
+                  </small>
+                )}
                 <Field label="장소 이름">
                   <input
+                    ref={(el) => {
+                      nameFields.current[i] = el;
+                    }}
                     required
                     maxLength={100}
                     value={s.name}
                     onChange={(e) => setStop(i, "name", e.target.value)}
                   />
                 </Field>
+                <StopPosition stop={s} />
                 <div className="form-grid">
                   {!bucket && (
                     <Field label="방문일">
@@ -288,7 +459,11 @@ export function PlanEditor({
                     type="url"
                     autoCapitalize="none"
                     autoCorrect="off"
-                    placeholder="https://"
+                    placeholder={
+                      s.lat != null
+                        ? "저장하면 지도 링크를 만들어요"
+                        : "https://"
+                    }
                     value={s.url}
                     onChange={(e) => setStop(i, "url", e.target.value)}
                   />
@@ -296,27 +471,11 @@ export function PlanEditor({
                 <Field label="장소 메모">
                   <input
                     value={s.memo}
-                    maxLength={300}
+                    maxLength={s.place_id ? 1000 : 300}
                     onChange={(e) => setStop(i, "memo", e.target.value)}
                   />
                 </Field>
                 <div className={"mini-actions " + styles.stopActions}>
-                  <button
-                    type="button"
-                    aria-label={`${i + 1}번째 장소 위로`}
-                    disabled={!i}
-                    onClick={() => move(i, -1)}
-                  >
-                    위로
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`${i + 1}번째 장소 아래로`}
-                    disabled={i === stops.length - 1}
-                    onClick={() => move(i, 1)}
-                  >
-                    아래로
-                  </button>
                   <button
                     type="button"
                     aria-label={`${i + 1}번째 장소 삭제`}
@@ -332,12 +491,24 @@ export function PlanEditor({
                 </div>
                 {removingStop === i && (
                   <div className="confirm">
-                    <p>{i + 1}번째 장소를 동선에서 뺄까요?</p>
+                    <p>
+                      {i + 1}번째 장소를 동선에서 뺄까요?
+                      {s.place_id &&
+                        " 저장한 맛집 목록에는 영향을 주지 않아요."}
+                    </p>
                     <div className={styles.confirmActions}>
-                      <button type="button" className="secondary" onClick={() => setRemovingStop(null)}>
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => setRemovingStop(null)}
+                      >
                         취소
                       </button>
-                      <button type="button" className="secondary danger" onClick={() => deleteStop(i)}>
+                      <button
+                        type="button"
+                        className="secondary danger"
+                        onClick={() => deleteStop(i)}
+                      >
                         장소 빼기
                       </button>
                     </div>
@@ -349,7 +520,8 @@ export function PlanEditor({
               <button
                 type="button"
                 className="secondary"
-                onClick={() => setStops([...stops, blankStop()])}
+                disabled={a.busy}
+                onClick={() => setPicking(true)}
               >
                 <Icon name="plus" size={16} /> 다음 장소 추가
               </button>
@@ -371,6 +543,18 @@ export function PlanEditor({
       </form>
     </Dialog>
   );
+  return (
+    <>
+      {editor}
+      {picking && (
+        <PlacePicker
+          stops={stops}
+          onAdd={addStops}
+          onClose={() => setPicking(false)}
+        />
+      )}
+    </>
+  );
 }
 export function PlanDetail({ id }: { id: string }) {
   const { space, uid, open: showPanel, refresh, notify, today } = useRoom();
@@ -391,7 +575,11 @@ export function PlanDetail({ id }: { id: string }) {
   const dirty = draft !== undefined && draft !== (mine?.body ?? "");
   function open(next: Panel | null) {
     if (a.busy) return;
-    if (!next || !dirty || window.confirm("작성 중인 소감을 저장하지 않고 이동할까요?"))
+    if (
+      !next ||
+      !dirty ||
+      window.confirm("작성 중인 소감을 저장하지 않고 이동할까요?")
+    )
       showPanel(next);
   }
   function saveMoment(e: FormEvent<HTMLFormElement>) {
@@ -431,7 +619,10 @@ export function PlanDetail({ id }: { id: string }) {
         <div className="detail-tags">
           <span className={"kind " + p.kind}>{kindName[p.kind]}</span>
           {p.kind === "date" && <span className="mini-pill">{p.category}</span>}
-          <small>{space.members.find((m) => m.user_id === p.author_id)?.nickname} 작성</small>
+          <small>
+            {space.members.find((m) => m.user_id === p.author_id)?.nickname}{" "}
+            작성
+          </small>
         </div>
         <p className="detail-date">
           {p.start_day
@@ -456,11 +647,8 @@ export function PlanDetail({ id }: { id: string }) {
                       .join(" · ")}
                   </small>
                   {s.memo && <p>{s.memo}</p>}
-                  {s.url && webUrl(s.url) && (
-                    <a href={webUrl(s.url)!} target="_blank" rel="noreferrer">
-                      지도 열기 ↗
-                    </a>
-                  )}
+                  <StopPosition stop={s} />
+                  <StopLinks stop={s} />
                 </div>
               </li>
             ))}
@@ -490,12 +678,18 @@ export function PlanDetail({ id }: { id: string }) {
         {remove && (
           <div className="confirm">
             <p>
-              {p.start_day ? "이 일정" : "이 버킷리스트 항목"}을 두 사람의 목록에서 삭제할까요?
-              {moments.length > 0 && ` 한 줄 소감 ${moments.length}개도 삭제돼요.`}
+              {p.start_day ? "이 일정" : "이 버킷리스트 항목"}을 두 사람의
+              목록에서 삭제할까요?
+              {moments.length > 0 &&
+                ` 한 줄 소감 ${moments.length}개도 삭제돼요.`}
               {media.length > 0 && " 사진과 영상은 앨범에 남아요."}
             </p>
             <div className={styles.confirmActions}>
-              <button className="secondary" disabled={a.busy} onClick={() => setRemove(false)}>
+              <button
+                className="secondary"
+                disabled={a.busy}
+                onClick={() => setRemove(false)}
+              >
                 취소
               </button>
               <button
@@ -536,14 +730,33 @@ export function PlanDetail({ id }: { id: string }) {
                 </button>
               }
             >
-              {!space.mediaLoaded ? <p role="status">데이트 앨범을 불러오는 중…</p> : media.length ? (
+              {!space.mediaLoaded ? (
+                <p role="status">데이트 앨범을 불러오는 중…</p>
+              ) : media.length ? (
                 <div className="recent-grid">
                   {media.map((m) => (
                     <div key={m.id} className="recent-item">
-                      <MediaTile item={m} open={()=>open({type:"media",media:m,ids:media.map(x=>x.id),returnPlanId:p.id})}/>
+                      <MediaTile
+                        item={m}
+                        open={() =>
+                          open({
+                            type: "media",
+                            media: m,
+                            ids: media.map((x) => x.id),
+                            returnPlanId: p.id,
+                          })
+                        }
+                      />
                       <button
                         className="link"
-                        onClick={() => open({ type: "media", media: m, ids:media.map(x=>x.id),returnPlanId:p.id })}
+                        onClick={() =>
+                          open({
+                            type: "media",
+                            media: m,
+                            ids: media.map((x) => x.id),
+                            returnPlanId: p.id,
+                          })
+                        }
                       >
                         사진·영상 상세
                       </button>
@@ -590,7 +803,11 @@ export function PlanDetail({ id }: { id: string }) {
                   />
                 </Field>
                 <button className="secondary" disabled={a.busy || !dirty}>
-                  {a.busy ? "처리 중…" : mine ? "내 소감 수정" : "내 소감 남기기"}
+                  {a.busy
+                    ? "처리 중…"
+                    : mine
+                      ? "내 소감 수정"
+                      : "내 소감 남기기"}
                 </button>
               </form>
             </Section>
