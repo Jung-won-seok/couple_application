@@ -186,7 +186,7 @@
   gap: 5px;
   padding-inline: 10px;
   max-width: 95%;
-  min-height: 42px;
+  min-height: 44px;
   color: var(--tint);
   font-size: 14px;
 }
@@ -329,7 +329,6 @@
   }
   .description button {
     font-size: 13px;
-    min-height: 36px;
     max-width: 60%;
   }
   .actions {

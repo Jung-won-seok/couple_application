@@ -1,10 +1,10 @@
 .modal {
   position: fixed;
-  inset: 0;
+  inset: var(--keyboard-top, 0px) 0 var(--keyboard-bottom, 0px);
   margin: auto;
   width: min(100%, 500px);
   max-width: none;
-  height: min(var(--visible-height, 100dvh), 760px);
+  height: min(var(--keyboard-height, 100dvh), 760px);
   max-height: 100dvh;
   border: 0;
   border-radius: 24px;
@@ -289,7 +289,7 @@
 @media (max-width: 640px), (max-height: 540px) {
   .modal {
     margin: 0 auto;
-    height: var(--visible-height, 100dvh);
+    height: var(--keyboard-height, 100dvh);
     border-radius: 0;
     padding-top: max(6px, env(safe-area-inset-top));
     padding-inline: max(16px, env(safe-area-inset-left))

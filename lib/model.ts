@@ -39,6 +39,7 @@ export type Couple = {
   media_revision: number;
   places_revision?: number;
   links_revision?: number;
+  homes_revision?: number;
   start_day: string;
   cover_path: string | null;
 };
@@ -48,6 +49,11 @@ export type Member = {
   nickname: string;
   slot: 1 | 2;
   birthday: string | null;
+};
+export type Home = Pick<Member, "couple_id" | "user_id"> & {
+  lat: number;
+  lng: number;
+  revision: string;
 };
 export type Media = {
   id: string;
@@ -157,6 +163,7 @@ export type MediaIndexEntry = Pick<
   "id" | "plan_id" | "mime" | "thumbnail_path"
 >;
 export type Space = {
+  homes?: Home[];
   places: Place[];
   placeMedia: PlaceMedia[];
   placePlanLinks: PlacePlanLink[];

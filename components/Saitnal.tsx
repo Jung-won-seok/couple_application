@@ -5,7 +5,7 @@ import { useWelcome } from "./useWelcome";
 import type { Space } from "../lib/model";
 import { Gate, Locked, Settings } from "./Account";
 import { Icon, Brand, type IconName } from "./ui";
-import { RoomContext, type Tab, type Panel } from "./room";
+import { RoomContext, type Tab, type Panel, type PlaceSession } from "./room";
 import { Home, Calendar, Dates } from "./Views";
 import { PlanEditor, PlanDetail } from "./Plans";
 import { Album } from "./Album";
@@ -15,6 +15,7 @@ import { clearMediaCache } from "./useSignedUrl";
 import { retryAbandoned } from "../lib/uploadStorage";
 import { flushCleanup, RETRY_CLEANUP } from "../lib/mediaActions";
 import { Together } from "./Together";
+import { useAppUpdate } from "./Pwa";
 const tabs: { id: Tab; label: string; icon: IconName }[] = [
   { id: "home", label: "홈", icon: "home" },
   { id: "calendar", label: "캘린더", icon: "calendar" },
@@ -26,6 +27,7 @@ function currentTab() {
   return tabs.find((t) => "#" + t.id === location.hash)?.id ?? "home";
 }
 export default function Saitnal() {
+  const update = useAppUpdate();
   const [uid, setUid] = useState<string | null | undefined>(
       configured ? undefined : null,
     ),
@@ -38,6 +40,7 @@ export default function Saitnal() {
     [toast, notify] = useState("");
   const welcome = useWelcome(uid, space, tab === "home" && !panel);
   const homeScroll = useRef<number | undefined>(undefined);
+  const placeSession = useRef<PlaceSession | null>(null);
   useLayoutEffect(() => {
     if (tab === "home" && homeScroll.current !== undefined) {
       window.scrollTo({ top: homeScroll.current, behavior: "instant" });
@@ -59,14 +62,16 @@ export default function Saitnal() {
     };
     tabChanged();
     window.addEventListener("hashchange", tabChanged);
-    if ("serviceWorker" in navigator && process.env.NODE_ENV === "production")
-      void navigator.serviceWorker.register("/sw.js").catch(() => {});
+    let sessionKnown = false;
     const sub = configured
       ? db().auth.onAuthStateChange((event, session) => {
           const next = session?.user.id ?? null;
+          // Supabase can emit SIGNED_IN before INITIAL_SESSION on a reload.
+          const restoring = !sessionKnown;
+          sessionKnown = true;
           if (user.current !== next) {
             // Keep deep links when restoring a session, but greet a new login at home.
-            if (next && event === "SIGNED_IN") {
+            if (!restoring && next && event === "SIGNED_IN") {
               setTab("home");
               if (location.hash)
                 history.replaceState(history.state, "", "#home");
@@ -74,6 +79,7 @@ export default function Saitnal() {
             generation.current++;
             needAlbum.current = false;
             homeScroll.current = undefined;
+            placeSession.current = null;
             clearMediaCache();
             setInitialDay(undefined);
             setAlbumPlanId(undefined);
@@ -116,6 +122,8 @@ export default function Saitnal() {
                 .flatMap((m) => [m.path, m.thumbnail_path]),
             );
           }
+          if (loaded.current?.couple.id !== data?.couple.id)
+            placeSession.current = null;
           loaded.current = data;
           setSpace(data);
           setError("");
@@ -247,7 +255,9 @@ export default function Saitnal() {
   if (!space || space.members.length !== 2) return <Locked />;
   return (
     <RoomContext.Provider
-      value={{ space, uid, today: welcome.today, refresh, open, go, notify }}
+      value={{
+        space, uid, today: welcome.today, refresh, open, go, notify, placeSession,
+      }}
     >
       <div className="shell">
         <header className="app-head">
@@ -265,6 +275,7 @@ export default function Saitnal() {
           </button>
         </header>
         <main className="app-main" id="main">
+          {!panel && tab !== "us" && update.banner}
           {error && (
             <div role="alert" className="error">
               동기화가 지연되고 있어요. {error}{" "}
@@ -278,11 +289,14 @@ export default function Saitnal() {
           ) : tab === "calendar" ? (
             <Calendar initialDay={initialDay} />
           ) : tab === "date" ? (
-            <Dates />
+            <Dates key={space.couple.id + uid} />
           ) : tab === "album" ? (
             <Album key={String(albumPlanId)} planId={albumPlanId} />
           ) : (
-            <Together />
+            <Together>
+              {update.banner}
+              {update.settings}
+            </Together>
           )}
         </main>
         <nav className="tabs" aria-label="주요 메뉴">

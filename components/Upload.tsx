@@ -11,6 +11,7 @@ import {
 import type { Place, Plan } from "../lib/model";
 import { makeThumbnail } from "../lib/thumbnail";
 import { captureDay } from "../lib/uploadDate";
+import { protectWrite } from "../lib/appUpdate";
 import {
   publishMedia,
   runQueue,
@@ -274,7 +275,11 @@ export function Upload({
       dirty={!busy && pending.length > 0}
       confirmDiscard={!busy && !done}
     >
-      <form className={styles.form} onSubmit={save}>
+      <form
+        className={styles.form}
+        aria-busy={busy}
+        onSubmit={(e) => void protectWrite(() => save(e))}
+      >
         <fieldset className={styles.fields} disabled={busy}>
           {place && (
             <div className={styles.place}>

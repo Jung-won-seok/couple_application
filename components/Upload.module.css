@@ -188,6 +188,9 @@
   margin-bottom: 8px;
   font-size: 13px;
 }
+:global(html[data-keyboard]) .footer {
+  position: static;
+}
 .progress {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

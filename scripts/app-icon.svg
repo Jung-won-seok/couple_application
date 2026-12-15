@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512">
+  <defs>
+    <linearGradient id="sky" x2=".94" y2="1">
+      <stop stop-color="#92d9ff"/>
+      <stop offset=".53" stop-color="#b3b6fc"/>
+      <stop offset="1" stop-color="#c6a6ff"/>
+    </linearGradient>
+    <g id="face" fill="#493442">
+      <ellipse cx="-7.2" cy="1.9" rx="1.85" ry="2.32"/>
+      <ellipse cx="7.2" cy="1.9" rx="1.85" ry="2.32"/>
+      <path d="M-2.2 5.4C-2.2 3.9 2.2 3.9 2.2 5.4Q0 9.5-2.2 5.4Z"/>
+      <path d="M-4 8.4Q-2.4 11 0 8.2Q2.4 11 4 8.4M0 8V6" stroke="#493442" fill="none" stroke-linecap="round" stroke-width="1.45"/>
+      <g fill="#ff9d9e">
+        <ellipse cx="-11" cy="7" rx="3.6" ry="2.3"/>
+        <ellipse cx="11" cy="7" rx="3.6" ry="2.3"/>
+      </g>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h100v100H0z"/>
+  <g id="pair">
+    <path fill="white" opacity=".94" d="M39 32C36 28 29 25 30 20C30 15 37 14 39 19C44 12 51 18 48 24Z"/>
+    <g transform="translate(69 58) rotate(8)">
+      <path fill="#fffdfb" d="M-15-10C-26-43-9-51-4-16H2C1-50 22-46 13-10Z"/>
+      <path d="M-11-15Q-17-36-13-30Q-10-25-9-15M7-15Q7-32 11-31Q13-27 9-15" fill="#ffbccd" stroke="#ffbccd" stroke-width="2"/>
+      <rect x="-21" y="-17" width="42" height="36" rx="16.5" fill="#fffdfb"/>
+      <use href="#face"/>
+      <path fill="#9054c9" d="M10-13Q-2-23 1-10Q2-5 10-10Q18 0 19-12Q20-17 10-13"/>
+      <circle fill="#da99f7" cx="10" cy="-11.8" r="3.1"/>
+    </g>
+    <g transform="translate(30 59) rotate(-9) scale(.94)">
+      <path fill="#b86b3a" d="M-13-15C-22-20-29 0-26 6Q-22 14-13 6L13 6Q22 14 26 6C29 0 22-20 13-15"/>
+      <rect x="-19" y="-18.5" width="38" height="37" rx="16.5" fill="#ffe2a9"/>
+      <ellipse cx="0" cy="8" rx="8.4" ry="6.9" fill="#fff5dc"/>
+      <use href="#face"/>
+    </g>
+  </g>
+</svg>

@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import type { Place } from "../lib/model";
+import type { Home, Place } from "../lib/model";
 import {
   clusterPins,
   demoOffset,
@@ -31,12 +31,17 @@ import {
 } from "../lib/mapGeometry";
 import { mountNaver, type MarkerLayout } from "../lib/mapNaver";
 import { Face } from "./PlaceEntry";
+import { HomeIcon } from "./HomeIcon";
 import { useRoom } from "./room";
 import { Icon } from "./ui";
 import styles from "./PlaceMap.module.css";
 
 type Props = MapView & {
   active?: boolean;
+  animate?: boolean;
+  homes?: Home[];
+  onHome?: (nearbyPlaceIds: string[]) => void;
+  onDragStart?: () => void;
   places: Place[];
   selectedId?: string;
   selectedIds?: string[];
@@ -159,6 +164,7 @@ export function PlaceMap(props: Props) {
     center,
     zoom,
     places,
+    homes,
     selectedId,
     selectedIds,
     locate = true,
@@ -384,6 +390,7 @@ export function PlaceMap(props: Props) {
           if (!movingNow.current || performance.now() - lastDraw >= 100) draw();
         },
         moving: motion,
+        dragStart: () => latest.current.onDragStart?.(),
         idle: (value) => {
           const p = latest.current;
           // A gesture may settle in the background. Keep the picker in sync
@@ -418,7 +425,10 @@ export function PlaceMap(props: Props) {
   useEffect(() => {
     cancelHold();
     if (active)
-      api.current?.set({ center: { lat: center.lat, lng: center.lng }, zoom });
+      api.current?.set(
+        { center: { lat: center.lat, lng: center.lng }, zoom },
+        latest.current.animate,
+      );
     else {
       if (demo) motion(false);
       setMyLocation(null);
@@ -439,8 +449,8 @@ export function PlaceMap(props: Props) {
     return () => clearTimeout(timer);
   }, [notice]);
 
-  const { pins, here, original } = useMemo(() => {
-    if (!ready) return { pins: [], here: null, original: null };
+  const { pins, houses, here, original } = useMemo(() => {
+    if (!ready) return { pins: [], houses: [], here: null, original: null };
     const native = api.current?.projector();
     let origin: Pixel | undefined;
     const project = (point: MapPoint) => {
@@ -462,11 +472,16 @@ export function PlaceMap(props: Props) {
         native ? Math.min(size.width, size.height) / 3 : 0,
       ),
       here: myLocation && project(myLocation),
+      houses: (homes ?? []).filter(validPoint).map((home) => ({
+        home,
+        ...project(home),
+      })),
       original: originalPoint && project(originalPoint),
     };
   }, [
     ready,
     places,
+    homes,
     size,
     frame,
     selectedId,
@@ -597,6 +612,7 @@ export function PlaceMap(props: Props) {
       {demo && (
         <DemoMap
           view={view}
+          onDragStart={props.onDragStart}
           preview={(next) => {
             motion(!!next);
             preview(next);
@@ -781,6 +797,58 @@ export function PlaceMap(props: Props) {
               </GeoPin>
             );
           })}
+          {houses.map(({ home, x, y }, index) => {
+            const member = space.members.find(
+              (m) => m.user_id === home.user_id,
+            );
+            if (!member || !Number.isFinite(x) || !Number.isFinite(y))
+              return null;
+            const hidden =
+              x < 0 || y < 0 || x > size.width || y > size.height - 26;
+            // Keep exact anchors. A tap on the house can also open the
+            // places beneath it, including every member of a place cluster.
+            const overlaps = (p: Pixel) =>
+              Math.abs(p.x - x) < pinBoxes.place.width &&
+              Math.abs(p.y - y) < pinBoxes.place.height;
+            const nearby = pins.filter(overlaps).flatMap((pin) => pin.items);
+            const count = houses.filter(overlaps).length + nearby.length;
+            const open = () => props.onHome?.(nearby.map((p) => p.id));
+            return (
+              <GeoPin
+                key={"home-" + home.user_id}
+                api={api.current}
+                at={home}
+                pixel={{ x, y }}
+                kind="place"
+                order={2}
+                choose={() => {
+                  if (!didHold.current) open();
+                }}
+              >
+                <button
+                  type="button"
+                  className={styles.pin}
+                  aria-label={
+                    member.nickname +
+                    "의 집" +
+                    (count > 1 ? " · 가까운 핀 " + count + "개" : "")
+                  }
+                  aria-haspopup="dialog"
+                  data-home={member.slot === 1 ? "dog" : "bunny"}
+                  aria-hidden={hidden}
+                  tabIndex={hidden ? -1 : undefined}
+                  onClick={(event) => {
+                    if (demo || event.detail === 0) open();
+                  }}
+                >
+                  <HomeIcon dog={member.slot === 1} />
+                  {count > 1 && !houses.slice(index + 1).some(overlaps) && (
+                    <b className={styles.count}>{count}</b>
+                  )}
+                </button>
+              </GeoPin>
+            );
+          })}
           {originalPoint && original && (
             <GeoPin
               api={api.current}
@@ -794,7 +862,13 @@ export function PlaceMap(props: Props) {
                 style={{ top: "94%" }}
                 data-marker={marker ?? "previous"}
                 role="img"
-                aria-label={marker === "temporary" ? "임시 위치" : marker === "search" ? "검색한 위치" : "기존 위치"}
+                aria-label={
+                  marker === "temporary"
+                    ? "임시 위치"
+                    : marker === "search"
+                      ? "검색한 위치"
+                      : "기존 위치"
+                }
               >
                 <Icon name="date" size={marker ? 39 : 32} />
               </div>
@@ -899,6 +973,7 @@ export function PlaceMap(props: Props) {
 }
 
 type DemoProps = {
+  onDragStart?: () => void;
   view: MapView;
   preview: (view: MapView | null) => void;
   move: (view: MapView) => void;
@@ -906,11 +981,12 @@ type DemoProps = {
 };
 
 // Synthetic local scenery with no providers, addresses, or invented POIs.
-function DemoMap({ view, preview, move, onTap }: DemoProps) {
+function DemoMap({ view, preview, move, onTap, onDragStart }: DemoProps) {
   const id = useId().replace(/:/g, "");
   const points = useRef(new Map<number, Pixel>());
   const initial = useRef({ x: 0, y: 0, spread: 0, view });
   const moved = useRef(false);
+  const dragging = useRef(false);
   const last = useRef(view);
   function gestures() {
     const [a, b] = Array.from(points.current.values());
@@ -926,6 +1002,7 @@ function DemoMap({ view, preview, move, onTap }: DemoProps) {
     if (e.button !== 0 || points.current.size >= 2) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     points.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (points.current.size === 1) dragging.current = false;
     moved.current = points.current.size > 1;
     initial.current = { ...gestures(), view };
     last.current = view;
@@ -938,6 +1015,8 @@ function DemoMap({ view, preview, move, onTap }: DemoProps) {
     const dx = start.x - x,
       dy = start.y - y;
     if (!moved.current && Math.hypot(dx, dy) < 5) return;
+    if (!dragging.current) onDragStart?.();
+    dragging.current = true;
     moved.current = true;
     last.current = {
       center: demoOffset(start.view, dx, dy),

@@ -362,11 +362,13 @@ export function PlaceEditor({
     setWarning(undefined);
   }
   function accept(source: NaverImport, adjust: boolean) {
+    // A new search term for the same shared URL may suggest a different
+    // name. Keep the user's edits while they re-check the location.
     const same =
       imported &&
       source.url === imported.url &&
-      source.name === imported.name &&
-      source.address === imported.address;
+      (!!source.url ||
+        (source.name === imported.name && source.address === imported.address));
     if (
       !same &&
       imported &&
@@ -374,22 +376,21 @@ export function PlaceEditor({
       !window.confirm("작성 중인 내용을 새 공유 링크로 교체할까요?")
     )
       return;
-    const next = same
-      ? data
-      : {
-          ...initial(),
-          name: source.name,
-          address: source.address,
-          naver_url: source.url,
-        };
+    const next = same ? data : initial();
+    const preservePin = same && pinned && adjust;
+    const selected = preservePin ? data : source.point;
     update({
       ...next,
-      lat: source.point?.lat ?? null,
-      lng: source.point?.lng ?? null,
+      name: same && data.name !== imported.name ? data.name : source.name,
+      address:
+        same && data.address !== imported.address ? data.address : source.address,
+      naver_url: source.url,
+      lat: selected?.lat ?? null,
+      lng: selected?.lng ?? null,
     });
     setImported(source);
     setImporting(false);
-    if (adjust) chooseLocation(view);
+    if (adjust) chooseLocation(preservePin ? atPin(data) : view);
   }
   function select({ lat, lng }: Point) {
     if (moving) {

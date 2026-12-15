@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { message } from "../lib/db";
+import { protectWrite } from "../lib/appUpdate";
 import { useSignedUrl } from "./useSignedUrl";
 export const paths = {
   trash:
@@ -189,7 +190,7 @@ export function useAction() {
     setBusy(true);
     setError("");
     try {
-      await work();
+      await protectWrite(work);
     } catch (e) {
       setError(message(e));
     } finally {

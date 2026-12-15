@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { pretty } from "../lib/calendar";
 import { db, check } from "../lib/db";
 import type { Place } from "../lib/model";
@@ -13,32 +13,6 @@ function DatePicker({ place, close }: { place: Place; close: () => void }) {
   const { space, refresh } = useRoom();
   const [query, setQuery] = useState("");
   const action = useAction();
-  const picker = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const body = picker.current!;
-    const dialog = body.closest("dialog")!;
-    const viewport = window.visualViewport;
-    if (!viewport) return;
-    // iOS can pan the visual viewport without resizing the layout viewport.
-    // Keep the search results and Done control above the software keyboard.
-    const fit = () => {
-      const inset = window.innerHeight - viewport.height;
-      const keyboard = viewport.scale === 1 && inset > 96;
-      body.toggleAttribute("data-keyboard", keyboard);
-      dialog.style.bottom = keyboard
-        ? Math.max(0, inset - viewport.offsetTop) + "px"
-        : "";
-      dialog.style.maxHeight = keyboard ? viewport.height + "px" : "";
-      body.style.setProperty("--visible-height", viewport.height + "px");
-    };
-    fit();
-    viewport.addEventListener("resize", fit);
-    viewport.addEventListener("scroll", fit);
-    return () => {
-      viewport.removeEventListener("resize", fit);
-      viewport.removeEventListener("scroll", fit);
-    };
-  }, []);
   const links = space.placePlanLinks.filter((l) => l.place_id === place.id);
   const byPlan = new Map(links.map((l) => [l.plan_id, l.id]));
   const dates = useMemo(
@@ -83,7 +57,7 @@ function DatePicker({ place, close }: { place: Place; close: () => void }) {
 
   return (
     <Dialog title="데이트 연결" onClose={() => !action.busy && close()}>
-      <div className={css.picker} ref={picker}>
+      <div className={css.picker}>
         <Field label="데이트 이름 검색">
           <input
             type="search"

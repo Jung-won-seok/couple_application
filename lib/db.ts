@@ -1,7 +1,8 @@
 import { mediaType } from "./upload";
 import { indexLinkedPlans } from "./placeLinks";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import type { Couple, Member, Space } from "./model";
+import { validPoint, type MapPoint } from "./mapGeometry";
+import type { Couple, Home, Member, Space } from "./model";
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 export const configured = Boolean(url && key);
@@ -46,6 +47,40 @@ export async function signOut() {
   const { error } = await db().auth.signOut({ scope: "local" });
   if (error) throw new Error(error.message);
 }
+
+// POST only. Never forward database error details that may include input values.
+async function writeHome<T>(name: "save_home" | "remove_home", args: object) {
+  const { data, error } = await db().rpc(name, args);
+  if (error)
+    throw new Error("집 위치를 변경하지 못했어요. 연결 상태를 확인해 주세요.");
+  if (!data)
+    throw new Error("집 정보가 변경됐어요. 다시 열어 확인해 주세요.");
+  return data as T;
+}
+
+export async function saveHome(
+  owner: Pick<Member, "couple_id" | "user_id">,
+  point: MapPoint,
+  previous?: Home,
+) {
+  if (!validPoint(point)) throw new Error("지도에서 위치를 다시 선택해 주세요.");
+  return writeHome<Home>("save_home", {
+    target_couple: owner.couple_id,
+    target_user: owner.user_id,
+    latitude: point.lat,
+    longitude: point.lng,
+    expected_revision: previous?.revision ?? null,
+  });
+}
+
+export async function removeHome(home: Home) {
+  await writeHome<boolean>("remove_home", {
+    target_couple: home.couple_id,
+    target_user: home.user_id,
+    expected_revision: home.revision,
+  });
+}
+
 export function message(error: unknown) {
   const raw = error instanceof Error ? error.message : String(error);
   if (/rate limit/i.test(raw))
@@ -109,6 +144,22 @@ export async function readSpace(
     previous.members.some((m) => m.user_id === uid) &&
     couple.links_revision != null &&
     previous.couple.links_revision === couple.links_revision;
+  async function homes() {
+    if (couple.homes_revision == null) return undefined;
+    if (
+      previous?.homes &&
+      previous.couple.id === cid &&
+      previous.members.some((m) => m.user_id === uid) &&
+      previous.couple.homes_revision === couple.homes_revision
+    )
+      return previous.homes;
+    const { data, error } = await db()
+      .from("homes")
+      .select("couple_id,user_id,lat,lng,revision")
+      .eq("couple_id", cid);
+    if (error) throw new Error("집 위치를 불러오지 못했어요. 다시 시도해 주세요.");
+    return data as Home[];
+  }
   async function album() {
     if (previous && reuse && previous.mediaLoaded === mediaLoaded)
       return { media: previous.media, mediaIndex: previous.mediaIndex };
@@ -138,6 +189,7 @@ export async function readSpace(
     placeReviews,
     placeMedia,
     placePlanLinks,
+    homeLocations,
   ] = await Promise.all([
     rows<Member>("members"),
     rows<Space["plans"][number]>("plans"),
@@ -169,12 +221,14 @@ export async function readSpace(
       : unchangedLinks
         ? previous.placePlanLinks
         : rows<Space["placePlanLinks"][number]>("place_plan_links"),
+    homes(),
   ]);
   plans.sort((a, b) => b.created_at.localeCompare(a.created_at));
   if (!unchangedPlaces)
     places.sort((a, b) => b.created_at.localeCompare(a.created_at));
   return {
     couple,
+    homes: homeLocations,
     mediaLoaded,
     members,
     plans,
