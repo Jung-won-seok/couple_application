@@ -1,14 +1,21 @@
 "use client";
 
-import { memo, useEffect, useRef, useState, type FormEvent } from "react";
-import type { Plan } from "../lib/model";
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+import type { Place, Plan } from "../lib/model";
 import { makeThumbnail } from "../lib/thumbnail";
 import { captureDay } from "../lib/uploadDate";
 import {
-  fileKey,
-  mediaType,
   publishMedia,
   runQueue,
+  selectUploads,
+  type ExcludedFile,
   type Preview,
   type UploadItem,
 } from "../lib/upload";
@@ -20,7 +27,7 @@ import {
 } from "../lib/uploadStorage";
 import { flushCleanup } from "../lib/mediaActions";
 import { useRoom } from "./room";
-import { Dialog, Field, Icon, Notice } from "./ui";
+import { Dialog, Field, Icon } from "./ui";
 import styles from "./Upload.module.css";
 
 type Prepared = { day: string; preview?: Preview };
@@ -66,13 +73,20 @@ function statusText(job: Job, individual: boolean) {
 
 export function Upload({
   plan,
+  place,
   onSaved,
 }: {
   plan?: Plan;
-  onSaved?: () => void;
+  place?: Place;
+  onSaved?: (planId: string | null) => void;
 }) {
   const { space, uid, today, open, refresh, notify } = useRoom();
   const cid = space.couple.id;
+  const transport = useMemo(
+    () => albumTransport(uid, place?.id),
+    [uid, place?.id],
+  );
+  const accept = place ? "image/*" : "image/*,video/*";
   const picker = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -80,7 +94,7 @@ export function Upload({
   const [individual, setIndividual] = useState(true);
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState(false);
-  const [warning, setWarning] = useState("");
+  const [excluded, setExcluded] = useState<ExcludedFile[]>([]);
   const active = useRef<AbortController | null>(null);
   const previews = useRef(new Map<string, AbortController>());
   const staged = useRef(new Map<string, UploadItem>());
@@ -119,48 +133,40 @@ export function Upload({
     const files = Array.from(input.files ?? []);
     input.value = ""; // Allow the same file to be reselected after removal.
     if (!files.length || active.current) return;
-    const seen = new Set(jobs.map((job) => fileKey(job.file)));
-    const added: Job[] = [];
-    const errors: string[] = [];
-    for (const file of files) {
-      try {
-        const { mime, extension } = mediaType(file);
-        if (seen.has(fileKey(file))) throw new Error("이미 선택한 파일이에요.");
-        seen.add(fileKey(file));
-        const id = crypto.randomUUID();
-        const path = [cid, uid, id + "." + extension].join("/");
-        const controller = new AbortController();
-        const signal = controller.signal;
-        previews.current.set(id, controller);
-        // Decode one file at a time. Keep only the compressed preview and
-        // reuse it for the upload instead of decoding the original twice.
-        const ready = sequence.current.then(async () => {
-          if (signal.aborted) return { day: today };
-          const day = await captureDay(file, mime, today);
-          const preview = await makeThumbnail(file, mime, signal).catch(
-            () => undefined,
-          );
-          const prepared = { day, preview };
-          previews.current.delete(id);
-          if (!signal.aborted) update(id, { prepared });
-          return prepared;
-        });
-        sequence.current = ready;
-        added.push({ file, mime, id, path, ready, status: "waiting" });
-      } catch (error) {
-        errors.push(
-          file.name +
-            " · " +
-            (error instanceof Error ? error.message : "파일을 확인해 주세요."),
-        );
-      }
-    }
-    setJobs((list) => [...list, ...added]);
-    setWarning(
-      errors.length > 1
-        ? errors[0] + " 외 " + (errors.length - 1) + "개 제외"
-        : errors[0] || "",
+    const selection = selectUploads(
+      files,
+      jobs,
+      cid,
+      uid,
+      place ? "place" : "album",
     );
+    if (selection.excluded.length)
+      setExcluded((list) => [...selection.excluded, ...list]);
+    const added: Job[] = selection.accepted.map((item) => {
+      const { id, file, mime } = item;
+      const controller = new AbortController();
+      const signal = controller.signal;
+      previews.current.set(id, controller);
+      // Decode one file at a time. Keep only the compressed preview and
+      // reuse it for the upload instead of decoding the original twice.
+      const ready = sequence.current.then(async () => {
+        if (signal.aborted) return { day: today };
+        const day = await captureDay(file, mime, today);
+        // iOS file providers may omit the type, even for .HEIC files.
+        const source =
+          file.type === mime ? file : file.slice(0, file.size, mime);
+        const preview = await makeThumbnail(source, mime, signal).catch(
+          () => undefined,
+        );
+        const prepared = { day, preview };
+        previews.current.delete(id);
+        if (!signal.aborted) update(id, { prepared });
+        return prepared;
+      });
+      sequence.current = ready;
+      return { ...item, ready, status: "waiting" };
+    });
+    setJobs((list) => [...list, ...added]);
   }
 
   function remove(job: Job) {
@@ -169,12 +175,11 @@ export function Upload({
     previews.current.delete(job.id);
     if (staged.current.delete(job.id)) void discard(uid, [job]);
     setJobs((list) => list.filter((item) => item.id !== job.id));
-    setWarning("");
     if (pending.length === 1) setDay(null);
   }
 
   function leave() {
-    open(plan ? { type: "detail", id: plan.id } : null);
+    open(plan && !onSaved ? { type: "detail", id: plan.id } : null);
   }
 
   function close() {
@@ -193,12 +198,11 @@ export function Upload({
     e.preventDefault();
     if (active.current || !pending.length) return;
     const form = new FormData(e.currentTarget);
+    const planId = place ? null : String(form.get("plan") ?? "") || null;
     const controller = new AbortController();
     const { signal } = controller;
     active.current = controller;
     setBusy(true);
-    setWarning("");
-    const transport = albumTransport(uid);
     const completed = await runQueue(
       pending,
       signal,
@@ -217,7 +221,7 @@ export function Upload({
               ? prepared.day
               : (day ?? (await pending[0].ready).day),
             caption: String(form.get("caption") ?? "").trim(),
-            plan_id: String(form.get("plan") ?? "") || null,
+            plan_id: planId,
             favorite: form.has("favorite"),
             fourcut: form.has("fourcut"),
           },
@@ -248,12 +252,16 @@ export function Upload({
     setBusy(false);
     if (signal.aborted || completed.size === pending.length) {
       const total = done + completed.size;
-      if (total) onSaved?.();
+      if (total) onSaved?.(planId);
       notify(
         signal.aborted
           ? "전송을 중단했어요." +
               (total ? " 저장한 " + total + "개는 유지돼요." : "")
-          : total + "개를 앨범에 저장했어요.",
+          : excluded.length
+            ? total + "개 저장 완료 · 선택 시 " + excluded.length + "개 제외"
+            : place
+              ? "사진 " + total + "장을 장소와 앨범에 저장했어요."
+              : total + "개를 앨범에 저장했어요.",
       );
       leave();
     }
@@ -261,19 +269,26 @@ export function Upload({
 
   return (
     <Dialog
-      title="사진·영상 올리기"
+      title={place ? "장소 사진 올리기" : "사진·영상 올리기"}
       onClose={close}
       dirty={!busy && pending.length > 0}
       confirmDiscard={!busy && !done}
     >
       <form className={styles.form} onSubmit={save}>
         <fieldset className={styles.fields} disabled={busy}>
+          {place && (
+            <div className={styles.place}>
+              <Icon name="date" size={17} />
+              <strong>{place.name}</strong>
+              <span>앨범에 한 번 저장하고 연결된 데이트에 함께 표시해요.</span>
+            </div>
+          )}
           <input
             ref={picker}
             type="file"
-            aria-label="사진 또는 동영상"
+            aria-label={place ? "장소 사진" : "사진 또는 동영상"}
             multiple
-            accept="image/*,video/*"
+            accept={accept}
             hidden
             onChange={(e) => append(e.currentTarget)}
           />
@@ -282,7 +297,7 @@ export function Upload({
             type="file"
             aria-label="카메라"
             capture="environment"
-            accept="image/*,video/*"
+            accept={accept}
             hidden
             onChange={(e) => append(e.currentTarget)}
           />
@@ -290,7 +305,13 @@ export function Upload({
             <div className={styles.pickers}>
               <button type="button" onClick={() => picker.current?.click()}>
                 <Icon name="album" />
-                {jobs.length ? "파일 더 추가" : "사진·영상 선택"}
+                {place
+                  ? jobs.length
+                    ? "사진 더 추가"
+                    : "사진 선택"
+                  : jobs.length
+                    ? "파일 더 추가"
+                    : "사진·영상 선택"}
               </button>
               <button type="button" onClick={() => camera.current?.click()}>
                 <Icon name="camera" />
@@ -298,10 +319,25 @@ export function Upload({
               </button>
             </div>
             <p className={styles.info}>
-              한 번에 여러 개 선택 가능 · 파일당 최대 50MB
+              {place
+                ? "여러 장 선택 가능 · 한 장당 최대 50MB"
+                : "하루 업로드 개수 제한 없음 · 파일당 최대 50MB"}
             </p>
           </div>
-          <Notice text={warning} />
+          {!!excluded.length && (
+            <div className={styles.excluded}>
+              <strong role="status">
+                저장 대상 {jobs.length}개 · 선택 시 제외 {excluded.length}개
+              </strong>
+              <ul aria-label="제외된 파일과 사유" tabIndex={0}>
+                {excluded.map(({ name, reason }, index) => (
+                  <li key={index}>
+                    <b>{name}</b> · {reason}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {jobs.length > 0 && (
             <ul className={styles.files} aria-label="선택한 파일">
               {jobs.map((job) => (
@@ -327,8 +363,10 @@ export function Upload({
           )}
           {pending.some((job) => job.prepared && !job.prepared.preview) && (
             <small className="muted">
-              미리보기가 없는 파일은 이 기기에서 열리지 않을 수 있어요. 사진은
-              JPG, 영상은 MP4(H.264)로 바꿔 보세요.
+              미리보기가 없는 파일은 이 기기에서 열리지 않을 수 있어요.{" "}
+              {place
+                ? "사진을 JPG로 바꿔 보세요."
+                : "사진은 JPG, 영상은 MP4(H.264)로 바꿔 보세요."}
             </small>
           )}
           {pending.length > 1 && (
@@ -354,19 +392,21 @@ export function Upload({
               />
             </Field>
           )}
-          <Field label="연결할 데이트">
-            <select name="plan" defaultValue={plan?.id ?? ""}>
-              <option value="">연결하지 않음</option>
-              {space.plans
-                .filter((p) => p.kind === "date" && p.start_day)
-                .sort((a, b) => b.start_day!.localeCompare(a.start_day!))
-                .map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title} · {p.start_day}
-                  </option>
-                ))}
-            </select>
-          </Field>
+          {!place && (
+            <Field label="연결할 데이트">
+              <select name="plan" defaultValue={plan?.id ?? ""}>
+                <option value="">연결하지 않음</option>
+                {space.plans
+                  .filter((p) => p.kind === "date" && p.start_day)
+                  .sort((a, b) => b.start_day!.localeCompare(a.start_day!))
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.title} · {p.start_day}
+                    </option>
+                  ))}
+              </select>
+            </Field>
+          )}
           <Field label="설명">
             <input
               name="caption"
@@ -374,16 +414,18 @@ export function Upload({
               placeholder="이 순간을 한마디로 (선택)"
             />
           </Field>
-          <div className={styles.flags}>
-            <label>
-              <input type="checkbox" name="fourcut" />
-              인생네컷
-            </label>
-            <label>
-              <input type="checkbox" name="favorite" />
-              즐겨찾기
-            </label>
-          </div>
+          {!place && (
+            <div className={styles.flags}>
+              <label>
+                <input type="checkbox" name="fourcut" />
+                인생네컷
+              </label>
+              <label>
+                <input type="checkbox" name="favorite" />
+                즐겨찾기
+              </label>
+            </div>
+          )}
         </fieldset>
         <div className={styles.footer}>
           {busy ? (
@@ -422,6 +464,10 @@ export function Upload({
               {!!failed.length && (
                 <p role="alert">
                   {done}개 저장 완료 · {failed.length}개 실패
+                  <br />
+                  {failed.every((job) => job.message === failed[0].message)
+                    ? failed[0].message
+                    : "파일 목록에서 각각의 실패 사유를 확인해 주세요."}
                 </p>
               )}
               {pending.length === 0 && done > 0 ? (
@@ -436,8 +482,12 @@ export function Upload({
                 >
                   {failed.length === pending.length && failed.length
                     ? "실패한 " + failed.length + "개 다시 시도"
-                    : (pending.length ? pending.length + "개 " : "") +
-                      "앨범에 저장"}
+                    : place
+                      ? pending.length
+                        ? pending.length + "장 저장"
+                        : "사진 저장"
+                      : (pending.length ? pending.length + "개 " : "") +
+                        "앨범에 저장"}
                 </button>
               )}
             </>

@@ -4,12 +4,18 @@ import type { Transport, UploadItem } from "./upload";
 
 const network = "연결이 불안정해요. 네트워크를 확인하고 다시 시도해 주세요.";
 const denied = "저장 권한을 확인할 수 없어요. 다시 로그인해 주세요.";
+const throttled = "요청이 많아요. 잠시 후 실패한 파일만 다시 시도해 주세요.";
 
 // Use the same multipart protocol as storage-js. XHR provides both upload
 // progress and an abort handle on iOS. No admin token or public bucket.
-export function albumTransport(uid: string): Transport {
+export function albumTransport(uid: string, placeId?: string): Transport {
+  // Scoped to the open upload form. Reuse acknowledged immutable objects
+  // when a thumbnail or database write fails and the user retries.
+  const uploaded = new Set<string>();
   return {
     async put(path, body, mime, signal, progress) {
+      signal.throwIfAborted();
+      if (uploaded.has(path)) return;
       const {
         data: { session },
       } = await db().auth.getSession();
@@ -53,6 +59,8 @@ export function albumTransport(uid: string): Transport {
               /already exists|duplicate/i.test(xhr.responseText))
           ) {
             resolve();
+          } else if (xhr.status === 429) {
+            reject(new Error(throttled));
           } else {
             reject(
               new Error(
@@ -73,10 +81,27 @@ export function albumTransport(uid: string): Transport {
         signal.addEventListener("abort", abort, { once: true });
         xhr.send(form);
       });
+      uploaded.add(path);
     },
     async register(row) {
+      if (placeId) {
+        // Never fall back to a plain media insert. The album row and place
+        // link must commit together, including after a lost RPC response.
+        const result = await db().rpc("register_place_photo", {
+          target_place: placeId,
+          item: { ...row, plan_id: null },
+        });
+        if (!result.error && result.data === true) return;
+        if (!result.status || result.status >= 500) throw new Error(network);
+        if (result.status === 429) throw new Error(throttled);
+        if (result.status === 403) throw new Error(denied);
+        throw new Error(
+          "사진을 연결하지 못했어요. 장소와 앨범을 확인해 주세요.",
+        );
+      }
       const result = await db().from("media").insert(row);
       if (!result.error) return;
+      if (result.status === 429) throw new Error(throttled);
       if (result.error.code === "23505") {
         const { data } = await db()
           .from("media")

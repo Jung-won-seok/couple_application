@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { plusDays } from "../../lib/calendar";
+import { plusDays, yearly } from "../../lib/calendar";
 import {
   durations,
   eventNames,
@@ -47,14 +47,15 @@ function sample(kind: EventKind, day: string, title: string = eventNames[kind]):
 }
 
 const christmas = sample("christmas", "2026-12-25");
+const sampleStart = "2026-11-22";
 // Birthdays are synthetic preview dates, independent of the couple's profiles.
 const examples: Celebration[][] = [
   [],
   [christmas],
   [sample("wonBirthday", "2027-05-01")],
   [sample("yanaBirthday", "2027-06-01")],
-  ...[100, 200, 300, 500, 1000].map((n) => [sample("milestone", plusDays("2026-11-23", n - 1), n + "일")]),
-  [sample("anniversary", "2027-11-23", "1주년")],
+  ...[100, 200, 300, 500, 1000].map((n) => [sample("milestone", plusDays(sampleStart, n - 1), n + "일")]),
+  [sample("anniversary", yearly(sampleStart, 2027), "1주년")],
   [sample("valentine", "2027-02-14")],
   [sample("whiteDay", "2027-03-14")],
   [sample("newYear", "2027-01-01")],

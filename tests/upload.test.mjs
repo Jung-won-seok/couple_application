@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mediaType, fileKey, publishMedia, runQueue } from "../lib/upload.ts";
+import { mediaType, fileKey, publishMedia, runQueue, selectUploads } from "../lib/upload.ts";
 import { captureDay } from "../lib/uploadDate.ts";
 
 const makeFile = (name, type, bytes = "test") =>
@@ -71,6 +71,85 @@ const details = {
   couple_id: "pair", plan_id: "trip", day: "2026-11-27", caption: "산책",
   fourcut: false, favorite: true,
 };
+
+test("같은 날짜와 데이트에 사진 8장과 영상 2개를 선택하고 전부 저장", async () => {
+  const files = Array.from({ length: 10 }, (_, n) =>
+    n % 5 === 4 ? makeFile(n + ".mov", "video/quicktime") : makeFile(n + ".jpg", "image/jpeg"));
+  const { accepted, excluded } = selectUploads(files, [], "pair", "author");
+  assert.deepEqual(excluded, []);
+  assert.deepEqual(accepted.map(item => item.file), files);
+  assert.equal(new Set(accepted.map(item => item.path)).size, 10);
+  const registered = [];
+  const transport = {
+    async put() {},
+    async register(row) { registered.push(row); },
+  };
+  const signal = new AbortController().signal;
+  const saved = await runQueue(accepted, signal, item =>
+    publishMedia(item, undefined, details, transport, signal, () => {}), assert.fail);
+  assert.equal(saved.size, 10);
+  assert.deepEqual(registered.map(row => row.id), accepted.map(item => item.id));
+  assert.ok(registered.every(row => row.plan_id === details.plan_id && row.day === details.day));
+});
+
+test("여러 차례 선택해도 중복, 용량 초과, 빈 파일, 미지원 형식마다 제외 사유를 남기고 다음 파일 수락", () => {
+  const files = Array.from({ length: 6 }, (_, n) => makeFile(n + ".jpg", "image/jpeg"));
+  const first = selectUploads(files, [], "pair", "author");
+  const video = makeFile("seven.mp4", "video/mp4");
+  const extra = [
+    files[1],
+    { name: "large.mov", type: "video/quicktime", size: 52428801 },
+    makeFile("empty.png", "image/png", ""),
+    makeFile("note.txt", "text/plain"),
+    video, video,
+  ];
+  const next = selectUploads(extra, first.accepted, "pair", "author");
+  assert.equal(first.accepted.length, 6);
+  assert.deepEqual(next.accepted.map(item => item.file), [video]);
+  assert.deepEqual(next.excluded.map(item => item.name),
+    ["1.jpg", "large.mov", "empty.png", "note.txt", "seven.mp4"]);
+  const reasons = [/이미 선택/, /50MB/, /비어/, /지원하지/, /이미 선택/];
+  next.excluded.forEach((item, i) => assert.match(item.reason, reasons[i]));
+});
+
+test("장소에선 HEIC·HEIF와 여러 사진을 허용하고 영상 및 다른 MIME으로 재선택한 사진은 제외", () => {
+  const files = [
+    makeFile("IMG_0101.HEIC", ""),
+    makeFile("IMG_0102.heif", "application/octet-stream"),
+    makeFile("IMG_0103.jpg", "image/jpg"),
+    makeFile("IMG_0104.MOV", "video/quicktime"),
+    makeFile("IMG_0101.HEIC", "image/heic"),
+  ];
+  const first = selectUploads(files, [], "pair", "author", "place");
+  assert.deepEqual(first.accepted.map(x => x.mime), ["image/heic", "image/heif", "image/jpeg"]);
+  assert.equal(first.excluded.length, 2);
+  assert.match(first.excluded[0].reason, /사진만/);
+  assert.match(first.excluded[1].reason, /이미 선택/);
+  const retry = selectUploads(
+    [makeFile("IMG_0103.jpg", "image/jpeg")], first.accepted, "pair", "author", "place",
+  );
+  assert.equal(retry.accepted.length, 0);
+  assert.match(retry.excluded[0].reason, /이미 선택/);
+  assert.equal(selectUploads([files[3]], [], "pair", "author").accepted[0].mime, "video/quicktime");
+});
+
+test("장소 HEIC 미리보기가 없어도 원본 파일은 유지하고 별도 데이트를 지정하지 않음", async () => {
+  const original = makeFile("IMG_0101.HEIC", "");
+  const { accepted: [photo] } = selectUploads([original], [], "pair", "author", "place");
+  const paths = [], rows = [];
+  await publishMedia(photo, undefined, { ...details, plan_id: null }, {
+    async put(path, file, mime) {
+      assert.equal(file, original);
+      assert.equal(mime, "image/heic");
+      paths.push(path);
+    },
+    async register(row) { rows.push(row); },
+  }, new AbortController().signal, () => {});
+  assert.deepEqual(paths, ["pair/author/" + photo.id + ".heic"]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].plan_id, null);
+  assert.equal(rows[0].thumbnail_path, null);
+});
 
 test("원본과 썸네일을 순서대로 저장한 뒤 날짜와 설명, 즐겨찾기, 재생 시간을 함께 등록", async () => {
   const requests = [], rows = [], progress = [];

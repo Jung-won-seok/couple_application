@@ -12,6 +12,8 @@ import {
   sortPlaces,
   distanceMetres,
   comparePlaceDraft,
+  savedPlaceCounts,
+  selectPlaceCategory,
 } from "../lib/places.ts";
 
 const sample = {
@@ -48,6 +50,50 @@ const noPin = {
   visited_on: "2026-12-12",
 };
 const list = [sample, again, noPin];
+
+test("category counts follow saved rows without depending on pins, search or old filters", () => {
+  const sushi = { ...sample, id: "4", category: "맛집" };
+  const bar = { ...again, id: "5", category: "술집" };
+  const etc = { ...noPin, id: "6", category: "기타" };
+  const all = [...list, sushi, bar, etc];
+  assert.deepEqual(Object.fromEntries(savedPlaceCounts(all)), {
+    전체: 6,
+    맛집: 1,
+    카페: 2,
+    디저트: 1,
+    술집: 1,
+    기타: 1,
+  });
+  const filters = {
+    ...emptyFilters,
+    author: "2",
+    visit: "다녀왔어요",
+    region: "대구",
+  };
+  const cafe = selectPlaceCategory(filters, "카페");
+  assert.deepEqual(filterPlaces(all, "달빛", cafe), [again]);
+  assert.deepEqual(filterPlaces(all, "대전", cafe), []);
+  const cleared = selectPlaceCategory(cafe, "전체");
+  assert.deepEqual(filterPlaces(all, "", cleared), all);
+  assert.deepEqual(filterPlaces(all, "대전", cleared), [sample, sushi]);
+  for (const category of ["맛집", "카페", "디저트", "술집", "기타"]) {
+    const results = filterPlaces(
+      all,
+      "",
+      selectPlaceCategory(cleared, category),
+    );
+    assert.equal(results.length, savedPlaceCounts(all).get(category));
+    assert.ok(results.every((item) => item.category === category));
+  }
+  const updated = [{ ...sample, category: "맛집" }, noPin];
+  assert.deepEqual(Object.fromEntries(savedPlaceCounts(updated)), {
+    전체: 2,
+    맛집: 1,
+    디저트: 1,
+  });
+  assert.deepEqual(filterPlaces(updated, "", cafe), []);
+  assert.equal(savedPlaceCounts([]).get("전체"), 0);
+});
 
 test("a stale edit preserves disjoint changes and resolves coupled fields together", () => {
   const draft = {

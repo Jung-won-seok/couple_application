@@ -6,7 +6,7 @@ import {
   celebrations, celebrationHeading, chooseWelcome, cooldown, koreaClock,
 } from "../lib/welcome.ts";
 
-const start = "2026-11-23";
+const start = "2026-11-22";
 
 test("한국 시간으로 계절과 시간대가 바뀌는 정확한 시점 20가지", () => {
   const periods = ["dawn", "morning", "day", "sunset", "night"];
@@ -30,15 +30,19 @@ test("한국 시간으로 계절과 시간대가 바뀌는 정확한 시점 20�
 
 test("첫날을 포함한 100일 단위와 매년 주년을 홈과 달력에 한 번씩 표시", () => {
   assert.deepEqual(celebrations(start, [], start), []);
-  assert.equal(celebrations(start, [], "2027-03-02")[0].title, "100일");
+  const hundredth = celebrations(start, [], "2027-03-01");
+  assert.equal(hundredth[0].title, "100일");
+  assert.equal(celebrationHeading(hundredth), "우리 100일 축하해!");
+  assert.deepEqual(celebrations(start, [], "2027-03-02"), []);
   for (const count of [100, 200, 300, 400, 500, 1000, 2200]) {
     const day = plusDays(start, count - 1);
     const title = count + "일";
     assert.equal(celebrations(start, [], day).filter(e => e.title === title).length, 1);
     assert.equal(agenda([], start, day, day, []).filter(e => e.title === title).length, 1);
   }
-  assert.equal(celebrations(start, [], "2027-11-23")[0].title, "1주년");
-  assert.equal(celebrations(start, [], "2030-11-23")[0].title, "4주년");
+  assert.equal(celebrations(start, [], "2027-11-22")[0].title, "1주년");
+  assert.equal(celebrations(start, [], "2030-11-22")[0].title, "4주년");
+  assert.deepEqual(celebrations(start, [], "2027-11-23"), []);
 });
 
 test("공휴일과 생일이 겹쳐도 모든 이름을 보존하고 한 장면으로 축하", () => {

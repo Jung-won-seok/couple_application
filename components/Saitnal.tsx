@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { check, configured, db, message, readSpace } from "../lib/db";
 import { useWelcome } from "./useWelcome";
 import type { Space } from "../lib/model";
@@ -32,10 +32,18 @@ export default function Saitnal() {
     [space, setSpace] = useState<Space | null | undefined>(undefined);
   const [tab, setTab] = useState<Tab>("home"),
     [initialDay, setInitialDay] = useState<string>(),
+    [albumPlanId, setAlbumPlanId] = useState<string | null>(),
     [panel, open] = useState<Panel | null>(null),
     [error, setError] = useState(""),
     [toast, notify] = useState("");
   const welcome = useWelcome(uid, space, tab === "home" && !panel);
+  const homeScroll = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (tab === "home" && homeScroll.current !== undefined) {
+      window.scrollTo({ top: homeScroll.current, behavior: "instant" });
+      homeScroll.current = undefined;
+    } else if (tab !== "album") homeScroll.current = undefined;
+  }, [tab]);
   const generation = useRef(0),
     user = useRef<string | null>(null);
   const loaded = useRef<Space | null | undefined>(undefined),
@@ -44,7 +52,9 @@ export default function Saitnal() {
     queued = useRef(false);
   useEffect(() => {
     const tabChanged = () => {
-      setTab(currentTab());
+      const next = currentTab();
+      if (next !== "album") setAlbumPlanId(undefined);
+      setTab(next);
       open(null);
     };
     tabChanged();
@@ -63,8 +73,10 @@ export default function Saitnal() {
             }
             generation.current++;
             needAlbum.current = false;
+            homeScroll.current = undefined;
             clearMediaCache();
             setInitialDay(undefined);
+            setAlbumPlanId(undefined);
             user.current = next;
             loaded.current = undefined;
             running.current = null;
@@ -125,6 +137,7 @@ export default function Saitnal() {
     if (
       !uid ||
       (tab !== "album" &&
+        tab !== "date" &&
         panel?.type !== "detail" &&
         panel?.type !== "media") ||
       needAlbum.current
@@ -205,9 +218,12 @@ export default function Saitnal() {
     const t = setTimeout(() => notify(""), 3300);
     return () => clearTimeout(t);
   }, [toast]);
-  function go(t: Tab, day?: string) {
+  function go(t: Tab, options?: { day?: string; albumPlanId?: string | null }) {
+    if (tab === "home" && t === "album" && options?.albumPlanId)
+      homeScroll.current = window.scrollY;
     open(null);
-    setInitialDay(day);
+    setInitialDay(options?.day);
+    setAlbumPlanId(options?.albumPlanId);
     setTab(t);
     if (location.hash !== "#" + t) location.hash = t;
     window.scrollTo({ top: 0 });
@@ -264,7 +280,7 @@ export default function Saitnal() {
           ) : tab === "date" ? (
             <Dates />
           ) : tab === "album" ? (
-            <Album />
+            <Album key={String(albumPlanId)} planId={albumPlanId} />
           ) : (
             <Together />
           )}
@@ -288,7 +304,7 @@ export default function Saitnal() {
       )}
       {panel?.type === "detail" && <PlanDetail key={panel.id} id={panel.id} />}
       {panel?.type === "upload" && (
-        <Upload plan={panel.plan} onSaved={panel.onSaved} />
+        <Upload plan={panel.plan} place={panel.place} onSaved={panel.onSaved} />
       )}
       {panel?.type === "media" && (
         <MediaDetail

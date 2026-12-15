@@ -207,6 +207,10 @@ export function mountNaver(
       maxZoom: MAX_ZOOM,
       // Keep marker panes visible and moving with tiles throughout pinch zoom.
       overlayZoomEffect: "all",
+      // When zooming out, merging nearby pins while the old
+      // tiles fade can leave the SDK overlay at 2× until tilesloaded.
+      // Keep zoom motion, but switch the finished tiles without a fade.
+      tileTransition: false,
       zoomControl: false,
       scaleControl: false,
       mapTypeControl: false,

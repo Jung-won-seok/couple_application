@@ -21,6 +21,8 @@ export function DeleteMedia({
   const { uid, space, refresh, notify } = useRoom();
   const action = useAction();
   const [progress, setProgress] = useState(0);
+  const selected = new Set(items.map((item) => item.id));
+  const linked = space.placeMedia.some((link) => selected.has(link.media_id));
   const allowed =
     items.length > 0 &&
     items.every((m) => canRemove(m, uid, space.couple.cover_path));
@@ -85,6 +87,12 @@ export function DeleteMedia({
       }}
     >
       <div className="stack">
+        {allowed && linked && (
+          <p>
+            맛집에 연결된 사진이 있어요. 여기서 삭제하면 해당 장소와 데이트에서도
+            사라져요. 원본을 남기려면 맛집 상세에서 사진을 빼 주세요.
+          </p>
+        )}
         <p>
           {allowed
             ? "삭제하면 두 사람의 앨범에서 모두 사라져요. 되돌릴 수 없어요."

@@ -1,4 +1,5 @@
 import { mediaType } from "./upload";
+import { indexLinkedPlans } from "./placeLinks";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Couple, Member, Space } from "./model";
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -73,15 +74,14 @@ export async function readSpace(
   ) as Pick<Member, "couple_id"> | null;
   if (!me) return null;
   const cid = me.couple_id;
-  async function rows<T>(table: string): Promise<T[]> {
+  async function rows<T>(table: string, columns = "*"): Promise<T[]> {
     const all: T[] = [];
     const batch = 300;
     for (let start = 0; ; start += batch) {
+      const query = db().from(table).select(columns).eq("couple_id", cid);
+      if (table === "media") query.order("created_at", { ascending: false });
       const result = check(
-        await db()
-          .from(table)
-          .select("*")
-          .eq("couple_id", cid)
+        await query
           .order(table === "members" ? "slot" : "id")
           .range(start, start + batch - 1),
       ) as T[];
@@ -92,8 +92,7 @@ export async function readSpace(
   const couple = check(
     await db().from("couples").select("*").eq("id", cid).single(),
   ) as Couple;
-  // Home needs only four rows. Keep an already-open album across tab switches
-  // and unrelated changes to the calendar, games, or couple profile.
+  // Keep an already-open album across tab switches and unrelated changes.
   const reuse =
     previous?.couple.id === cid &&
     previous?.members.some((m) => m.user_id === uid) &&
@@ -105,24 +104,30 @@ export async function readSpace(
     previous.members.some((m) => m.user_id === uid) &&
     couple.places_revision != null &&
     previous.couple.places_revision === couple.places_revision;
+  const unchangedLinks =
+    previous?.couple.id === cid &&
+    previous.members.some((m) => m.user_id === uid) &&
+    couple.links_revision != null &&
+    previous.couple.links_revision === couple.links_revision;
   async function album() {
     if (previous && reuse && previous.mediaLoaded === mediaLoaded)
-      return previous.media;
-    if (mediaLoaded) return rows<Space["media"][number]>("media");
-    return check(
-      await db()
-        .from("media")
-        .select("*")
-        .eq("couple_id", cid)
-        .order("created_at", { ascending: false })
-        .order("id")
-        .limit(4),
-    ) as Space["media"];
+      return { media: previous.media, mediaIndex: previous.mediaIndex };
+    if (mediaLoaded) {
+      const media = await rows<Space["media"][number]>("media");
+      return { media, mediaIndex: media };
+    }
+    // No originals, captions or signed URLs on the home screen. Recompute
+    // groups from this compact index when a plan moves or midnight passes.
+    const mediaIndex = await rows<Space["mediaIndex"][number]>(
+      "media",
+      "id,plan_id,mime,thumbnail_path",
+    );
+    return { media: [], mediaIndex };
   }
   const [
     members,
     plans,
-    media,
+    { media, mediaIndex },
     moments,
     wishes,
     songs,
@@ -131,6 +136,8 @@ export async function readSpace(
     answers,
     places,
     placeReviews,
+    placeMedia,
+    placePlanLinks,
   ] = await Promise.all([
     rows<Member>("members"),
     rows<Space["plans"][number]>("plans"),
@@ -152,21 +159,32 @@ export async function readSpace(
       : unchangedPlaces
         ? previous.placeReviews
         : rows<Space["placeReviews"][number]>("place_reviews"),
+    couple.links_revision == null
+      ? []
+      : unchangedLinks
+        ? previous.placeMedia
+        : rows<Space["placeMedia"][number]>("place_media"),
+    couple.links_revision == null
+      ? []
+      : unchangedLinks
+        ? previous.placePlanLinks
+        : rows<Space["placePlanLinks"][number]>("place_plan_links"),
   ]);
   plans.sort((a, b) => b.created_at.localeCompare(a.created_at));
   if (!unchangedPlaces)
     places.sort((a, b) => b.created_at.localeCompare(a.created_at));
-  if (media !== previous?.media)
-    media.sort(
-      (a, b) =>
-        b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id),
-    );
   return {
     couple,
     mediaLoaded,
     members,
     plans,
     media,
+    mediaIndex,
+    placeMedia,
+    placePlanLinks,
+    linkedPlans: unchangedLinks
+      ? previous.linkedPlans
+      : indexLinkedPlans(placeMedia, placePlanLinks),
     moments,
     wishes,
     songs,

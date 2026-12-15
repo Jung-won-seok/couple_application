@@ -2,10 +2,18 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   albumGroups,
+  belongsToPlan,
   canRemove,
   drainCleanup,
   durationText,
+  previewPath,
+  recentAlbums,
 } from "../lib/album.ts";
+import {
+  indexLinkedPlans,
+  photosForPlace,
+  plansForPlace,
+} from "../lib/placeLinks.ts";
 
 const first = Object.freeze({
   id: "a",
@@ -39,6 +47,145 @@ const third = {
 };
 const all = Object.freeze([first, second, third]);
 const ids = (rows) => rows.map((row) => row.id);
+
+test("홈은 업로드 순서 대신 실제 날짜로 정렬하고 오늘까지의 앨범만 표시한다", () => {
+  const plans = ["11", "12", "13", "14", "15", "16"].map((day) => ({
+    id: day,
+    start_day: "2026-12-" + day,
+    kind: "date",
+  }));
+  const images = plans.map((p) => ({ ...first, id: p.id, plan_id: p.id }));
+  const opt = { plans, today: "2026-12-15", linked: new Map() };
+  const rows = [
+    second,
+    first,
+    ...images,
+    images[5],
+    { ...first, id: "bucket", plan_id: "later" },
+  ];
+  plans.push({ id: "later", kind: "date", start_day: null });
+  assert.deepEqual(
+    recentAlbums(rows, opt).map((x) => x.planId),
+    ["15", "14", "13", "12"],
+  );
+  assert.equal(
+    recentAlbums(rows, { ...opt, today: "2026-12-16" })[0].photos,
+    1,
+  );
+  assert.equal(recentAlbums(rows, { ...opt, today: "2026-12-10" }).length, 0);
+});
+
+test("한 사진이 여러 장소와 직접 연결을 거쳐도 데이트마다 한 번만 보인다", () => {
+  const plans = [
+    { id: "park", kind: "date", start_day: "2026-12-11" },
+    { id: "lake", kind: "date", start_day: "2026-12-14" },
+  ];
+  const placePlanLinks = [
+    { place_id: "shop", plan_id: "lake" },
+    { place_id: "shop", plan_id: "park" },
+    { place_id: "caf", plan_id: "park" },
+  ];
+  const placeMedia = [
+    {
+      place_id: "shop",
+      media_id: "a",
+      is_cover: true,
+      created_at: "2026-12-09",
+    },
+    { place_id: "caf", media_id: "a", is_cover: false, created_at: "2026-12-08" },
+    {
+      place_id: "shop",
+      media_id: "e",
+      is_cover: false,
+      created_at: "2026-12-12",
+    },
+  ];
+  const linked = indexLinkedPlans(placeMedia, placePlanLinks);
+  const media = [
+    first,
+    { ...first, id: "e", plan_id: null },
+    third,
+    { ...first, id: "d" },
+    { ...second, plan_id: "park" },
+  ];
+  const space = { plans, placePlanLinks, placeMedia, media };
+  const cards = recentAlbums(media, { plans, today: "2026-12-15", linked });
+  assert.deepEqual(
+    cards.map((x) => [x.planId, x.photos, x.videos, x.coverIds]),
+    [
+      ["lake", 2, 0, ["a", "e"]],
+      ["park", 4, 1, ["a", "e", "c"]],
+    ],
+  );
+  assert.deepEqual(ids(photosForPlace(space, "shop")), ["a", "e"]);
+  assert.deepEqual(ids(plansForPlace(space, "shop")), ["lake", "park"]);
+  assert.deepEqual(
+    ids(albumGroups(media, "전체", "최신순", "lake", linked).scope),
+    ["a", "e"],
+  );
+  const byDate = albumGroups(media, "데이트별", "최신순", undefined, linked);
+  assert.equal(byDate.groups.get("park").length, 5);
+  assert.equal(byDate.groups.get("lake").length, 2);
+  assert.equal(byDate.records.length, 5);
+  assert.equal(belongsToPlan(media[1], null, linked), false);
+  assert.equal(belongsToPlan(first, "park", indexLinkedPlans([], [])), true);
+  assert.equal(belongsToPlan(media[1], null, indexLinkedPlans([], [])), true);
+  assert.equal(media[1].plan_id, null);
+});
+
+test("최근 추억은 파일 개수에 관계없이 데이트별로 묶고 사진을 우선 표지로 선택", () => {
+  const parkClip = { ...second, id: "clip", plan_id: "park" };
+  const otherClip = { ...second, id: "other", plan_id: "beach" };
+  const rows = Object.freeze([parkClip, second, third, otherClip, first]);
+  assert.deepEqual(recentAlbums(rows), [
+    { planId: "park", coverId: "c", photos: 2, videos: 1 },
+    { planId: "beach", coverId: "other", photos: 0, videos: 1 },
+    { planId: null, coverId: "b", photos: 0, videos: 1 },
+  ]);
+  assert.deepEqual(recentAlbums([]), []);
+  assert.equal(previewPath(otherClip), second.thumbnail_path);
+  assert.equal(previewPath({ ...otherClip, thumbnail_path: null }), null);
+});
+
+test("여러 페이지에 걸친 데이트도 전체 수를 집계하고 미연결 항목은 별도 표시", () => {
+  const photos = Array.from({ length: 1107 }, (_, i) => ({
+    ...first,
+    id: String(i),
+  }));
+  const dates = ["a", "b", "c", "d"].map((id) => ({
+    ...first,
+    id,
+    plan_id: id,
+  }));
+  const cards = recentAlbums([second, ...photos, ...dates, third]);
+  assert.deepEqual(
+    cards.map((card) => card.planId),
+    ["park", "a", "b", "c", null],
+  );
+  assert.equal(cards[0].photos, 1108);
+  assert.equal(cards[0].coverId, "0");
+  assert.equal(cards.at(-1).videos, 1);
+});
+
+test("데이트 카드에서 연 앨범은 같은 날 다른 데이트와 미연결 파일을 섞지 않음", () => {
+  const clip = { ...second, id: "clip", plan_id: "park" };
+  const photos = [
+    first,
+    { ...first, id: "other", plan_id: "beach" },
+    second,
+    third,
+    clip,
+  ];
+  const scoped = albumGroups(photos, "전체", "최신순", "park");
+  assert.deepEqual(ids(scoped.records), ["c", "clip", "a"]);
+  assert.deepEqual(ids(albumGroups(photos, "전체", "최신순", null).records), [
+    "b",
+  ]);
+  const filtered = albumGroups(photos, "동영상", "최신순", "park");
+  assert.deepEqual(ids(filtered.records), ["clip"]);
+  assert.equal(filtered.scope.length, 3);
+  assert.equal(albumGroups(photos, "전체", "최신순").records.length, 5);
+});
 
 test("album dates, Seoul registration days and date-plan order match the viewer", () => {
   assert.deepEqual(ids(albumGroups(all, "전체", "최신순").records), [

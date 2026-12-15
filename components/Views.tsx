@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { agenda, type Occurrence } from "../lib/agenda";
 import {
   countdown,
@@ -9,15 +9,23 @@ import {
   plusDays,
   pretty,
 } from "../lib/calendar";
-import { categories, kindName, type Category, type Plan, type Kind } from "../lib/model";
-import { MediaTile } from "./MediaTile";
+import {
+  categories,
+  kindName,
+  type Category,
+  type Plan,
+  type Kind,
+  type RecentAlbum,
+} from "../lib/model";
+import { recentAlbums } from "../lib/album";
+import { useSignedUrl } from "./useSignedUrl";
 import { Empty, Icon, Section, SignedMedia } from "./ui";
 import { WelcomeScene } from "./WelcomeScene";
 import type { useWelcome } from "./useWelcome";
 import { useRoom } from "./room";
 import styles from "./Everyday.module.css";
 import dynamic from "next/dynamic";
-import { PlaceEntry } from "./PlaceEntry";
+import dates from "./Places.module.css";
 
 const Places = dynamic(() => import("./Places").then((m) => m.Places), {
   loading: () => <p role="status">맛집 지도를 열고 있어요…</p>,
@@ -46,6 +54,85 @@ function KindTag({ kind }: { kind: Kind }) {
     </span>
   );
 }
+
+const memoryDates = new Intl.DateTimeFormat("ko-KR", {
+  timeZone: "UTC",
+  month: "long",
+  day: "numeric",
+});
+
+function MemoryPhoto({ path, video }: { path: string | null; video: boolean }) {
+  const { url, retry } = useSignedUrl(path);
+  const [failedUrl, setFailedUrl] = useState("");
+  return (
+    <span className={styles.cover}>
+      {url && url !== failedUrl ? (
+        <img
+          src={url} alt="" loading="lazy" decoding="async"
+          onError={() => {
+            if (!failedUrl) retry();
+            setFailedUrl(url);
+          }}
+        />
+      ) : (
+        <Icon name={video ? "play" : "album"} size={26} />
+      )}
+      {video && url && url !== failedUrl && (
+        <span className={styles.play}><Icon name="play" size={18} /></span>
+      )}
+    </span>
+  );
+}
+
+function MemoryCard({ group, paths }: {
+  group: RecentAlbum;
+  paths: Map<string, string | null>;
+}) {
+  const { space, go } = useRoom();
+  const { planId, coverId, photos, videos } = group;
+  const plan = space.plans.find((p) => p.id === planId);
+  if (!plan) return null;
+  const ids = group.coverIds?.length ? group.coverIds : [coverId];
+  const counts = [
+    photos ? `사진 ${photos}장` : "",
+    videos ? `동영상 ${videos}개` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const title = plan.title;
+  const start = plan?.start_day;
+  const end = plan?.end_day;
+  return (
+    <button
+      type="button"
+      className={styles.memory}
+      data-memory={plan.id}
+      onClick={() => go("album", { albumPlanId: planId })}
+    >
+      <span className={styles.stack} data-count={ids.length} aria-hidden="true">
+        {ids.map((id) => (
+          <MemoryPhoto key={id} path={paths.get(id) ?? null} video={!photos} />
+        ))}
+        {photos + videos > ids.length && (
+          <span className={styles.remaining}>+{photos + videos - ids.length}</span>
+        )}
+      </span>
+      <span className={styles.memoryText}>
+        {start && (
+          <time dateTime={start}>
+            {end && end !== start
+              ? memoryDates.formatRange(new Date(start), new Date(end))
+              : pretty(start)}
+          </time>
+        )}
+        <strong>{title}</strong>
+        <small>{counts}</small>
+      </span>
+      <Icon name="right" size={16} />
+    </button>
+  );
+}
+
 export function Home({ welcome }: { welcome: ReturnType<typeof useWelcome> }) {
   const { space, today, open, go } = useRoom();
   const days = distance(space.couple.start_day, today) + 1;
@@ -59,7 +146,16 @@ export function Home({ welcome }: { welcome: ReturnType<typeof useWelcome> }) {
     plusDays(today, 370),
     space.members,
   ).filter((x) => x.kind === "anniversary")[0];
-  const recent = space.media.slice(0, 4);
+  const recent = useMemo(
+    () => recentAlbums(space.mediaIndex, {
+      plans: space.plans, today, linked: space.linkedPlans,
+    }),
+    [space.mediaIndex, space.plans, space.linkedPlans, today],
+  );
+  const paths = useMemo(
+    () => new Map(space.mediaIndex.map((m) => [m.id, m.thumbnail_path])),
+    [space.mediaIndex],
+  );
   const past = space.plans
     .filter(p => p.kind === "date" && p.end_day && p.end_day < today)
     .sort((a, b) => b.end_day!.localeCompare(a.end_day!))
@@ -121,7 +217,7 @@ export function Home({ welcome }: { welcome: ReturnType<typeof useWelcome> }) {
             onClick={() =>
               anniversary?.plan
                 ? open({ type: "detail", id: anniversary.plan.id })
-                : go("calendar", anniversary?.day)
+                : go("calendar", { day: anniversary?.day })
             }
           >
             <span className="mini-pill">
@@ -143,23 +239,15 @@ export function Home({ welcome }: { welcome: ReturnType<typeof useWelcome> }) {
         }
       >
         {recent.length > 0 ? (
-          <div className="recent-grid">
-            {recent.map((m) => (
-              <div className="recent-item" key={m.id}>
-                <MediaTile item={m} open={() => open({type:"media",media:m,ids:recent.map(x=>x.id)})}/>
-                <button
-                  className="link"
-                  onClick={() => open({ type: "media", media: m, ids:recent.map(x=>x.id) })}
-                >
-                  {m.caption || pretty(m.day)}
-                </button>
-              </div>
+          <div className={styles.memories}>
+            {recent.map((group) => (
+              <MemoryCard key={group.planId} group={group} paths={paths} />
             ))}
           </div>
         ) : (
           <Empty
             icon="album"
-            title="첫 추억을 남겨 볼까요?"
+            title="데이트에 사진을 연결하면 여기에 모여요"
             action={
               <button
                 className="secondary"
@@ -374,27 +462,29 @@ export function Calendar({ initialDay }: { initialDay?: string }) {
 }
 export function Dates() {
   const { space, open, today } = useRoom();
-  const [showPlaces, setShowPlaces] = useState(false);
-  const [mode, setMode] = useState("계획"),
+  const [mapOpened, setMapOpened] = useState(false);
+  const [tab, setTab] = useState("계획"),
+    [past, setPast] = useState(false),
     [cat, setCat] = useState<Category | "전체">("전체");
+  const isBucket = tab === "버킷리스트";
+  const isPast = !isBucket && past;
+  const hasPlaces = space.couple.places_revision != null;
+  const mapActive = hasPlaces && tab === "맛집 지도";
   const items = space.plans
     .filter(
       (p) =>
+        !mapActive &&
         p.kind === "date" &&
         (cat === "전체" || cat === p.category) &&
-        (mode === "버킷리스트"
-          ? !p.start_day
-          : mode === "지난 데이트"
-            ? p.end_day && p.end_day < today
-            : p.start_day && p.end_day! >= today),
+        (p.start_day
+          ? !isBucket && (p.end_day ?? p.start_day) < today === isPast
+          : isBucket),
     )
     .sort((a, b) =>
-      mode === "지난 데이트"
+      isPast
         ? (b.start_day || "").localeCompare(a.start_day || "")
         : (a.start_day || "").localeCompare(b.start_day || ""),
     );
-  const isBucket = mode === "버킷리스트";
-  const isPast = mode === "지난 데이트";
   function add() {
     open({
       type: "edit",
@@ -439,82 +529,105 @@ export function Dates() {
       </article>
     );
   }
-  if (showPlaces)
-    return (
-      <Places
-        leave={() => {
-          setShowPlaces(false);
-          window.scrollTo(0, 0);
-        }}
-      />
-    );
   return (
-    <>
-      <PageHead title="데이트">
-        <button className="primary" onClick={add}>
-          <Icon name="plus" size={16} />
-          {isBucket ? "버킷 추가" : isPast ? "지난 데이트 기록" : "데이트 추가"}
-        </button>
-      </PageHead>
-      <div className="seg">
-        {["계획", "버킷리스트", "지난 데이트"].map((s) => (
-          <button aria-pressed={mode === s} key={s} onClick={() => setMode(s)}>
-            {s}
-          </button>
-        ))}
-      </div>
-      {space.couple.places_revision != null && (
-        <PlaceEntry
-          show={() => {
-            setShowPlaces(true);
-            window.scrollTo(0, 0);
-          }}
-        />
-      )}
-      <div className="chips scroll">
-        {(["전체", ...categories] as const).map((c) => (
-          <button aria-pressed={cat === c} onClick={() => setCat(c)} key={c}>
-            {c}
-          </button>
-        ))}
-      </div>
-      <Section
-        title={
-          isBucket
-            ? "함께 하고 싶은 것"
-            : mode === "계획"
-              ? "다가오는 데이트"
-              : "함께 다녀온 곳"
-        }
+    <div className={dates.dates} data-map={mapActive}>
+      <h1 className="sr-only">데이트</h1>
+      <div
+        className={"seg " + dates.dateTabs}
+        role="group"
+        aria-label="데이트 메뉴"
       >
-        {items.length ? (
-          <div className="stack">{items.map(card)}</div>
-        ) : (
-          <Empty
-            icon={isBucket ? "flag" : "date"}
-            title={
-              cat !== "전체"
-                ? "이 분류의 기록이 없어요"
-                : isBucket
-                  ? "가고 싶은 곳을 담아 보세요"
-                  : mode === "계획"
-                    ? "다음 데이트를 정해 보세요"
-                    : "지난 데이트가 여기에 모여요"
-            }
-            action={
-              cat !== "전체" ? (
-                <button className="secondary" onClick={() => setCat("전체")}>
-                  모든 분류 보기
-                </button>
-              ) : (
-                <button className="secondary" onClick={add}>
-                  {isBucket ? "버킷리스트에 담기" : isPast ? "지난 데이트 기록하기" : "데이트 등록하기"}
-                </button>
-              )
-            }
-          />
+        {["계획", ...(hasPlaces ? ["맛집 지도"] : []), "버킷리스트"].map(
+          (name) => (
+            <button
+              aria-pressed={tab === name}
+              key={name}
+              onClick={() => {
+                if (tab === name) return;
+                if (name === "맛집 지도") setMapOpened(true);
+                setTab(name);
+                window.scrollTo(0, 0);
+              }}
+            >
+              {name}
+            </button>
+          ),
         )}
-      </Section>
-    </>
+      </div>
+      {/* Mount on first visit, then suspend gestures but keep the SDK instance. */}
+      {hasPlaces && mapOpened && <Places active={mapActive} />}
+      {!mapActive && (
+        <section className={dates.schedule} key={tab}>
+          <div className={dates.planHead}>
+            {isBucket ? (
+              <h2>함께 하고 싶은 것</h2>
+            ) : (
+              <div
+                className={dates.period}
+                role="group"
+                aria-label="데이트 시기"
+              >
+                <button aria-pressed={!past} onClick={() => setPast(false)}>
+                  예정된 데이트
+                </button>
+                <button aria-pressed={past} onClick={() => setPast(true)}>
+                  지난 데이트
+                </button>
+              </div>
+            )}
+            <button className="primary" onClick={add}>
+              <Icon name="plus" size={16} />
+              {isBucket
+                ? "버킷 추가"
+                : isPast
+                  ? "지난 데이트 기록"
+                  : "데이트 추가"}
+            </button>
+          </div>
+          <div className="chips scroll">
+            {(["전체", ...categories] as const).map((c) => (
+              <button
+                aria-pressed={cat === c}
+                onClick={() => setCat(c)}
+                key={c}
+              >
+                {c}
+              </button>
+            ))}
+          </div>
+          {items.length ? (
+            <div className="stack">{items.map(card)}</div>
+          ) : (
+            <Empty
+              icon={isBucket ? "flag" : "date"}
+              title={
+                cat !== "전체"
+                  ? "이 분류의 기록이 없어요"
+                  : isBucket
+                    ? "가고 싶은 곳을 담아 보세요"
+                    : isPast
+                      ? "지난 데이트가 여기에 모여요"
+                      : "다음 데이트를 정해 보세요"
+              }
+              action={
+                cat !== "전체" ? (
+                  <button className="secondary" onClick={() => setCat("전체")}>
+                    모든 분류 보기
+                  </button>
+                ) : (
+                  <button className="secondary" onClick={add}>
+                    {isBucket
+                      ? "버킷리스트에 담기"
+                      : isPast
+                        ? "지난 데이트 기록하기"
+                        : "데이트 등록하기"}
+                  </button>
+                )
+              }
+            />
+          )}
+        </section>
+      )}
+    </div>
   );
 }

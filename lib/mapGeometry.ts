@@ -156,7 +156,7 @@ export function clusterPins<T extends Candidate>(
 ): Cluster<T>[] {
   const groups: Cluster<T>[] = [];
   // Stage nearby native markers before a pan exposes them. Offscreen points
-  // must never absorb a visible cluster or count towards "이 지역 보기".
+  // must never absorb a visible cluster.
   const visible = new Map<string, Cluster<T>>();
   const buffer = new Map<string, Cluster<T>>();
   const size = 46;

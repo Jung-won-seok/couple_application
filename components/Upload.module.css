@@ -14,6 +14,26 @@
 .fields :is(input, select) {
   scroll-margin-bottom: 90px;
 }
+.place {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 6px;
+  align-items: center;
+  color: var(--blue-dark);
+}
+.place strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 15px;
+}
+.place span {
+  grid-column: 1 / -1;
+  font-size: 13px;
+  color: var(--muted);
+  word-break: keep-all;
+  text-wrap: pretty;
+}
 .pickers,
 .flags {
   display: grid;
@@ -62,6 +82,27 @@
   margin-top: 7px;
   color: var(--muted);
   text-align: center;
+  text-wrap: balance;
+  word-break: keep-all;
+}
+.excluded {
+  padding: 12px 14px;
+  background: #fdf1f4;
+  color: #8d334e;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.excluded ul {
+  list-style: none;
+  padding: 0;
+  margin: 5px 0 0;
+  max-height: min(22dvh, 165px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.excluded li + li {
+  margin-top: 6px;
 }
 .files {
   list-style: none;
