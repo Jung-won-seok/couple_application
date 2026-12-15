@@ -262,20 +262,36 @@ export function mountNaver(
     })
     .catch(() => fail("loading"));
 
+  // NAVER offsets are relative to its movable overlay pane. Our pins and
+  // pointer coordinates are relative to the stationary map container.
+  // Anchor both directions to the live center, including after pans/resizes.
+  function viewport(instance: MapInstance) {
+    const projection = instance.getProjection();
+    const center = projection.fromCoordToOffset(instance.getCenter());
+    return {
+      projection,
+      left: center.x - host.clientWidth / 2,
+      top: center.y - host.clientHeight / 2,
+    };
+  }
+
   return {
     set,
     stop,
     resize,
-    project: (p: MapPoint): Pixel =>
-      ready && map
-        ? map.getProjection().fromCoordToOffset(toCoord(p))
-        : { x: NaN, y: NaN },
+    project: (p: MapPoint): Pixel => {
+      if (!ready || !map) return { x: NaN, y: NaN };
+      const { projection, left, top } = viewport(map);
+      const offset = projection.fromCoordToOffset(toCoord(p));
+      return { x: offset.x - left, y: offset.y - top };
+    },
     unproject: ({ x, y }: Pixel): MapPoint | null => {
       if (!ready || !sdk || !map || !Number.isFinite(x) || !Number.isFinite(y))
         return null;
-      const position = map
-        .getProjection()
-        .fromOffsetToCoord(new sdk.Point(x, y));
+      const { projection, left, top } = viewport(map);
+      const position = projection.fromOffsetToCoord(
+        new sdk.Point(x + left, y + top),
+      );
       const coord = point(position);
       return validPoint(coord) ? coord : null;
     },

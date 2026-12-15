@@ -173,9 +173,16 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
       this.resizes++;
     }
     getProjection() {
+      // Keep the SDK pane anchored in Daejeon as the viewport moves to
+      // Daegu. Treating its offsets as DOM pixels would select the old city.
+      const scale = 6000 * 2 ** (this.getZoom() - 13);
       return {
-        fromCoordToOffset: (p) => ({ x: p.lng(), y: p.lat() }),
-        fromOffsetToCoord: (p) => new Coord(p.y, p.x),
+        fromCoordToOffset: (p) => ({
+          x: 160 + (p.lng() - center.lng) * scale,
+          y: 150 - (p.lat() - center.lat) * scale,
+        }),
+        fromOffsetToCoord: (p) =>
+          new Coord(center.lat - (p.y - 150) / scale, center.lng + (p.x - 160) / scale),
       };
     }
     destroy() {
@@ -265,13 +272,13 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
   first.resize();
   assert.equal(maps.length, 2);
   const [one, two] = maps;
-  const pixel = { x: 127, y: 36 };
+  const pixel = { x: 160, y: 150 };
   assert.equal(first.unproject(pixel), null);
   one.handlers.get("init")();
   two.handlers.get("init")();
-  assert.deepEqual(first.unproject(pixel), { lat: 36, lng: 127 });
+  assert.deepEqual(first.unproject(pixel), center);
   assert.equal(first.unproject({ x: NaN, y: 36 }), null);
-  assert.equal(first.unproject({ x: 127, y: 90 }), null);
+  assert.equal(first.unproject({ x: 127, y: -1e6 }), null);
   assert.equal(one.current.draggable, true);
   assert.equal(two.current.draggable, false);
   assert.equal(two.current.pinchZoom, false);
@@ -286,6 +293,13 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
   assert.equal(one.resizes, 1);
   assert.equal(two.resizes, 0);
   const daegu = { center: { lat: 35.87, lng: 128.6 }, zoom: 15 };
+  first.set({ ...daegu, zoom: 13 });
+  assert.deepEqual(first.unproject(pixel), daegu.center, "대구 이동 후 중앙을 길게 누르기");
+  assert.deepEqual(first.project(daegu.center), pixel, "저장 핀도 대구에 표시");
+  assert.deepEqual(second.unproject(pixel), center, "다른 지도는 대전 유지");
+  const held = first.unproject({ x: 100, y: 180 });
+  assert.ok(Math.abs(held.lat - 35.865) < 1e-9);
+  assert.ok(Math.abs(held.lng - 128.59) < 1e-9);
   first.set(daegu);
   one.handlers.get("dragstart")();
   one.handlers.get("dragend")?.();
@@ -310,7 +324,15 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
     [true, false, true, false, true, false],
     "드래그 없는 줌이나 중심 이동도 idle을 기다린다",
   );
-  assert.deepEqual(first.project(daegu.center), { x: 128.6, y: 35.87 });
+  host.clientWidth = 390;
+  host.clientHeight = 590;
+  first.resize();
+  assert.deepEqual(first.project(daegu.center), { x: 195, y: 295 });
+  const afterZoom = first.unproject({ x: 155, y: 339 });
+  assert.ok(Math.abs(afterZoom.lat - (35.87 - 44 / 24000)) < 1e-9);
+  assert.ok(Math.abs(afterZoom.lng - (128.6 - 40 / 24000)) < 1e-9);
+  const pin = first.project(afterZoom);
+  assert.ok(Math.abs(pin.x - 155) < 1e-6 && Math.abs(pin.y - 339) < 1e-6);
   first.stop();
   assert.equal(first.unproject(pixel), null);
   assert.equal(one.handlers.size, 0);
