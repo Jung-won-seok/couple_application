@@ -140,6 +140,25 @@
 .row .web {
   text-decoration: none;
 }
+.row:lang(ru),
+.header:lang(ru) {
+  flex-wrap: wrap;
+}
+.place:lang(ru) :is(strong, small) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 380px) {
+  .search:lang(ru) form {
+    flex-wrap: wrap;
+  }
+  .search:lang(ru) .field {
+    flex-basis: 100%;
+  }
+  .search:lang(ru) form > button {
+    width: 100%;
+  }
+}
 .web svg {
   transform: rotate(-45deg);
 }

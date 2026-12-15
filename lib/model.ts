@@ -5,7 +5,7 @@ export const kindName = {
   date: "데이트",
   personal: "개인 일정",
   anniversary: "기념일",
-};
+} as const;
 export type Stop = {
   // A snapshot keeps the route readable after a saved place changes.
   place_id?: string;
@@ -44,6 +44,7 @@ export type Couple = {
   cover_path: string | null;
 };
 export type Member = {
+  locale?: "ko" | "ru" | null;
   user_id: string;
   couple_id: string;
   nickname: string;
@@ -109,6 +110,7 @@ export type Entry = {
   author_id: string;
 };
 export type Answer = {
+  prediction?: string | null;
   id: string;
   question: string;
   body: string;

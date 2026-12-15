@@ -84,6 +84,17 @@
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 6px;
 }
+.options:lang(ru) {
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+}
+.location:lang(ru) button {
+  flex-shrink: 1;
+  max-width: 45%;
+}
+.jumps:lang(ru),
+.source:lang(ru) {
+  flex-wrap: wrap;
+}
 
 .options button,
 .jumps button {

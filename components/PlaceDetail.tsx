@@ -1,5 +1,7 @@
 "use client";
 
+import { useLocale } from "./Language";
+import { placeText, placeMessage } from "../lib/placeMessages";
 import {
   useEffect,
   useRef,
@@ -67,6 +69,8 @@ function ReviewEditor({
   onClose,
   onSaved,
 }: ReviewProps & { onSaved: () => void }) {
+  const { lang, t } = useLocale();
+  const tr = placeText(lang);
   const { refresh } = useRoom();
   const [initial] = useState(review);
   const [rating, setRating] = useState(initial?.rating || 0);
@@ -91,7 +95,7 @@ function ReviewEditor({
   }
   return (
     <Dialog
-      title={initial ? "후기 수정" : "후기 쓰기"}
+      title={initial ? tr("후기 수정") : tr("후기 쓰기")}
       confirmDiscard
       dirty={rating !== (initial?.rating || 0)}
       onClose={() => {
@@ -99,12 +103,12 @@ function ReviewEditor({
       }}
     >
       <form className="stack" onSubmit={submit}>
-        <div className={styles.score} role="group" aria-label="별점">
+        <div className={styles.score} role="group" aria-label={tr("별점")}>
           {[1, 2, 3, 4, 5].map((value) => (
             <button
               type="button"
               key={value}
-              aria-label={value + "점"}
+              aria-label={t(value + "점", value + " из 5")}
               aria-pressed={value === rating}
               onClick={() => setRating(value)}
             >
@@ -113,36 +117,36 @@ function ReviewEditor({
           ))}
           <small aria-live="polite">
             {rating
-              ? "내 별점 " + rating + "점"
-              : "별을 눌러 점수를 골라 주세요."}
+              ? t("내 별점 " + rating + "점", "Моя оценка — " + rating + " из 5")
+              : tr("별을 눌러 점수를 골라 주세요.")}
           </small>
         </div>
-        <Field label="추천 메뉴">
+        <Field label={tr("추천 메뉴")}>
           <input
             name="menu"
             maxLength={120}
             defaultValue={initial?.menu}
-            placeholder="추천하고 싶은 메뉴가 있나요?"
+            placeholder={tr("추천하고 싶은 메뉴가 있나요?")}
           />
         </Field>
-        <Field label="한 줄 후기">
+        <Field label={tr("한 줄 후기")}>
           <textarea
             name="body"
             rows={3}
             maxLength={300}
             defaultValue={initial?.body}
-            placeholder="함께 먹은 순간을 남겨 보세요."
+            placeholder={tr("함께 먹은 순간을 남겨 보세요.")}
           />
         </Field>
         <Notice
           text={
             stale
-              ? "다른 기기에서 기록이 변경됐어요. 다시 열어 확인해 주세요."
+              ? tr("다른 기기에서 기록이 변경됐어요. 다시 열어 확인해 주세요.")
               : action.error
           }
         />
         <button className="primary" disabled={action.busy || !rating || stale}>
-          후기 저장
+          {tr("후기 저장")}
         </button>
       </form>
     </Dialog>
@@ -155,6 +159,8 @@ function DeleteConfirmation({
   onClose,
   onArchived,
 }: ReviewProps & Pick<Props, "onArchived">) {
+  const { lang, t } = useLocale();
+  const tr = placeText(lang);
   const { uid, refresh, notify } = useRoom();
   const action = useAction();
   const mine = (review || place).author_id === uid;
@@ -172,7 +178,7 @@ function DeleteConfirmation({
         if (onArchived) onArchived({ ...place, revision: place.revision + 1 });
         else {
           onClose();
-          notify("장소를 삭제했어요. 데이트 기록은 그대로 남아 있어요.");
+          notify(tr("장소를 삭제했어요. 데이트 기록은 그대로 남아 있어요."));
         }
         await refresh();
       }
@@ -181,7 +187,7 @@ function DeleteConfirmation({
   return (
     <Dialog
       title={
-        review ? "내 후기를 삭제할까요?" : "‘" + place.name + "’ 삭제할까요?"
+        review ? tr("내 후기를 삭제할까요?") : t("‘" + place.name + "’ 삭제할까요?", "Удалить «" + place.name + "»?")
       }
       onClose={() => {
         if (!action.busy) onClose();
@@ -190,8 +196,8 @@ function DeleteConfirmation({
       <div className="stack">
         <p>
           {review
-            ? "내 별점과 후기만 삭제돼요. 지운 후기는 되돌릴 수 없어요."
-            : "우리 지도와 목록에서 사라져요. 데이트 기록과 사진은 그대로 남고, 후기도 장소와 함께 복구할 수 있어요."}
+            ? tr("내 별점과 후기만 삭제돼요. 지운 후기는 되돌릴 수 없어요.")
+            : tr("우리 지도와 목록에서 사라져요. 데이트 기록과 사진은 그대로 남고, 후기도 장소와 함께 복구할 수 있어요.")}
         </p>
         <Notice text={action.error} />
         <div className={styles.confirm}>
@@ -200,14 +206,14 @@ function DeleteConfirmation({
             disabled={action.busy}
             onClick={onClose}
           >
-            취소
+            {tr("취소")}
           </button>
           <button
             className="primary"
             disabled={action.busy || !mine}
             onClick={remove}
           >
-            삭제하기
+            {tr("삭제하기")}
           </button>
         </div>
       </div>
@@ -227,25 +233,26 @@ function MoreActions({
 }: Pick<Props, "place" | "onClose" | "onEdit" | "onMove" | "onPlan"> & {
   onDelete: () => void;
 }) {
+  const tr = placeText(useLocale().lang);
   const { uid } = useRoom();
   return (
-    <Dialog title="장소 관리" onClose={onClose}>
+    <Dialog title={tr("장소 관리")} onClose={onClose}>
       <div className={styles.more}>
         <button onClick={onEdit}>
-          <Icon name="settings" /> 정보 수정
+          <Icon name="settings" /> {tr("정보 수정")}
         </button>
         <button onClick={onMove || onEdit}>
           <Icon name="date" />{" "}
-          {place.lat == null ? "핀 위치 지정" : "핀 위치 수정"}
+          {place.lat == null ? tr("핀 위치 지정") : tr("핀 위치 수정")}
         </button>
         {onPlan && (
           <button onClick={onPlan}>
-            <Icon name="calendar" /> 데이트 동선에 추가
+            <Icon name="calendar" /> {tr("데이트 동선에 추가")}
           </button>
         )}
         {uid === place.author_id && (
           <button className="danger" onClick={onDelete}>
-            <Icon name="trash" /> 장소 삭제
+            <Icon name="trash" /> {tr("장소 삭제")}
           </button>
         )}
       </div>
@@ -264,6 +271,8 @@ export function PlaceDetail({
   confirmation,
   onSheetHeight,
 }: Props) {
+  const { lang, t } = useLocale();
+  const tr = placeText(lang);
   const { uid, space } = useRoom();
   const dialog = useRef<HTMLDialogElement>(null);
   const summary = useRef<HTMLDivElement>(null);
@@ -380,10 +389,10 @@ export function PlaceDetail({
 
   const closeLayer = () => setLayer(null);
   const facts = [
-    ["주소", place.address],
-    ["대표 메뉴", place.menu],
-    ["가격대", place.price],
-    ["메모", place.memo],
+    [tr("주소"), place.address],
+    [tr("대표 메뉴"), place.menu],
+    [tr("가격대"), place.price],
+    [tr("메모"), place.memo],
   ].filter(([, value]) => value.trim());
   return (
     <>
@@ -419,17 +428,17 @@ export function PlaceDetail({
             onLostPointerCapture={end}
           >
             <div className={styles.row}>
-              <span className={styles.category}>{place.category}</span>
+              <span className={styles.category}>{tr(place.category)}</span>
               {author && (
                 <span className={styles.author}>
                   <Avatar member={author} />
-                  {author.nickname} 저장
+                  {t(author.nickname + " 저장", "Автор · " + author.nickname)}
                 </span>
               )}
               <button aria-haspopup="dialog" onClick={() => setLayer("more")}>
-                편집
+                {tr("편집")}
               </button>
-              <button className="icon-btn" aria-label="닫기" onClick={dismiss}>
+              <button className="icon-btn" aria-label={tr("닫기")} onClick={dismiss}>
                 <Icon name="close" />
               </button>
             </div>
@@ -443,7 +452,7 @@ export function PlaceDetail({
               </div>
               {stage > 1 && (
                 <button
-                  aria-label={stage === 2 ? "전체 보기" : "작게 보기"}
+                  aria-label={stage === 2 ? tr("전체 보기") : tr("작게 보기")}
                   onClick={() => resize(stage === 2 ? 3 : 2)}
                 >
                   <Icon name="right" size={18} />
@@ -457,14 +466,14 @@ export function PlaceDetail({
               aria-expanded={false}
               onClick={() => resize(2)}
             >
-              상세 보기 <Icon name="right" size={16} />
+              {tr("상세 보기")} <Icon name="right" size={16} />
             </button>
           )}
         </div>
         {feedback && (
           <div className={styles.prompt} role="status">
             <span>
-              <Icon name="check" size={17} /> {feedback}
+              <Icon name="check" size={17} /> {placeMessage(lang, feedback)}
             </span>
           </div>
         )}
@@ -488,11 +497,11 @@ export function PlaceDetail({
               {place.visited_on && (
                 <details className={styles.reviews}>
                   <summary>
-                    우리의 후기{reviews.length ? " · " + reviews.length : ""}
+                    {tr("우리의 후기")}{reviews.length ? " · " + reviews.length : ""}
                   </summary>
                   {!mine && (
                     <button className="link" onClick={() => setLayer("review")}>
-                      후기 쓰기
+                      {tr("후기 쓰기")}
                     </button>
                   )}
                   {space.members.map((member) => {
@@ -508,7 +517,7 @@ export function PlaceDetail({
                           <strong>{member.nickname}</strong>
                           {review && (
                             <span>
-                              <Star /> {review.rating}점
+                              <Star /> {t(review.rating + "점", review.rating + " из 5")}
                             </span>
                           )}
                           {me && review && (
@@ -517,7 +526,7 @@ export function PlaceDetail({
                                 className="link"
                                 onClick={() => setLayer("review")}
                               >
-                                후기 수정
+                                {tr("후기 수정")}
                               </button>
                               <button
                                 className="link danger"
@@ -525,13 +534,13 @@ export function PlaceDetail({
                                   setLayer({ remove: place, review })
                                 }
                               >
-                                후기 삭제
+                                {tr("후기 삭제")}
                               </button>
                             </div>
                           )}
                         </div>
                         {review?.menu && (
-                          <small>추천 메뉴 · {review.menu}</small>
+                          <small>{tr("추천 메뉴 ·")} {review.menu}</small>
                         )}
                         {review?.body && (
                           <p className="preserve">{review.body}</p>
@@ -543,10 +552,10 @@ export function PlaceDetail({
               )}
               <footer className={styles.management}>
                 <small>
-                  저장일 · {pretty(koreaDay(new Date(place.created_at)), true)}
+                  {tr("저장일 ·")} {pretty(koreaDay(new Date(place.created_at)), true, lang)}
                 </small>
                 <button className="link" onClick={() => resize(1)}>
-                  접기
+                  {tr("접기")}
                 </button>
               </footer>
             </>

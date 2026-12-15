@@ -59,6 +59,7 @@ test("서비스 워커는 오프라인 안내만 저장하고 API·사진·지�
         keys: async () => [
           "saitnal-shell-v1",
           "saitnal-shell-v2",
+          "saitnal-shell-v3",
           "saitnal-notes",
           "other",
         ],
@@ -80,7 +81,7 @@ test("서비스 워커는 오프라인 안내만 저장하고 API·사진·지�
     await task;
   }
   assert.deepEqual(stored, ["/offline.html"]);
-  assert.deepEqual(removed, ["saitnal-shell-v1"]);
+  assert.deepEqual(removed, ["saitnal-shell-v1", "saitnal-shell-v2"]);
   for (const path of [
     "/api/login",
     "/api/version",

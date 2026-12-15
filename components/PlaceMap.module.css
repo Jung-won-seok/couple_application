@@ -89,6 +89,14 @@
   line-height: 1.5;
   text-wrap: balance;
 }
+.fallback:lang(ru) {
+  padding: 10px;
+  overflow: auto;
+  justify-content: safe center;
+}
+.fallback:lang(ru) > * {
+  flex-shrink: 0;
+}
 .fallback[data-status="loading"]::after {
   content: "";
   width: min(200px, 80%);

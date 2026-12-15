@@ -1,11 +1,18 @@
 "use client";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { check, configured, db, message, readSpace } from "../lib/db";
 import { useWelcome } from "./useWelcome";
 import type { Space } from "../lib/model";
 import { Gate, Locked, Settings } from "./Account";
 import { Icon, Brand, type IconName } from "./ui";
 import { RoomContext, type Tab, type Panel, type PlaceSession } from "./room";
+import type { QuizSession } from "../lib/quiz";
 import { Home, Calendar, Dates } from "./Views";
 import { PlanEditor, PlanDetail } from "./Plans";
 import { Album } from "./Album";
@@ -16,7 +23,9 @@ import { retryAbandoned } from "../lib/uploadStorage";
 import { flushCleanup, RETRY_CLEANUP } from "../lib/mediaActions";
 import { Together } from "./Together";
 import { useAppUpdate } from "./Pwa";
-const tabs: { id: Tab; label: string; icon: IconName }[] = [
+import { LanguageContext, LanguageSwitch, useLanguage } from "./Language";
+import type { Label } from "../lib/language";
+const tabs: { id: Tab; label: Label; icon: IconName }[] = [
   { id: "home", label: "홈", icon: "home" },
   { id: "calendar", label: "캘린더", icon: "calendar" },
   { id: "date", label: "데이트", icon: "date" },
@@ -27,7 +36,6 @@ function currentTab() {
   return tabs.find((t) => "#" + t.id === location.hash)?.id ?? "home";
 }
 export default function Saitnal() {
-  const update = useAppUpdate();
   const [uid, setUid] = useState<string | null | undefined>(
       configured ? undefined : null,
     ),
@@ -41,6 +49,7 @@ export default function Saitnal() {
   const welcome = useWelcome(uid, space, tab === "home" && !panel);
   const homeScroll = useRef<number | undefined>(undefined);
   const placeSession = useRef<PlaceSession | null>(null);
+  const quizSession = useRef<QuizSession | null>(null);
   useLayoutEffect(() => {
     if (tab === "home" && homeScroll.current !== undefined) {
       window.scrollTo({ top: homeScroll.current, behavior: "instant" });
@@ -80,6 +89,7 @@ export default function Saitnal() {
             needAlbum.current = false;
             homeScroll.current = undefined;
             placeSession.current = null;
+            quizSession.current = null;
             clearMediaCache();
             setInitialDay(undefined);
             setAlbumPlanId(undefined);
@@ -122,8 +132,10 @@ export default function Saitnal() {
                 .flatMap((m) => [m.path, m.thumbnail_path]),
             );
           }
-          if (loaded.current?.couple.id !== data?.couple.id)
+          if (loaded.current?.couple.id !== data?.couple.id) {
             placeSession.current = null;
+            quizSession.current = null;
+          }
           loaded.current = data;
           setSpace(data);
           setError("");
@@ -236,102 +248,152 @@ export default function Saitnal() {
     if (location.hash !== "#" + t) location.hash = t;
     window.scrollTo({ top: 0 });
   }
-  if (uid === null) return <Gate />;
+  const language = useLanguage(
+    space?.members.find((m) => m.user_id === uid),
+    refresh,
+  );
+  const { t, translate, label } = language;
+  const update = useAppUpdate(language);
+  if (uid === null)
+    return (
+      <LanguageContext.Provider value={language}>
+        <Gate />
+      </LanguageContext.Provider>
+    );
   if (uid === undefined || space === undefined)
     return (
       <main className="loading-screen">
         <Brand />
-        <p role="status">{error || "둘의 공간을 열고 있어요…"}</p>
+        <p role="status">
+          {translate(error) ||
+            t("둘의 공간을 열고 있어요…", "Открываем наш уголок…")}
+        </p>
         {error && (
           <button
             className="secondary"
             onClick={() => void refresh().catch(() => {})}
           >
-            다시 불러오기
+            {t("다시 불러오기", "Загрузить ещё раз")}
           </button>
         )}
       </main>
     );
-  if (!space || space.members.length !== 2) return <Locked />;
+  if (!space || space.members.length !== 2)
+    return (
+      <LanguageContext.Provider value={language}>
+        <Locked />
+      </LanguageContext.Provider>
+    );
   return (
-    <RoomContext.Provider
-      value={{
-        space, uid, today: welcome.today, refresh, open, go, notify, placeSession,
-      }}
-    >
-      <div className="shell">
-        <header className="app-head">
-          <button onClick={() => go("home")} aria-label="사잇날 홈">
-            <Brand />
-          </button>
-          <button
-            className="account-button"
-            onClick={() => open({ type: "settings" })}
-          >
-            <Icon name="us" size={17} />
-            {space.members.map((m) => m.nickname).join(" · ")}
-            <Icon name="settings" size={15} />
-            <span className="sr-only">프로필 설정</span>
-          </button>
-        </header>
-        <main className="app-main" id="main">
-          {!panel && tab !== "us" && update.banner}
-          {error && (
-            <div role="alert" className="error">
-              동기화가 지연되고 있어요. {error}{" "}
-              <button onClick={() => void refresh().catch(() => {})}>
-                다시 시도
-              </button>
-            </div>
-          )}
-          {tab === "home" ? (
-            <Home welcome={welcome} />
-          ) : tab === "calendar" ? (
-            <Calendar initialDay={initialDay} />
-          ) : tab === "date" ? (
-            <Dates key={space.couple.id + uid} />
-          ) : tab === "album" ? (
-            <Album key={String(albumPlanId)} planId={albumPlanId} />
-          ) : (
-            <Together>
-              {update.banner}
-              {update.settings}
-            </Together>
-          )}
-        </main>
-        <nav className="tabs" aria-label="주요 메뉴">
-          {tabs.map((t) => (
+    <LanguageContext.Provider value={language}>
+      <RoomContext.Provider
+        value={{
+          space,
+          uid,
+          today: welcome.today,
+          refresh,
+          open,
+          go,
+          notify,
+          placeSession,
+          quizSession,
+        }}
+      >
+        <div className="shell">
+          <header className="app-head">
             <button
-              key={t.id}
-              aria-current={t.id === tab ? "page" : undefined}
-              onClick={() => go(t.id)}
+              onClick={() => go("home")}
+              aria-label={t("사잇날 홈", "Главная страница")}
             >
-              <Icon name={t.icon} />
-              <span>{t.label}</span>
+              <Brand />
             </button>
-          ))}
-        </nav>
-      </div>
-      {panel?.type === "settings" && <Settings />}
-      {panel?.type === "edit" && (
-        <PlanEditor key={panel.plan?.id ?? "new"} panel={panel} />
-      )}
-      {panel?.type === "detail" && <PlanDetail key={panel.id} id={panel.id} />}
-      {panel?.type === "upload" && (
-        <Upload plan={panel.plan} place={panel.place} onSaved={panel.onSaved} />
-      )}
-      {panel?.type === "media" && (
-        <MediaDetail
-          media={panel.media}
-          ids={panel.ids}
-          returnPlanId={panel.returnPlanId}
-        />
-      )}
-      {toast && (
-        <div role="status" className="toast">
-          {toast}
+            <LanguageSwitch compact />
+            <button
+              className="account-button"
+              onClick={() => open({ type: "settings" })}
+            >
+              <Icon name="us" size={17} />
+              {space.members.map((m) => m.nickname).join(" · ")}
+              <Icon name="settings" size={15} />
+              <span className="sr-only">
+                {t("프로필 설정", "Настройки профиля")}
+              </span>
+            </button>
+          </header>
+          <main className="app-main" id="main">
+            {!panel && tab !== "us" && update.banner}
+            {!panel && language.failed && (
+              <p role="alert" className="error">
+                {t(
+                  "언어를 저장하지 못했어요. 다시 선택해 주세요.",
+                  "Не удалось сохранить язык. Выбери его ещё раз.",
+                )}
+              </p>
+            )}
+            {error && (
+              <div role="alert" className="error">
+                {t("동기화가 지연되고 있어요.", "Синхронизация задерживается.")}{" "}
+                {translate(error)}{" "}
+                <button onClick={() => void refresh().catch(() => {})}>
+                  {label("다시 시도")}
+                </button>
+              </div>
+            )}
+            {tab === "home" ? (
+              <Home welcome={welcome} />
+            ) : tab === "calendar" ? (
+              <Calendar initialDay={initialDay} />
+            ) : tab === "date" ? (
+              <Dates key={space.couple.id + uid} />
+            ) : tab === "album" ? (
+              <Album key={String(albumPlanId)} planId={albumPlanId} />
+            ) : (
+              <Together>
+                {update.banner}
+                {update.settings}
+              </Together>
+            )}
+          </main>
+          <nav className="tabs" aria-label={t("주요 메뉴", "Главное меню")}>
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                aria-current={t.id === tab ? "page" : undefined}
+                onClick={() => go(t.id)}
+              >
+                <Icon name={t.icon} />
+                <span>{label(t.label)}</span>
+              </button>
+            ))}
+          </nav>
         </div>
-      )}
-    </RoomContext.Provider>
+        {panel?.type === "settings" && <Settings />}
+        {panel?.type === "edit" && (
+          <PlanEditor key={panel.plan?.id ?? "new"} panel={panel} />
+        )}
+        {panel?.type === "detail" && (
+          <PlanDetail key={panel.id} id={panel.id} />
+        )}
+        {panel?.type === "upload" && (
+          <Upload
+            plan={panel.plan}
+            place={panel.place}
+            onSaved={panel.onSaved}
+          />
+        )}
+        {panel?.type === "media" && (
+          <MediaDetail
+            media={panel.media}
+            ids={panel.ids}
+            returnPlanId={panel.returnPlanId}
+          />
+        )}
+        {toast && (
+          <div role="status" className="toast">
+            {translate(toast)}
+          </div>
+        )}
+      </RoomContext.Provider>
+    </LanguageContext.Provider>
   );
 }

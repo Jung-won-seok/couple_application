@@ -7,7 +7,7 @@ import {
   type Filter,
   type Order,
 } from "../lib/album";
-import { pretty } from "../lib/calendar";
+import { useLocale } from "./Language";
 import { useRoom } from "./room";
 import { DeleteMedia } from "./DeleteMedia";
 import { MediaTile } from "./MediaTile";
@@ -16,8 +16,17 @@ import { Icon, Empty } from "./ui";
 import styles from "./Album.module.css";
 
 const pageSize = 36;
+const russian: Record<Filter, string> = {
+  전체: "Все",
+  사진: "Фото",
+  동영상: "Видео",
+  인생네컷: "Фотобудка",
+  데이트별: "Свидания",
+  즐겨찾기: "Избранное",
+};
 export function Album({ planId }: { planId?: string | null }) {
   const { space, uid, open, go } = useRoom();
+  const { t, date } = useLocale();
   const scoped = planId !== undefined;
   const plan = space.plans.find((p) => p.id === planId);
   const [filter, setFilter] = useState<Filter>("전체");
@@ -38,7 +47,9 @@ export function Album({ planId }: { planId?: string | null }) {
   const chosen = selection ? accessible.filter((m) => selection.has(m.id)) : [];
   const all = !!accessible.length && chosen.length === accessible.length;
   const visible = new Set(shown.map((m) => m.id));
-  const heading = selection ? chosen.length + "개 선택" : "커플 앨범";
+  const heading = selection
+    ? t(chosen.length + "개 선택", "Выбрано " + chosen.length)
+    : t("커플 앨범", "Наш альбом");
   const root = useRef<HTMLDivElement>(null);
   const upload = () =>
     open({
@@ -117,14 +128,14 @@ export function Album({ planId }: { planId?: string | null }) {
         {scoped && !selection && (
           <div className={styles.scope}>
             <button className="link" onClick={() => go("album")}>
-              <Icon name="left" size={15} /> 전체 앨범
+              <Icon name="left" size={15} /> {t("전체 앨범", "Весь альбом")}
             </button>
             {plan && (
               <button
                 className="link"
                 onClick={() => open({ type: "detail", id: plan.id })}
               >
-                데이트 보기 <Icon name="right" size={15} />
+                {t("데이트 보기", "К свиданию")} <Icon name="right" size={15} />
               </button>
             )}
           </div>
@@ -133,32 +144,37 @@ export function Album({ planId }: { planId?: string | null }) {
           <div className={styles.title}>
             <h1 className={scoped ? styles.scopedTitle : undefined}>
               {scoped && !selection
-                ? (plan?.title ?? (planId ? "삭제된 데이트" : "데이트 미연결"))
+                ? (plan?.title ??
+                  (planId
+                    ? t("삭제된 데이트", "Свидание удалено")
+                    : t("데이트 미연결", "Без свидания")))
                 : heading}
             </h1>
             <p>
               {selection
-                ? "내 추억 " + accessible.length + "개"
+                ? t(
+                    "내 추억 " + accessible.length + "개",
+                    "Мои файлы · " + accessible.length,
+                  )
                 : readable
-                  ? "사진 " +
-                    (scope.length - movies) +
-                    "장 · 동영상 " +
-                    movies +
-                    "개"
-                  : "불러오는 중…"}
+                  ? t(
+                      `사진 ${scope.length - movies}장 · 동영상 ${movies}개`,
+                      `Фото ${scope.length - movies} · Видео ${movies}`,
+                    )
+                  : t("불러오는 중…", "Загрузка…")}
             </p>
           </div>
           {selection ? (
             <>
               <button className="link" onClick={reset}>
-                취소
+                {t("취소", "Отмена")}
               </button>
               <button
                 className={styles.remove}
                 disabled={!chosen.length}
                 onClick={() => setConfirm(true)}
               >
-                <Icon name="trash" size={17} /> 삭제
+                <Icon name="trash" size={17} /> {t("삭제", "Удалить")}
               </button>
             </>
           ) : (
@@ -168,17 +184,18 @@ export function Album({ planId }: { planId?: string | null }) {
                   className="link"
                   onClick={() => setSelection(new Set())}
                 >
-                  선택
+                  {t("선택", "Выбрать")}
                 </button>
               )}
               <button
                 className={"primary " + styles.add}
                 onClick={upload}
-                aria-label="사진·영상 추가"
+                aria-label={t("사진·영상 추가", "Добавить фото и видео")}
               >
                 <Icon name="plus" size={18} />
                 <span>
-                  <span className={styles.addLabel}>사진·영상 </span>추가
+                  <span className={styles.addLabel}>{t("사진·영상 ", "")}</span>
+                  {t("추가", "Добавить")}
                 </span>
               </button>
             </>
@@ -193,16 +210,24 @@ export function Album({ planId }: { planId?: string | null }) {
                 setSelection(new Set(all ? [] : accessible.map((m) => m.id)))
               }
             >
-              <Icon name="check" size={15} /> {all ? "선택 해제" : "전체 선택"}
+              <Icon name="check" size={15} />{" "}
+              {all
+                ? t("선택 해제", "Снять выбор")
+                : t("전체 선택", "Выбрать всё")}
             </button>
-            <span>직접 올린 항목만 삭제할 수 있어요</span>
+            <span>
+              {t(
+                "직접 올린 항목만 삭제할 수 있어요",
+                "Удалять можно только свои файлы",
+              )}
+            </span>
           </div>
         )}
       </div>
       {!selection && (
         <div
           role="group"
-          aria-label="앨범 분류"
+          aria-label={t("앨범 분류", "Фильтры альбома")}
           className={styles.filters}
           data-scoped={scoped}
         >
@@ -218,7 +243,7 @@ export function Album({ planId }: { planId?: string | null }) {
                 }}
               >
                 {name === "즐겨찾기" && <Icon name="heart" size={15} />}
-                {name}
+                {t(name, russian[name])}
               </button>
             ))}
         </div>
@@ -226,35 +251,45 @@ export function Album({ planId }: { planId?: string | null }) {
       {!selection && !!scope.length && readable && (
         <div className={styles.order}>
           <span>
-            {filter} <b>{records.length}</b>
+            {t(filter, russian[filter])} <b>{records.length}</b>
           </span>
           <label>
             <Icon name="sort" size={16} />
             <select
-              aria-label="앨범 정렬"
+              aria-label={t("앨범 정렬", "Сортировка")}
               value={order}
               onChange={(e) => {
                 setOrder(e.target.value as Order);
                 setLimit(pageSize);
               }}
             >
-              <option>최신순</option>
-              <option>오래된 순</option>
-              <option value="등록순">최근 등록순</option>
+              <option value="최신순">{t("최신순", "Сначала новые")}</option>
+              <option value="오래된 순">
+                {t("오래된 순", "Сначала старые")}
+              </option>
+              <option value="등록순">
+                {t("최근 등록순", "По дате загрузки")}
+              </option>
             </select>
           </label>
         </div>
       )}
       {legacy.busy && (
         <small className={styles.status} role="status">
-          이전 추억의 미리보기를 만들고 있어요…
+          {t(
+            "이전 추억의 미리보기를 만들고 있어요…",
+            "Готовим миниатюры старых снимков…",
+          )}
         </small>
       )}
       {!legacy.busy && legacy.failed > 0 && (
         <div className={styles.status}>
-          미리보기 {legacy.failed}개를 만들지 못했어요.
+          {t(
+            `미리보기 ${legacy.failed}개를 만들지 못했어요.`,
+            `Без миниатюры · ${legacy.failed}`,
+          )}
           <button className="link" onClick={legacy.retry}>
-            다시 시도
+            {t("다시 시도", "Повторить")}
           </button>
         </div>
       )}
@@ -263,27 +298,33 @@ export function Album({ planId }: { planId?: string | null }) {
           icon={filter === "즐겨찾기" ? "heart" : "album"}
           title={
             scoped && !scope.length
-              ? "이 앨범에 남은 추억이 없어요"
+              ? t("이 앨범에 남은 추억이 없어요", "В этом альбоме пока пусто")
               : !scope.length
-                ? "첫 추억을 남겨 볼까요?"
+                ? t("첫 추억을 남겨 볼까요?", "Добавим первое воспоминание?")
                 : filter === "즐겨찾기"
-                  ? "마음에 드는 추억에 하트를 눌러 보세요"
+                  ? t(
+                      "마음에 드는 추억에 하트를 눌러 보세요",
+                      "Нажми на сердечко у любимого фото или видео",
+                    )
                   : filter === "인생네컷"
-                    ? "사진 정보에서 인생네컷을 선택해 보세요"
-                    : filter + "이 아직 없어요"
+                    ? t(
+                        "사진 정보에서 인생네컷을 선택해 보세요",
+                        "Отметь «Фотобудка» в описании фото",
+                      )
+                    : t(filter + "이 아직 없어요", "Здесь пока пусто")
           }
           action={
             scoped && !scope.length ? (
               <button className="secondary" onClick={() => go("album")}>
-                전체 앨범 보기
+                {t("전체 앨범 보기", "Весь альбом")}
               </button>
             ) : filter === "즐겨찾기" && !!scope.length ? (
               <button className="secondary" onClick={() => setFilter("전체")}>
-                전체 보기
+                {t("전체 보기", "Показать всё")}
               </button>
             ) : (
               <button className="secondary" onClick={upload}>
-                사진·영상 추가
+                {t("사진·영상 추가", "Добавить фото и видео")}
               </button>
             )
           }
@@ -301,16 +342,20 @@ export function Album({ planId }: { planId?: string | null }) {
               <div className={styles.groupHead}>
                 <h2>
                   {filter === "데이트별"
-                    ? (plan?.title ?? "데이트 미연결")
-                    : pretty(key, true)}
+                    ? (plan?.title ?? t("데이트 미연결", "Без свидания"))
+                    : date(key, true)}
                 </h2>
-                <small>{list.length}개</small>
+                <small>
+                  {list.length}
+                  {t("개", "")}
+                </small>
                 {plan && !selection && (
                   <button
                     className="link"
                     onClick={() => open({ type: "detail", id: plan.id })}
                   >
-                    데이트 보기 <Icon name="right" size={14} />
+                    {t("데이트 보기", "К свиданию")}{" "}
+                    <Icon name="right" size={14} />
                   </button>
                 )}
               </div>
@@ -344,7 +389,10 @@ export function Album({ planId }: { planId?: string | null }) {
           className="secondary wide"
           onClick={() => setLimit((v) => v + pageSize)}
         >
-          더 보기 · {records.length - limit}개 남음
+          {t(
+            `더 보기 · ${records.length - limit}개 남음`,
+            `Показать ещё · осталось ${records.length - limit}`,
+          )}
         </button>
       )}
       {confirm && (

@@ -180,24 +180,38 @@ export async function drainCleanup(
   read: () => Promise<Cleanup[]>,
   remove: (paths: string[]) => Promise<void>,
   acknowledge: (ids: string[]) => Promise<string[]>,
+  cleanupR2?: (id: string) => Promise<void>,
 ) {
   try {
     while (true) {
       const jobs = await read();
       if (!jobs.length) return true;
       const paths = new Set<string>();
+      const local: string[] = [];
+      const remote: string[] = [];
       for (const job of jobs) {
         if (uid !== job.author_id) return false;
         const prefix = job.couple_id + "/" + uid + "/";
+        const r2 = job.path.startsWith(prefix + "r2/");
         for (const path of [job.path, job.thumbnail_path]) {
           if (!path) continue;
           if (!path.startsWith(prefix) || path.includes("..")) return false;
-          paths.add(path);
+          if (path.startsWith(prefix + "r2/") !== r2) return false;
+          if (!r2) paths.add(path);
         }
+        (r2 ? remote : local).push(job.id);
       }
-      await remove([...paths]);
-      const done = await acknowledge(jobs.map((job) => job.id));
-      if (!jobs.every((job) => done.includes(job.id))) return false;
+      if (local.length) {
+        await remove([...paths]);
+        const done = await acknowledge(local);
+        if (!local.every((id) => done.includes(id))) return false;
+      }
+      // Only the authenticated server can remove and acknowledge an R2 job.
+      // It resolves the original and poster paths from its own queue.
+      for (const id of remote) {
+        if (!cleanupR2) return false;
+        await cleanupR2(id);
+      }
     }
   } catch {
     return false;

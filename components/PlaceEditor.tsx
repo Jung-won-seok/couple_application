@@ -1,5 +1,7 @@
 "use client";
 
+import { useLocale } from "./Language";
+import { placeText, placeMessage } from "../lib/placeMessages";
 import { useEffect, useRef, useState } from "react";
 import { placeCategories, type Place } from "../lib/model";
 import { movePlace, savePlace, type PlaceInput } from "../lib/placeActions";
@@ -68,6 +70,7 @@ function ManualPoint({
   busy: boolean;
   select: (point: Point) => void;
 }) {
+  const tr = placeText(useLocale().lang);
   const [lat, setLat] = useState("");
   const [lng, setLng] = useState("");
   const point = { lat: Number(lat), lng: Number(lng) };
@@ -78,9 +81,9 @@ function ManualPoint({
     validPoint(point);
   return (
     <details className={css.manual}>
-      <summary>고급 옵션 · 위도와 경도 직접 입력</summary>
+      <summary>{tr("고급 옵션 · 위도와 경도 직접 입력")}</summary>
       <div className={css.coordinates}>
-        <Field label="위도">
+        <Field label={tr("위도")}>
           <input
             inputMode="decimal"
             placeholder="36.35042"
@@ -88,7 +91,7 @@ function ManualPoint({
             onChange={(e) => setLat(e.target.value)}
           />
         </Field>
-        <Field label="경도">
+        <Field label={tr("경도")}>
           <input
             inputMode="decimal"
             placeholder="127.38455"
@@ -98,14 +101,14 @@ function ManualPoint({
         </Field>
       </div>
       {complete && !valid && (
-        <p role="alert">지도로 표시할 수 있는 좌표를 입력해 주세요.</p>
+        <p role="alert">{tr("지도로 표시할 수 있는 좌표를 입력해 주세요.")}</p>
       )}
       <button
         className="link"
         disabled={busy || !valid}
         onClick={() => select(point)}
       >
-        입력한 좌표 선택
+        {tr("입력한 좌표 선택")}
       </button>
     </details>
   );
@@ -130,6 +133,7 @@ function PinPicker({
   select: (point: Point) => void;
   cancel: () => void;
 }) {
+  const tr = placeText(useLocale().lang);
   const [map, setMap] = useState(view);
   const [ready, setReady] = useState(false);
   const [settled, setSettled] = useState(false);
@@ -150,7 +154,7 @@ function PinPicker({
     <div className={css.picker}>
       {moving && <strong className={css.place}>{moving}</strong>}
       <p className={css.guide}>
-        지도를 누르거나 움직여 가운데 핀을 맞춰 주세요.
+        {tr("지도를 누르거나 움직여 가운데 핀을 맞춰 주세요.")}
       </p>
       <div className={css.jumps}>
         {Object.entries(cities).map(([city, center]) => (
@@ -162,14 +166,14 @@ function PinPicker({
               setManual(undefined);
             }}
           >
-            {city}
+            {tr(city as keyof typeof cities)}
           </button>
         ))}
         <button
           disabled={busy || (!changed && map.zoom === start.zoom && !manual)}
           onClick={reset}
         >
-          {previous ? "원래 위치로" : "처음 위치로"}
+          {previous ? tr("원래 위치로") : tr("처음 위치로")}
         </button>
       </div>
       <div className={css.map}>
@@ -187,8 +191,8 @@ function PinPicker({
       {previous && (
         <p className={css.hint}>
           {changed
-            ? "기존 위치는 흐린 핀, 새 위치는 가운데 핀이에요."
-            : "현재 저장된 위치예요."}
+            ? tr("기존 위치는 흐린 핀, 새 위치는 가운데 핀이에요.")
+            : tr("현재 저장된 위치예요.")}
         </p>
       )}
       <ManualPoint
@@ -204,12 +208,12 @@ function PinPicker({
         <Notice text={error} />
         {!ready && skip && (
           <button className="link" onClick={skip}>
-            핀 없이 목록에 저장하기
+            {tr("핀 없이 목록에 저장하기")}
           </button>
         )}
         <div className={css.actions}>
           <button className="secondary" disabled={busy} onClick={cancel}>
-            취소
+            {tr("취소")}
           </button>
           <button
             className="primary"
@@ -221,7 +225,7 @@ function PinPicker({
             onClick={() => select(manual ?? map.center)}
           >
             <Icon name="date" size={17} />
-            {busy ? "저장 중…" : moving ? "위치 변경 확정" : "이 위치로 선택"}
+            {busy ? tr("저장 중…") : moving ? tr("위치 변경 확정") : tr("이 위치로 선택")}
           </button>
         </div>
       </div>
@@ -240,12 +244,13 @@ function ShareLink({
   locate: (point: Point) => void;
   pinned: boolean;
 }) {
+  const tr = placeText(useLocale().lang);
   const link = naverLink(value);
   const suggested = parsePin(value);
   const invalid = !!value.trim() && !link;
   return (
     <div className={css.share}>
-      <Field label="네이버지도 공유 링크 (선택)">
+      <Field label={tr("네이버지도 공유 링크 (선택)")}>
         <input
           type="url"
           inputMode="url"
@@ -270,18 +275,17 @@ function ShareLink({
       </Field>
       {invalid && (
         <p role="alert" className="error">
-          네이버지도에서 복사한 https 링크를 확인해 주세요.
+          {tr("네이버지도에서 복사한 https 링크를 확인해 주세요.")}
         </p>
       )}
       {link && !pinned && !suggested && (
         <p className={css.hint}>
-          링크와 이름만으로 목록에 저장할 수 있어요. 지도에 표시하려면 핀을 찍어
-          주세요.
+          {tr("링크와 이름만으로 목록에 저장할 수 있어요. 지도에 표시하려면 핀을 찍어 주세요.")}
         </p>
       )}
       {suggested && (
         <button className="link" onClick={() => locate(suggested)}>
-          링크 위치 확인하기 <Icon name="right" size={16} />
+          {tr("링크 위치 확인하기")} <Icon name="right" size={16} />
         </button>
       )}
     </div>
@@ -297,6 +301,8 @@ export function PlaceEditor({
   saved,
   close,
 }: Props) {
+  const { lang, t } = useLocale();
+  const tr = placeText(lang);
   const { space, today, refresh } = useRoom();
   const [base, setBase] = useState(original);
   const initialData = initial(base, point);
@@ -373,7 +379,7 @@ export function PlaceEditor({
       !same &&
       imported &&
       dirty &&
-      !window.confirm("작성 중인 내용을 새 공유 링크로 교체할까요?")
+      !window.confirm(tr("작성 중인 내용을 새 공유 링크로 교체할까요?"))
     )
       return;
     const next = same ? data : initial();
@@ -431,16 +437,16 @@ export function PlaceEditor({
   }
 
   const title = moving
-    ? "핀 위치 변경"
+    ? tr("핀 위치 변경")
     : picker
-      ? "지도에서 핀 찍기"
+      ? tr("지도에서 핀 찍기")
       : base
-        ? "장소 수정"
+        ? tr("장소 수정")
         : mode === "link"
           ? importing
-            ? "네이버지도에서 가져오기"
-            : "가져온 장소 확인"
-          : "맛집 저장";
+            ? tr("네이버지도에서 가져오기")
+            : tr("가져온 장소 확인")
+          : tr("맛집 저장");
   const share = (
     <ShareLink
       value={data.naver_url}
@@ -492,7 +498,7 @@ export function PlaceEditor({
             {mode === "link" && (
               <div className={css.source}>
                 <button className="link" onClick={() => setImporting(true)}>
-                  <Icon name="left" size={16} /> 다른 장소 선택
+                  <Icon name="left" size={16} /> {tr("다른 장소 선택")}
                 </button>
                 {link && (
                   <a
@@ -501,7 +507,7 @@ export function PlaceEditor({
                     target="_blank"
                     rel="noreferrer"
                   >
-                    원본 링크 ↗
+                    {tr("원본 링크 ↗")}
                   </a>
                 )}
               </div>
@@ -520,7 +526,7 @@ export function PlaceEditor({
                 />
               </div>
             )}
-            <Field label="장소명">
+            <Field label={tr("장소명")}>
               <input
                 ref={nameRef}
                 value={data.name}
@@ -528,7 +534,7 @@ export function PlaceEditor({
                 required
                 maxLength={100}
                 enterKeyHint="done"
-                placeholder="가게 이름을 적어 주세요"
+                placeholder={tr("가게 이름을 적어 주세요")}
                 onKeyDown={(event) => {
                   // Korean IME confirmation must not submit or bypass a duplicate warning.
                   if (
@@ -549,18 +555,18 @@ export function PlaceEditor({
             <div className={css.location} data-pinned={pinned}>
               <Icon name="date" />
               <div>
-                <strong>{pinned ? "핀 위치 선택 완료" : "위치 미지정"}</strong>
-                <p>{pinned ? "지도와 목록에 표시돼요" : "목록에만 저장돼요"}</p>
+                <strong>{pinned ? tr("핀 위치 선택 완료") : tr("위치 미지정")}</strong>
+                <p>{pinned ? tr("지도와 목록에 표시돼요") : tr("목록에만 저장돼요")}</p>
               </div>
               <button
                 className="link"
                 onClick={() => chooseLocation(pinned ? atPin(data) : view)}
               >
-                {pinned ? "위치 변경" : "핀 찍기"}
+                {pinned ? tr("위치 변경") : tr("핀 찍기")}
               </button>
               {pinned && (
                 <button
-                  aria-label="핀 제거"
+                  aria-label={tr("핀 제거")}
                   className="icon-btn"
                   onClick={() => update({ lat: null, lng: null })}
                 >
@@ -569,7 +575,7 @@ export function PlaceEditor({
               )}
             </div>
             <div>
-              <h3>카테고리</h3>
+              <h3>{tr("카테고리")}</h3>
               <div className={css.options}>
                 {placeCategories.map((category) => (
                   <button
@@ -590,7 +596,7 @@ export function PlaceEditor({
                     >
                       <path d={categoryIcons[category]} />
                     </svg>
-                    {category}
+                    {tr(category)}
                   </button>
                 ))}
               </div>
@@ -601,44 +607,44 @@ export function PlaceEditor({
               onToggle={(e) => setExtra(e.currentTarget.open)}
             >
               <summary>
-                <span>추가 정보</span>
-                <small>주소 · 메뉴 · 메모 · 방문 기록</small>
+                <span>{tr("추가 정보")}</span>
+                <small>{tr("주소 · 메뉴 · 메모 · 방문 기록")}</small>
                 <Icon name="right" size={18} />
               </summary>
               <div className={css.fields}>
                 {mode !== "link" && share}
-                <Field label="주소 (선택)">
+                <Field label={tr("주소 (선택)")}>
                   <input
                     value={data.address}
                     maxLength={240}
                     onChange={(e) => update({ address: e.target.value })}
                   />
                 </Field>
-                <Field label="대표 메뉴 (선택)">
+                <Field label={tr("대표 메뉴 (선택)")}>
                   <input
                     value={data.menu}
                     maxLength={120}
                     onChange={(e) => update({ menu: e.target.value })}
                   />
                 </Field>
-                <Field label="예상 가격대 (선택)">
+                <Field label={tr("예상 가격대 (선택)")}>
                   <input
                     value={data.price}
                     maxLength={60}
-                    placeholder="예) 1인 1~2만 원"
+                    placeholder={tr("예) 1인 1~2만 원")}
                     onChange={(e) => update({ price: e.target.value })}
                   />
                 </Field>
-                <Field label="메모 (선택)">
+                <Field label={tr("메모 (선택)")}>
                   <textarea
                     value={data.memo}
                     rows={3}
                     maxLength={1000}
                     onChange={(e) => update({ memo: e.target.value })}
-                    placeholder="함께 먹고 싶은 메뉴나 기억할 것"
+                    placeholder={tr("함께 먹고 싶은 메뉴나 기억할 것")}
                   />
                 </Field>
-                <Field label="방문 상태">
+                <Field label={tr("방문 상태")}>
                   <select
                     value={status}
                     onChange={(e) =>
@@ -651,13 +657,13 @@ export function PlaceEditor({
                       })
                     }
                   >
-                    <option disabled={hasReviews}>가고 싶어요</option>
-                    <option>다녀왔어요</option>
-                    <option>또 가고 싶어요</option>
+                    <option value="가고 싶어요" disabled={hasReviews}>{tr("가고 싶어요")}</option>
+                    <option value="다녀왔어요">{tr("다녀왔어요")}</option>
+                    <option value="또 가고 싶어요">{tr("또 가고 싶어요")}</option>
                   </select>
                 </Field>
                 {data.visited_on !== null && (
-                  <Field label="방문일">
+                  <Field label={tr("방문일")}>
                     <input
                       type="date"
                       value={data.visited_on}
@@ -668,7 +674,7 @@ export function PlaceEditor({
                 )}
                 {hasReviews && (
                   <p className={css.hint}>
-                    후기가 남아 있으면 방문 기록을 지울 수 없어요.
+                    {tr("후기가 남아 있으면 방문 기록을 지울 수 없어요.")}
                   </p>
                 )}
               </div>
@@ -677,7 +683,7 @@ export function PlaceEditor({
               {warn && (
                 <div className={css.duplicate} role="alert">
                   <p>
-                    비슷한 장소가 있어요. <strong>{warn.name}</strong>{" "}
+                    {tr("비슷한 장소가 있어요.")} <strong>{warn.name}</strong>{" "}
                     {warn.address}
                   </p>
                   {onDuplicate && (
@@ -687,31 +693,31 @@ export function PlaceEditor({
                         if (
                           !dirty ||
                           window.confirm(
-                            "작성 중인 내용을 버리고 기존 장소를 볼까요?",
+                            tr("작성 중인 내용을 버리고 기존 장소를 볼까요?"),
                           )
                         )
                           onDuplicate(warn);
                       }}
                     >
-                      기존 장소 보기
+                      {tr("기존 장소 보기")}
                     </button>
                   )}
                   <button
                     className="link"
                     onClick={() => setWarning(undefined)}
                   >
-                    다시 확인
+                    {tr("다시 확인")}
                   </button>
                 </div>
               )}
               {badDate && (
                 <p role="alert" className="error">
-                  추가 정보에서 오늘 또는 그 이전의 방문일을 골라 주세요.
+                  {tr("추가 정보에서 오늘 또는 그 이전의 방문일을 골라 주세요.")}
                 </p>
               )}
               {invalid && mode !== "link" && (
                 <p className="error">
-                  추가 정보에서 공유 링크를 확인해 주세요.
+                  {tr("추가 정보에서 공유 링크를 확인해 주세요.")}
                 </p>
               )}
               {!resolved && <Notice text={action.error} />}
@@ -720,20 +726,22 @@ export function PlaceEditor({
                   {comparison.conflicts.length ? (
                     <>
                       <p>
-                        둘 다 수정한 항목은 {comparison.conflicts.join(" · ")}
-                        예요. 어느 내용을 남길까요?
+                        {t(
+                          "둘 다 수정한 항목은 " + comparison.conflicts.join(" · ") + "예요. 어느 내용을 남길까요?",
+                          "Вы оба изменили эти поля — " + comparison.conflicts.map((field) => placeMessage(lang, field)).join(" · ") + ". Что оставить?",
+                        )}
                       </p>
                       <button
                         className="secondary"
                         onClick={() => reconcile(comparison.mine)}
                       >
-                        내 입력 유지
+                        {tr("내 입력 유지")}
                       </button>
                       <button
                         className="secondary"
                         onClick={() => reconcile(comparison.theirs)}
                       >
-                        상대 변경 유지
+                        {tr("상대 변경 유지")}
                       </button>
                     </>
                   ) : (
@@ -741,15 +749,15 @@ export function PlaceEditor({
                       className="secondary wide"
                       onClick={() => reconcile(comparison.mine)}
                     >
-                      내 입력과 최신 내용 합치기
+                      {tr("내 입력과 최신 내용 합치기")}
                     </button>
                   )}
-                  <p>다른 항목은 합쳐져요. 내용을 확인한 다음 저장해 주세요.</p>
+                  <p>{tr("다른 항목은 합쳐져요. 내용을 확인한 다음 저장해 주세요.")}</p>
                 </div>
               )}
               {resolved && (
                 <p className={css.hint} role="status">
-                  최신 내용과 합쳤어요. 확인 후 수정 완료를 눌러 주세요.
+                  {tr("최신 내용과 합쳤어요. 확인 후 수정 완료를 눌러 주세요.")}
                 </p>
               )}
               <button
@@ -758,16 +766,16 @@ export function PlaceEditor({
                 onClick={submit}
               >
                 {action.busy
-                  ? "저장 중…"
+                  ? tr("저장 중…")
                   : warn
-                    ? "그래도 저장"
+                    ? tr("그래도 저장")
                     : base
-                      ? "수정 완료"
+                      ? tr("수정 완료")
                       : mode === "link"
                         ? pinned
-                          ? "우리 맛집 지도에 저장"
-                          : "목록에만 저장"
-                        : "저장하기"}
+                          ? tr("우리 맛집 지도에 저장")
+                          : tr("목록에만 저장")
+                        : tr("저장하기")}
               </button>
             </div>
           </div>

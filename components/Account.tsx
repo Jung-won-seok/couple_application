@@ -1,5 +1,13 @@
 "use client";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { albumProvider } from "../lib/upload";
+import { coverUpload } from "../lib/coverUpload";
+import {
+  albumTransport,
+  startTransfer,
+  finishTransfer,
+  abandonTransfer,
+} from "../lib/uploadStorage";
 import {
   bucket,
   check,
@@ -22,6 +30,7 @@ import {
 import { Character } from "./Character";
 import { useRoom } from "./room";
 import styles from "./Account.module.css";
+import { LanguageSwitch, useLocale } from "./Language";
 
 const people = [
   { id: "won", name: "원석", greeting: "wag" },
@@ -44,6 +53,7 @@ function Sky() {
 }
 
 export function Gate() {
+  const { t } = useLocale();
   const [person, select] = useState<Person | null>(null);
   const [greeting, setGreeting] = useState(true);
   const [visible, setVisible] = useState(false);
@@ -80,7 +90,8 @@ export function Gate() {
       <Sky />
       <section className={styles.panel} aria-labelledby="welcome">
         <Brand />
-        <h1 id="welcome">누가 왔을까요?</h1>
+        <LanguageSwitch />
+        <h1 id="welcome">{t("누가 왔을까요?", "Кто сегодня здесь?")}</h1>
         <form
           onSubmit={submit}
           onChange={() => setFeedback(null)}
@@ -88,9 +99,12 @@ export function Gate() {
           className={styles.login}
         >
           <fieldset className={styles.picker} disabled={action.busy}>
-            <legend className={styles.srOnly}>내 캐릭터 선택</legend>
+            <legend className={styles.srOnly}>
+              {t("내 캐릭터 선택", "Выбери своего персонажа")}
+            </legend>
             {people.map(({ id, name, greeting: reaction }) => {
               const selected = person === id;
+              const displayName = t(name, id === "won" ? "Вонсок" : "Яна");
               const pose = selected ? "smile" : "idle";
               const hello = selected ? reaction : "wave";
               return (
@@ -100,14 +114,15 @@ export function Gate() {
                     type="radio"
                     name="person"
                     value={id}
-                    aria-label={name}
+                    aria-label={displayName}
                     aria-describedby={`login-id-${id}`}
                     checked={selected}
                     required
                     onChange={({ nativeEvent }) => {
                       // Let keyboard users move between radios with the arrow keys.
                       setFocusPin(
-                        nativeEvent instanceof MouseEvent && nativeEvent.detail > 0,
+                        nativeEvent instanceof MouseEvent &&
+                          nativeEvent.detail > 0,
                       );
                       select(id);
                       setGreeting(true);
@@ -134,7 +149,7 @@ export function Gate() {
                     <span className={styles.figure} aria-hidden="true">
                       <Character person={id} action={greeting ? hello : pose} />
                     </span>
-                    <span className={styles.name}>{name}</span>
+                    <span className={styles.name}>{displayName}</span>
                     <span
                       className={styles.username}
                       id={`login-id-${id}`}
@@ -158,11 +173,15 @@ export function Gate() {
             <input
               key={person}
               name="password"
-              aria-label="비밀번호"
+              aria-label={t("비밀번호", "ПИН-код")}
               aria-describedby="pin-format"
               aria-invalid={feedback === "invalid"}
               type={visible ? "text" : "password"}
-              placeholder={person ? "숫자 4자리 비밀번호" : "캐릭터를 골라 주세요"}
+              placeholder={
+                person
+                  ? t("숫자 4자리 비밀번호", "ПИН из 4 цифр")
+                  : t("캐릭터를 골라 주세요", "Выбери персонажа")
+              }
               inputMode="numeric"
               enterKeyHint="go"
               pattern="[0-9]{4}"
@@ -181,7 +200,11 @@ export function Gate() {
             />
             <button
               type="button"
-              aria-label={visible ? "비밀번호 숨기기" : "비밀번호 보기"}
+              aria-label={
+                visible
+                  ? t("비밀번호 숨기기", "Скрыть ПИН-код")
+                  : t("비밀번호 보기", "Показать ПИН-код")
+              }
               disabled={!canLogin}
               onClick={() => setVisible(!visible)}
             >
@@ -202,16 +225,19 @@ export function Gate() {
             </button>
           </div>
           <span className={styles.srOnly} id="pin-format">
-            숫자 4자리를 입력해 주세요.
+            {t("숫자 4자리를 입력해 주세요.", "Введи четыре цифры.")}
           </span>
           <Notice text={error} />
           <button className={styles.enter} disabled={!canLogin}>
-            {action.busy ? "열고 있어요…" : "로그인"}
+            {action.busy ? t("열고 있어요…", "Входим…") : t("로그인", "Войти")}
             <Icon name="arrow" size={18} />
           </button>
           {!configured && (
             <p className={styles.setup} role="status">
-              Supabase 연결 설정을 마치면 로그인할 수 있어요.
+              {t(
+                "Supabase 연결 설정을 마치면 로그인할 수 있어요.",
+                "Для входа настрой подключение к Supabase.",
+              )}
             </p>
           )}
         </form>
@@ -221,14 +247,20 @@ export function Gate() {
 }
 
 export function Locked() {
+  const { t } = useLocale();
   const action = useAction();
   return (
     <main className={styles.gate}>
       <Sky />
       <section className={styles.panel}>
         <Brand />
-        <h1>공간을 열 수 없어요</h1>
-        <p>이 계정의 커플 프로필이 준비되지 않았어요.</p>
+        <h1>{t("공간을 열 수 없어요", "Не удалось войти")}</h1>
+        <p>
+          {t(
+            "이 계정의 커플 프로필이 준비되지 않았어요.",
+            "Профиль пары ещё не настроен.",
+          )}
+        </p>
         <Notice text={action.error} />
         <button
           type="button"
@@ -236,7 +268,7 @@ export function Locked() {
           disabled={action.busy}
           onClick={() => void action.run(signOut)}
         >
-          로그아웃
+          {t("로그아웃", "Выйти")}
         </button>
       </section>
     </main>
@@ -244,10 +276,18 @@ export function Locked() {
 }
 
 export function Settings() {
+  const { t } = useLocale();
   const { space, uid, open, refresh, today, notify } = useRoom();
   const a = useAction();
   const me = space.members.find((m) => m.user_id === uid)!;
   const [dirty, setDirty] = useState(false);
+  const sharedPhoto = albumProvider() === "r2";
+  const cover = useRef<ReturnType<typeof coverUpload> | null>(null);
+  function releaseCover() {
+    void cover.current?.dispose();
+    cover.current = null;
+  }
+  useEffect(() => releaseCover, [uid]);
   // A refresh while the form is open shouldn't make an untouched field
   // look like a local edit that overwrites the other device's change.
   const [initial] = useState({
@@ -264,12 +304,24 @@ export function Settings() {
       const file = f.get("photo") as File;
       let photo: string | null = null;
       if (file?.size) {
-        if (
-          !file.type.startsWith("image/") &&
-          !/\.(heic|heif)$/i.test(file.name)
-        )
-          throw new Error("커플 사진을 골라 주세요.");
-        photo = (await uploadFile(file, space.couple.id, uid)).path;
+        if (sharedPhoto) {
+          cover.current ??= coverUpload(
+            file,
+            space.couple.id,
+            uid,
+            today,
+            albumTransport(uid),
+            { startTransfer, finishTransfer, abandonTransfer },
+          );
+          photo = await cover.current.save();
+        } else {
+          if (
+            !file.type.startsWith("image/") &&
+            !/\.(heic|heif)$/i.test(file.name)
+          )
+            throw new Error("커플 사진을 골라 주세요.");
+          photo = (await uploadFile(file, space.couple.id, uid)).path;
+        }
       }
       const since = String(f.get("since"));
       const birthday = String(f.get("birthday")) || null;
@@ -281,37 +333,51 @@ export function Settings() {
         change_birthday: birthday !== initial.birthday,
       });
       if (change.error) {
+        if (photo && sharedPhoto) {
+          await refresh();
+          throw new Error(
+            t(
+              "사진은 공유 앨범에 저장됐어요. 프로필 저장을 확인하지 못했어요. 같은 사진으로 다시 시도해도 앨범에 중복되지 않아요.",
+              "Фото уже в общем альбоме. Сохранение профиля не подтверждено. Повтори попытку без повторного выбора фото, копия не появится.",
+            ),
+          );
+        }
         if (photo && change.status >= 400 && change.status < 500)
           await bucket().remove([photo]);
         check(change);
       }
       await refresh();
-      notify("프로필을 저장했어요.");
+      notify(t("프로필을 저장했어요.", "Профиль сохранён."));
       open(null);
     });
   }
   return (
     <Dialog
+      hasLanguagePicker
       dirty={dirty}
-      title="커플 프로필"
+      title={t("커플 프로필", "Профиль пары")}
       onClose={() => {
         if (!a.busy) open(null);
       }}
     >
+      <LanguageSwitch />
       <form onSubmit={submit} className="stack" onChange={() => setDirty(true)}>
         <div className={styles.identity}>
           <Icon name="us" size={18} />
-          <span>로그인 계정 <strong>{me.slot === 1 ? loginIds.won : loginIds.yana}</strong></span>
+          <span>
+            {t("로그인 계정", "Аккаунт")}{" "}
+            <strong>{me.slot === 1 ? loginIds.won : loginIds.yana}</strong>
+          </span>
         </div>
         {space.couple.cover_path && (
           <SignedMedia
             className="cover-preview"
             path={space.couple.cover_path}
             mime="image/jpeg"
-            alt="우리 커플 사진"
+            alt={t("우리 커플 사진", "Наше фото")}
           />
         )}
-        <Field label="내 닉네임">
+        <Field label={t("내 닉네임", "Мой ник")}>
           <input
             required
             maxLength={30}
@@ -319,7 +385,7 @@ export function Settings() {
             defaultValue={initial.nick}
           />
         </Field>
-        <Field label="내 생일 (선택)">
+        <Field label={t("내 생일 (선택)", "Мой день рождения (необязательно)")}>
           <input
             type="date"
             name="birthday"
@@ -328,7 +394,12 @@ export function Settings() {
             defaultValue={initial.birthday ?? ""}
           />
         </Field>
-        <Field label="사귀기 시작한 날 · 둘이 함께 사용">
+        <Field
+          label={t(
+            "사귀기 시작한 날 · 둘이 함께 사용",
+            "Дата начала отношений для нас обоих",
+          )}
+        >
           <input
             type="date"
             name="since"
@@ -337,23 +408,48 @@ export function Settings() {
             defaultValue={initial.since}
           />
         </Field>
-        <Field label="커플 사진 (선택)">
-          <input type="file" accept="image/*" name="photo" />
+        <Field label={t("커플 사진 (선택)", "Общее фото (необязательно)")}>
+          {sharedPhoto && (
+            <small id="cover-note">
+              {t(
+                "새 커플 사진을 저장하면 두 사람의 공유 앨범에도 원본이 추가돼요.",
+                "При сохранении нового фото пары оригинал также появится в вашем общем альбоме.",
+              )}
+            </small>
+          )}
+          <input
+            type="file"
+            accept="image/*"
+            name="photo"
+            disabled={a.busy}
+            aria-describedby={sharedPhoto ? "cover-note" : undefined}
+            onChange={releaseCover}
+          />
         </Field>
         <Notice text={a.error} />
         <button className="primary" disabled={a.busy || !dirty}>
-          {a.busy ? "처리 중…" : "프로필 저장"}
+          {a.busy
+            ? t("처리 중…", "Сохранение…")
+            : t("프로필 저장", "Сохранить профиль")}
         </button>
         <button
           type="button"
           className="link"
           disabled={a.busy}
           onClick={() => {
-            if (!dirty || window.confirm("프로필 변경을 저장하지 않고 로그아웃할까요?"))
+            if (
+              !dirty ||
+              window.confirm(
+                t(
+                  "프로필 변경을 저장하지 않고 로그아웃할까요?",
+                  "Выйти без сохранения изменений?",
+                ),
+              )
+            )
               void a.run(signOut);
           }}
         >
-          로그아웃
+          {t("로그아웃", "Выйти")}
         </button>
       </form>
     </Dialog>

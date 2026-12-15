@@ -1,5 +1,5 @@
 // Only the static offline page is cached. Account data and media stay out of Cache Storage.
-const cacheName = "saitnal-shell-v2";
+const cacheName = "saitnal-shell-v3";
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches

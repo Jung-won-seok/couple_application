@@ -1,5 +1,7 @@
 "use client";
 
+import { useLocale } from "./Language";
+import { placeText } from "../lib/placeMessages";
 import { useMemo, useState } from "react";
 import { pretty } from "../lib/calendar";
 import { db, check } from "../lib/db";
@@ -10,6 +12,8 @@ import { Dialog, Field, Icon, Notice, useAction } from "./ui";
 import css from "./PlaceDetail.module.css";
 
 function DatePicker({ place, close }: { place: Place; close: () => void }) {
+  const { lang } = useLocale();
+  const tr = placeText(lang);
   const { space, refresh } = useRoom();
   const [query, setQuery] = useState("");
   const action = useAction();
@@ -56,9 +60,9 @@ function DatePicker({ place, close }: { place: Place; close: () => void }) {
   }
 
   return (
-    <Dialog title="데이트 연결" onClose={() => !action.busy && close()}>
+    <Dialog title={tr("데이트 연결")} onClose={() => !action.busy && close()}>
       <div className={css.picker}>
-        <Field label="데이트 이름 검색">
+        <Field label={tr("데이트 이름 검색")}>
           <input
             type="search"
             enterKeyHint="done"
@@ -66,14 +70,13 @@ function DatePicker({ place, close }: { place: Place; close: () => void }) {
               if (e.key === "Enter" && !e.nativeEvent.isComposing)
                 e.currentTarget.blur();
             }}
-            placeholder="데이트 이름을 입력해 주세요"
+            placeholder={tr("데이트 이름을 입력해 주세요")}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
         </Field>
         <small>
-          여러 데이트에 사진을 연결할 수 있어요. 선택하면 바로 저장되고 기존
-          동선은 유지돼요.
+          {tr("여러 데이트에 사진을 연결할 수 있어요. 선택하면 바로 저장되고 기존 동선은 유지돼요.")}
         </small>
         <div className={css.options}>
           {!search && (
@@ -82,7 +85,7 @@ function DatePicker({ place, close }: { place: Place; close: () => void }) {
               disabled={action.busy || !links.length}
               onClick={() => toggle(null)}
             >
-              <span>연결하지 않음</span>
+              <span>{tr("연결하지 않음")}</span>
               <span>{!links.length && <Icon name="check" size={16} />}</span>
             </button>
           )}
@@ -94,7 +97,7 @@ function DatePicker({ place, close }: { place: Place; close: () => void }) {
               onClick={() => toggle(p.id)}
             >
               <span>
-                <small>{pretty(p.start_day!, true)}</small>
+                <small>{pretty(p.start_day!, true, lang)}</small>
                 <strong>{p.title}</strong>
               </span>
               <span>{byPlan.has(p.id) && <Icon name="check" size={16} />}</span>
@@ -103,14 +106,14 @@ function DatePicker({ place, close }: { place: Place; close: () => void }) {
           {!shown.length && (
             <p>
               {search
-                ? "검색한 데이트가 없어요."
-                : "계획에서 날짜가 있는 데이트를 등록해 주세요."}
+                ? tr("검색한 데이트가 없어요.")
+                : tr("계획에서 날짜가 있는 데이트를 등록해 주세요.")}
             </p>
           )}
         </div>
         <Notice text={action.error} />
         <button className="primary" disabled={action.busy} onClick={close}>
-          {action.busy ? "저장 중…" : "완료"}
+          {action.busy ? tr("저장 중…") : tr("완료")}
         </button>
       </div>
     </Dialog>
@@ -118,6 +121,8 @@ function DatePicker({ place, close }: { place: Place; close: () => void }) {
 }
 
 export function PlaceConnections({ place }: { place: Place }) {
+  const { lang } = useLocale();
+  const tr = placeText(lang);
   const { space, open } = useRoom();
   const [choose, setChoose] = useState(false);
   const plans = plansForPlace(space, place.id);
@@ -135,7 +140,7 @@ export function PlaceConnections({ place }: { place: Place }) {
     <section className={css.connections}>
       {enabled && (
         <>
-          <h3>연결된 데이트</h3>
+          <h3>{tr("연결된 데이트")}</h3>
           <button
             className={css.select}
             aria-haspopup="dialog"
@@ -143,7 +148,7 @@ export function PlaceConnections({ place }: { place: Place }) {
             onClick={() => setChoose(true)}
           >
             <Icon name="calendar" size={18} />
-            {plans.length ? "연결 변경" : "데이트를 선택해 주세요"}
+            {plans.length ? tr("연결 변경") : tr("데이트를 선택해 주세요")}
             <Icon name="right" size={16} />
           </button>
         </>
@@ -156,8 +161,8 @@ export function PlaceConnections({ place }: { place: Place }) {
         >
           <span>
             <small>
-              {pretty(p.start_day!, true)}
-              {!linked.has(p.id) && " · 동선에 포함"}
+              {pretty(p.start_day!, true, lang)}
+              {!linked.has(p.id) && " " + tr("· 동선에 포함")}
             </small>
             <strong>{p.title}</strong>
           </span>

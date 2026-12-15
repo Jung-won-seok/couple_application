@@ -10,7 +10,8 @@ import {
   type PointerEvent,
 } from "react";
 import { canRemove } from "../lib/album";
-import { pretty } from "../lib/calendar";
+import { useLocale } from "./Language";
+import { MediaExport } from "./MediaExport";
 import { check, db } from "../lib/db";
 import { toggleFavorite } from "../lib/mediaActions";
 import {
@@ -24,7 +25,7 @@ import type { Media } from "../lib/model";
 import { DeleteMedia } from "./DeleteMedia";
 import { useRoom } from "./room";
 import { Dialog, Field, Icon, Notice, useAction } from "./ui";
-import { useSignedUrl } from "./useSignedUrl";
+import { playbackPosition, useSignedUrl } from "./useSignedUrl";
 import styles from "./MediaDetail.module.css";
 
 const glyph = {
@@ -227,24 +228,47 @@ function Movie({
   paused: boolean;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
+  const { t } = useLocale();
+  const resume = useRef(false);
   const poster = useSignedUrl(item.thumbnail_path);
   useEffect(() => {
     const player = ref.current!;
+    const remember = () => {
+      if (player.ended) playbackPosition(item.path, 0);
+      else if (player.currentTime > 0 && player.readyState >= 1)
+        playbackPosition(item.path, player.currentTime);
+    };
+    const restore = () => {
+      const position = playbackPosition(item.path);
+      if (position > 0 && position < player.duration)
+        player.currentTime = position;
+      if (resume.current && !document.hidden)
+        void player.play().catch(() => {});
+      resume.current = false;
+    };
     const pause = () => player.pause();
     const whenHidden = () => {
       if (document.hidden) pause();
     };
+    player.addEventListener("loadedmetadata", restore);
+    player.addEventListener("timeupdate", remember);
+    player.addEventListener("ended", remember);
     player.src = url;
     window.addEventListener("pagehide", pause);
     document.addEventListener("visibilitychange", whenHidden);
     return () => {
       window.removeEventListener("pagehide", pause);
       document.removeEventListener("visibilitychange", whenHidden);
+      player.removeEventListener("loadedmetadata", restore);
+      player.removeEventListener("timeupdate", remember);
+      player.removeEventListener("ended", remember);
+      resume.current = !player.paused && !player.ended;
+      remember();
       pause();
       player.removeAttribute("src");
       player.load();
     };
-  }, [url]);
+  }, [url, item.path]);
   useEffect(() => {
     if (paused) ref.current?.pause();
   }, [paused]);
@@ -255,7 +279,7 @@ function Movie({
       playsInline
       preload="metadata"
       poster={poster.url ?? undefined}
-      aria-label={item.caption || "동영상"}
+      aria-label={item.caption || t("동영상", "Видео")}
       onError={onError}
     />
   );
@@ -271,11 +295,12 @@ function MediaEditor({
   remove?: () => void;
 }) {
   const { space, uid, refresh } = useRoom();
+  const { t, locale, date } = useLocale();
   const action = useAction();
   const plans = space.plans
     .filter((p) => p.kind === "date" && (p.start_day || p.id === item.plan_id))
     .sort((a, b) => (b.start_day ?? "").localeCompare(a.start_day ?? ""));
-  const uploaded = new Intl.DateTimeFormat("ko-KR", {
+  const uploaded = new Intl.DateTimeFormat(locale, {
     timeZone: "Asia/Seoul",
     dateStyle: "medium",
     timeStyle: "short",
@@ -314,33 +339,35 @@ function MediaEditor({
 
   return (
     <Dialog
-      title="추억 정보 수정"
+      title={t("추억 정보 수정", "Изменить сведения")}
       onClose={() => {
         if (!action.busy) close();
       }}
       confirmDiscard
     >
       <form className="stack" onSubmit={save} onChange={() => setDirty(true)}>
-        <small>등록일 · {uploaded}</small>
-        <Field label="앨범 날짜">
+        <small>
+          {t("등록일", "Загружено")} · {uploaded}
+        </small>
+        <Field label={t("앨범 날짜", "Дата в альбоме")}>
           <input type="date" name="day" defaultValue={initial.day} required />
         </Field>
-        <Field label="설명">
+        <Field label={t("설명", "Описание")}>
           <textarea
             name="caption"
             rows={2}
             maxLength={160}
             defaultValue={initial.caption}
-            placeholder="이 순간을 한마디로"
+            placeholder={t("이 순간을 한마디로", "Пара слов об этом моменте")}
           />
         </Field>
-        <Field label="연결할 데이트">
+        <Field label={t("연결할 데이트", "Свидание")}>
           <select name="plan" defaultValue={initial.plan_id || ""}>
-            <option value="">연결하지 않음</option>
+            <option value="">{t("연결하지 않음", "Не привязывать")}</option>
             {plans.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.title}
-                {p.start_day && " · " + p.start_day}
+                {p.start_day && " · " + date(p.start_day, true)}
               </option>
             ))}
           </select>
@@ -351,17 +378,22 @@ function MediaEditor({
             name="strip"
             defaultChecked={initial.fourcut}
           />
-          인생네컷 모음에도 담기
+          {t("인생네컷 모음에도 담기", "Добавить в «Фотобудку»")}
         </label>
         <Notice
           text={
             changed
-              ? "다른 기기에서 수정했어요. 닫았다가 다시 열어 최신 정보를 확인해 주세요."
+              ? t(
+                  "다른 기기에서 수정했어요. 닫았다가 다시 열어 최신 정보를 확인해 주세요.",
+                  "На другом устройстве появились изменения. Закрой и открой снова, чтобы увидеть новую версию.",
+                )
               : action.error
           }
         />
         <button className="primary" disabled={changed || action.busy}>
-          {action.busy ? "저장 중…" : "변경사항 저장"}
+          {action.busy
+            ? t("저장 중…", "Сохраняем…")
+            : t("변경사항 저장", "Сохранить изменения")}
         </button>
         {remove ? (
           !dirty && (
@@ -371,14 +403,20 @@ function MediaEditor({
               onClick={remove}
               disabled={action.busy}
             >
-              <Glyph name="delete" /> 이 추억 삭제
+              <Glyph name="delete" /> {t("이 추억 삭제", "Удалить файл")}
             </button>
           )
         ) : (
           <small>
             {item.author_id === uid
-              ? "프로필에 사용 중인 사진은 먼저 다른 사진으로 바꿔 주세요."
-              : "올린 사람만 삭제할 수 있어요."}
+              ? t(
+                  "프로필에 사용 중인 사진은 먼저 다른 사진으로 바꿔 주세요.",
+                  "Сначала выбери другое фото для профиля.",
+                )
+              : t(
+                  "올린 사람만 삭제할 수 있어요.",
+                  "Удалить файл может только автор.",
+                )}
           </small>
         )}
       </form>
@@ -404,7 +442,9 @@ function Frame({
   deleting: boolean;
 }) {
   const { space, uid, open, refresh } = useRoom();
+  const { t, date, translate } = useLocale();
   const action = useAction();
+  const [exporting, setExporting] = useState(false);
   const [editing, setEditing] = useState(false);
   const [broken, setBroken] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -418,31 +458,29 @@ function Frame({
     step,
     close,
   );
-  const title = item.caption || (video ? "동영상" : "사진");
-  const name = "saitnal-" + item.day + "-" + item.path.split("/").pop();
-  const download =
-    url &&
-    url +
-      (url.includes("?") ? "&" : "?") +
-      "download=" +
-      encodeURIComponent(name);
+  const title =
+    item.caption || (video ? t("동영상", "Видео") : t("사진", "Фото"));
 
   return (
     <>
       <header className={styles.top}>
-        <button type="button" aria-label="닫기" onClick={close}>
+        <button type="button" aria-label={t("닫기", "Закрыть")} onClick={close}>
           <Icon name="close" size={22} />
         </button>
         <div aria-live="polite" aria-atomic="true">
-          <strong>{pretty(item.day, true)}</strong>
+          <strong>{date(item.day, true)}</strong>
           <span>
             {author?.nickname} ·{" "}
-            {item.fourcut ? "인생네컷" : video ? "동영상" : "사진"}
+            {item.fourcut
+              ? t("인생네컷", "Фотобудка")
+              : video
+                ? t("동영상", "Видео")
+                : t("사진", "Фото")}
           </span>
         </div>
         <button
           type="button"
-          aria-label="더보기"
+          aria-label={t("더보기", "Ещё")}
           aria-haspopup="dialog"
           onClick={() => setEditing(true)}
         >
@@ -455,13 +493,22 @@ function Frame({
             <Icon name="album" size={30} />
             <strong>
               {video
-                ? "동영상을 재생할 수 없어요."
-                : "사진을 표시할 수 없어요."}
+                ? t(
+                    "동영상을 재생할 수 없어요.",
+                    "Не удалось воспроизвести видео.",
+                  )
+                : t("사진을 표시할 수 없어요.", "Не удалось показать фото.")}
             </strong>
             <span>
               {broken
-                ? "이 기기에서 지원하지 않는 형식일 수 있어요. 원본을 저장해 열어 보세요."
-                : "네트워크 연결을 확인해 주세요."}
+                ? t(
+                    "이 기기에서 지원하지 않는 형식일 수 있어요. 원본을 저장해 열어 보세요.",
+                    "Возможно, устройство не поддерживает этот формат. Скачай и открой оригинал.",
+                  )
+                : t(
+                    "네트워크 연결을 확인해 주세요.",
+                    "Проверь подключение к интернету.",
+                  )}
             </span>
             <button
               type="button"
@@ -471,14 +518,14 @@ function Frame({
                 retry();
               }}
             >
-              다시 시도
+              {t("다시 시도", "Повторить")}
             </button>
           </div>
         ) : (
           <>
             {(!url || (!video && !loaded)) && (
               <span role="status" className={styles.loading}>
-                불러오는 중…
+                {t("불러오는 중…", "Загрузка…")}
               </span>
             )}
             <div className={styles.surface} ref={surface}>
@@ -488,7 +535,7 @@ function Frame({
                     url={url}
                     item={item}
                     onError={() => setBroken(true)}
-                    paused={editing || deleting}
+                    paused={editing || deleting || exporting}
                   />
                 ) : (
                   <img
@@ -505,7 +552,11 @@ function Frame({
                 type="button"
                 className={styles.zoom}
                 onClick={() => toggleZoom()}
-                aria-label={zoomed ? "원래 크기로" : "사진 확대"}
+                aria-label={
+                  zoomed
+                    ? t("원래 크기로", "Исходный размер")
+                    : t("사진 확대", "Увеличить фото")
+                }
               >
                 <Glyph name={zoomed ? "fit" : "zoom"} />
               </button>
@@ -516,7 +567,7 @@ function Frame({
       <footer className={styles.bottom}>
         {action.error && (
           <p role="alert" className={styles.error}>
-            {action.error}
+            {translate(action.error)}
           </p>
         )}
         {(item.caption || plan) && (
@@ -537,7 +588,7 @@ function Frame({
         {count > 1 && (
           <div className={styles.pager}>
             <button
-              aria-label="이전 추억"
+              aria-label={t("이전 추억", "Предыдущий файл")}
               disabled={position <= 0}
               onClick={() => step(-1)}
             >
@@ -547,7 +598,7 @@ function Frame({
               {position + 1} / {count}
             </span>
             <button
-              aria-label="다음 추억"
+              aria-label={t("다음 추억", "Следующий файл")}
               disabled={position >= count - 1}
               onClick={() => step(1)}
             >
@@ -556,16 +607,15 @@ function Frame({
           </div>
         )}
         <div className={styles.actions}>
-          <a
-            href={download || undefined}
-            aria-disabled={!download}
-            download={name}
-            rel="noopener noreferrer"
-            target="_blank"
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            aria-label={t("원본 내보내기", "Экспорт оригинала")}
+            onClick={() => setExporting(true)}
           >
             <Glyph name="save" />
-            원본 저장
-          </a>
+            {t("원본 내보내기", "Экспорт")}
+          </button>
           <button
             type="button"
             aria-pressed={item.favorite}
@@ -578,7 +628,7 @@ function Frame({
             }}
           >
             <Icon name="heart" size={22} />
-            즐겨찾기
+            {t("즐겨찾기", "Избранное")}
           </button>
           <button
             type="button"
@@ -586,7 +636,7 @@ function Frame({
             aria-haspopup="dialog"
           >
             <Glyph name="edit" />
-            정보 수정
+            {t("정보 수정", "Изменить")}
           </button>
           <button
             type="button"
@@ -597,13 +647,16 @@ function Frame({
           >
             <Glyph name="delete" />
             {removable
-              ? "삭제"
+              ? t("삭제", "Удалить")
               : item.author_id === uid
-                ? "프로필 사용 중"
-                : "작성자만 삭제"}
+                ? t("프로필 사용 중", "В профиле")
+                : t("작성자만 삭제", "Для автора")}
           </button>
         </div>
       </footer>
+      {exporting && (
+        <MediaExport item={item} close={() => setExporting(false)} />
+      )}
       {editing && (
         <MediaEditor
           item={item}
@@ -632,6 +685,7 @@ export function MediaDetail({
   returnPlanId?: string;
 }) {
   const { space, open, notify } = useRoom();
+  const { t } = useLocale();
   const ref = useRef<HTMLDialogElement>(null);
   const [current, setCurrent] = useState(media.id);
   const [deleting, setDeleting] = useState<Media | null>(null);
@@ -674,16 +728,18 @@ export function MediaDetail({
   useEffect(() => {
     // A partner may have removed the currently open item while we were viewing it.
     if (!item && !deleting) {
-      notify("이 추억은 앨범에서 삭제됐어요.");
+      notify(
+        t("이 추억은 앨범에서 삭제됐어요.", "Этот файл удалён из альбома."),
+      );
       open(parent ? { type: "detail", id: parent.id } : null);
     }
-  }, [item, deleting, open, parent, notify]);
+  }, [item, deleting, open, parent, notify, t]);
 
   return (
     <>
       <dialog
         ref={ref}
-        aria-label="추억 상세"
+        aria-label={t("추억 상세", "Просмотр файла")}
         className={styles.viewer}
         onCancel={(event) => {
           event.preventDefault();

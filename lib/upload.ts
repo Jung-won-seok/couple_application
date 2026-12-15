@@ -13,12 +13,31 @@ const extensions: Record<string, string> = {
   m4v: "video/x-m4v",
 };
 
-export function mediaType(file: File) {
+export type MediaProvider = "supabase" | "r2";
+
+// This switch only selects the destination of NEW album items. Existing items
+// always use their own stored key, even after the switch is turned off.
+export function albumProvider(): MediaProvider {
+  return process.env.NEXT_PUBLIC_SAITNAL_STORAGE === "r2" ? "r2" : "supabase";
+}
+
+export function mediaLimit(mime: string, provider: MediaProvider) {
+  const video = mime.startsWith("video/");
+  const max = video ? 1024 : 50;
+  const configured = Number(
+    video
+      ? process.env.NEXT_PUBLIC_SAITNAL_R2_VIDEO_MIB
+      : process.env.NEXT_PUBLIC_SAITNAL_R2_IMAGE_MIB,
+  );
+  const mib =
+    Number.isInteger(configured) && configured > 0
+      ? Math.min(configured, max)
+      : max;
+  return (provider === "r2" ? mib : 50) * 1024 * 1024;
+}
+
+export function mediaType(file: File, provider: MediaProvider = "supabase") {
   if (!file.size) throw new Error("비어 있는 파일은 올릴 수 없어요.");
-  if (file.size > 50 * 1024 * 1024)
-    throw new Error(
-      "50MB를 초과했어요. 영상을 줄이거나 작은 파일을 선택해 주세요.",
-    );
   const ext = file.name.split(".").pop()?.toLowerCase() || "";
   const type = file.type.toLowerCase().split(";")[0];
   const mime =
@@ -34,6 +53,12 @@ export function mediaType(file: File) {
   );
   if (!extension)
     throw new Error("지원하지 않는 파일이에요. JPG나 MP4로 변환해 주세요.");
+  if (file.size > mediaLimit(mime, provider))
+    throw new Error(
+      provider === "r2"
+        ? "업로드 한도를 초과했어요. 더 작은 파일을 선택해 주세요."
+        : "50MB를 초과했어요. 영상을 줄이거나 작은 파일을 선택해 주세요.",
+    );
   return { mime, extension };
 }
 
@@ -63,20 +88,28 @@ export function selectUploads(
   cid: string,
   uid: string,
   destination: "album" | "place" = "album",
+  provider: MediaProvider = "supabase",
 ) {
   const seen = new Set(selected.map((item) => fileKey(item.file, item.mime)));
   const accepted: UploadItem[] = [];
   const excluded: ExcludedFile[] = [];
   for (const file of files) {
     try {
-      const { mime, extension } = mediaType(file);
+      const { mime, extension } = mediaType(file, provider);
       // A browser's accept filter can be overridden by the file picker.
       if (destination === "place" && !mime.startsWith("image/"))
         throw new Error("장소에는 사진만 추가할 수 있어요.");
       const key = fileKey(file, mime);
       if (seen.has(key)) throw new Error("이미 선택한 파일이에요.");
       const id = crypto.randomUUID();
-      const path = [cid, uid, id + "." + extension].join("/");
+      // R2 path here is only a local job reference. The server allocates the
+      // immutable object key and final media ID returned by put().
+      const path = [
+        cid,
+        uid,
+        ...(provider === "r2" ? ["r2"] : []),
+        id + "." + extension,
+      ].join("/");
       accepted.push({ file, mime, id, path });
       seen.add(key);
     } catch (error) {
@@ -117,7 +150,7 @@ export type Transport = {
     mime: string,
     signal: AbortSignal,
     progress?: (percent: number) => void,
-  ) => Promise<void>;
+  ) => Promise<{ id: string; path: string } | void>;
   register: (record: MediaInsert) => Promise<void>;
 };
 
@@ -132,14 +165,21 @@ export async function publishMedia(
   const { id, file, mime, path } = item;
   signal.throwIfAborted();
   report("원본 전송 중");
-  await transport.put(path, file, mime, signal, (percent) =>
+  const original = await transport.put(path, file, mime, signal, (percent) =>
     report("원본 전송 " + percent + "%"),
   );
   signal.throwIfAborted();
   const poster = path.replace(/\.[a-z0-9]+$/, ".thumb.jpg");
+  let thumbnail: string | null = null;
   if (preview) {
     report("미리보기 저장 중");
-    await transport.put(poster, preview.blob, "image/jpeg", signal);
+    const result = await transport.put(
+      poster,
+      preview.blob,
+      "image/jpeg",
+      signal,
+    );
+    thumbnail = result?.path ?? poster;
     signal.throwIfAborted();
   }
   // Once the insert starts we must resolve its outcome even if the user
@@ -147,11 +187,11 @@ export async function publishMedia(
   report("앨범에 등록 중");
   await transport.register({
     ...details,
-    id,
+    id: original?.id ?? id,
     mime,
-    path,
+    path: original?.path ?? path,
     file_size: file.size,
-    thumbnail_path: preview ? poster : null,
+    thumbnail_path: thumbnail,
     width: preview?.width ?? null,
     height: preview?.height ?? null,
     duration: preview?.duration ?? null,

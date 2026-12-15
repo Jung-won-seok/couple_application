@@ -1,5 +1,7 @@
 "use client";
 
+import { useLocale } from "./Language";
+import { placeText } from "../lib/placeMessages";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { previewPath } from "../lib/album";
 import { db, check } from "../lib/db";
@@ -15,6 +17,8 @@ type PlaceProps = { place: Place };
 type ChoiceProps = PlaceProps & { close: () => void };
 
 function AlbumPicker({ place, close }: ChoiceProps) {
+  const { lang, t } = useLocale();
+  const tr = placeText(lang);
   const { space, refresh } = useRoom();
   const [selected, setSelected] = useState<string[]>([]);
   const [limit, setLimit] = useState(48);
@@ -49,12 +53,12 @@ function AlbumPicker({ place, close }: ChoiceProps) {
     });
   }
   return (
-    <Dialog title="앨범 사진 선택" onClose={() => !action.busy && close()}>
+    <Dialog title={tr("앨범 사진 선택")} onClose={() => !action.busy && close()}>
       <div className="stack">
         {available.length ? (
           <>
             <small>
-              앨범에 있는 사진을 다시 올리지 않고 이 장소에 연결해요.
+              {tr("앨범에 있는 사진을 다시 올리지 않고 이 장소에 연결해요.")}
             </small>
             <div className={css.picker}>
               {available.slice(0, limit).map((m) => (
@@ -76,13 +80,13 @@ function AlbumPicker({ place, close }: ChoiceProps) {
               ))}
               {limit < available.length && (
                 <button className="link" onClick={() => setLimit(limit + 48)}>
-                  사진 더 보기
+                  {tr("사진 더 보기")}
                 </button>
               )}
             </div>
           </>
         ) : (
-          <p>추가로 연결할 앨범 사진이 없어요.</p>
+          <p>{tr("추가로 연결할 앨범 사진이 없어요.")}</p>
         )}
         <Notice text={action.error} />
         <button
@@ -90,7 +94,7 @@ function AlbumPicker({ place, close }: ChoiceProps) {
           disabled={action.busy || !chosen.length}
           onClick={connect}
         >
-          {action.busy ? "연결 중…" : chosen.length + "장 연결하기"}
+          {action.busy ? tr("연결 중…") : t(chosen.length + "장 연결하기", "Привязать " + chosen.length + " фото")}
         </button>
       </div>
     </Dialog>
@@ -98,6 +102,7 @@ function AlbumPicker({ place, close }: ChoiceProps) {
 }
 
 function Detach({ linkId, close }: { linkId: string; close: () => void }) {
+  const tr = placeText(useLocale().lang);
   const { refresh } = useRoom();
   const action = useAction();
   function remove() {
@@ -117,21 +122,20 @@ function Detach({ linkId, close }: { linkId: string; close: () => void }) {
   }
   return (
     <Dialog
-      title="이 장소에서 사진을 뺄까요?"
+      title={tr("이 장소에서 사진을 뺄까요?")}
       onClose={() => !action.busy && close()}
     >
       <div className="stack">
         <p>
-          이 장소를 통해 연결된 데이트에서도 사라져요. 앨범 원본과 별도로 연결한
-          데이트는 그대로 남아요.
+          {tr("이 장소를 통해 연결된 데이트에서도 사라져요. 앨범 원본과 별도로 연결한 데이트는 그대로 남아요.")}
         </p>
         <Notice text={action.error} />
         <div className={css.confirm}>
           <button className="secondary" onClick={close} disabled={action.busy}>
-            취소
+            {tr("취소")}
           </button>
           <button className="primary" onClick={remove} disabled={action.busy}>
-            사진 빼기
+            {tr("사진 빼기")}
           </button>
         </div>
       </div>
@@ -150,13 +154,15 @@ function Slide({
   show: () => void;
   index: number;
 }) {
+  const { lang, t } = useLocale();
+  const tr = placeText(lang);
   const { url, failed } = useSignedUrl(nearby ? previewPath(item) : null);
   const [broken, setBroken] = useState("");
   return (
     <button
       className={css.slide}
       onClick={show}
-      aria-label={`사진 ${index + 1} 크게 보기`}
+      aria-label={t(`사진 ${index + 1} 크게 보기`, `Увеличить фото ${index + 1}`)}
     >
       {url && url !== broken ? (
         <img
@@ -168,7 +174,7 @@ function Slide({
         />
       ) : failed || broken || !previewPath(item) ? (
         <>
-          <Icon name="album" size={24} /> 원본 보기
+          <Icon name="album" size={24} /> {tr("원본 보기")}
         </>
       ) : null}
     </button>
@@ -176,6 +182,7 @@ function Slide({
 }
 
 function Carousel({ place, photos }: PlaceProps & { photos: Media[] }) {
+  const tr = placeText(useLocale().lang);
   const { uid, space, open, refresh } = useRoom();
   const strip = useRef<HTMLDivElement>(null);
   const [index, setIndex] = useState(0);
@@ -223,7 +230,7 @@ function Carousel({ place, photos }: PlaceProps & { photos: Media[] }) {
   }, []);
   return (
     <>
-      <div className={css.gallery} role="group" aria-label="장소 사진">
+      <div className={css.gallery} role="group" aria-label={tr("장소 사진")}>
         <div
           ref={strip}
           className={css.strip}
@@ -249,7 +256,7 @@ function Carousel({ place, photos }: PlaceProps & { photos: Media[] }) {
         {index > 0 && (
           <button
             className={css.prev}
-            aria-label="이전 사진"
+            aria-label={tr("이전 사진")}
             onClick={() => move(index - 1)}
           >
             <Icon name="left" size={18} />
@@ -258,7 +265,7 @@ function Carousel({ place, photos }: PlaceProps & { photos: Media[] }) {
         {index + 1 < photos.length && (
           <button
             className={css.next}
-            aria-label="다음 사진"
+            aria-label={tr("다음 사진")}
             onClick={() => move(index + 1)}
           >
             <Icon name="right" size={18} />
@@ -268,20 +275,20 @@ function Carousel({ place, photos }: PlaceProps & { photos: Media[] }) {
           {index + 1} / {photos.length}
         </span>
         {link?.is_cover ? (
-          <span className={css.badge}>대표 사진</span>
+          <span className={css.badge}>{tr("대표 사진")}</span>
         ) : (
           <button
             className={css.cover}
             disabled={action.busy}
             onClick={makeCover}
           >
-            대표 사진 지정
+            {tr("대표 사진 지정")}
           </button>
         )}
         {link && current.author_id === uid && (
           <button
             className={css.remove}
-            aria-label="장소에서 사진 삭제"
+            aria-label={tr("장소에서 사진 삭제")}
             disabled={action.busy}
             onClick={() => setDetach(link.id)}
           >
@@ -296,12 +303,13 @@ function Carousel({ place, photos }: PlaceProps & { photos: Media[] }) {
 }
 
 export function PlaceGallery({ place }: PlaceProps) {
+  const tr = placeText(useLocale().lang);
   const { space, open } = useRoom();
   const [picker, setPicker] = useState(false);
   const photos = photosForPlace(space, place.id);
-  if (!space.mediaLoaded) return <p role="status">사진을 불러오고 있어요…</p>;
+  if (!space.mediaLoaded) return <p role="status">{tr("사진을 불러오고 있어요…")}</p>;
   return (
-    <section className={css.section} aria-label="사진 관리">
+    <section className={css.section} aria-label={tr("사진 관리")}>
       {!!photos.length && (
         <Carousel
           key={photos.map((m) => m.id).join(",")}
@@ -311,10 +319,10 @@ export function PlaceGallery({ place }: PlaceProps) {
       )}
       <div className={css.actions} data-empty={!photos.length}>
         <button onClick={() => open({ type: "upload", place })}>
-          <Icon name="camera" size={19} /> 사진 추가
+          <Icon name="camera" size={19} /> {tr("사진 추가")}
         </button>
         <button onClick={() => setPicker(true)}>
-          <Icon name="album" size={17} /> 앨범에서 선택
+          <Icon name="album" size={17} /> {tr("앨범에서 선택")}
         </button>
       </div>
       {picker && <AlbumPicker place={place} close={() => setPicker(false)} />}

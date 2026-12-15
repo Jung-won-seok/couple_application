@@ -7,7 +7,6 @@ import {
   monthDays,
   monthStart,
   plusDays,
-  pretty,
 } from "../lib/calendar";
 import {
   categories,
@@ -26,9 +25,17 @@ import { useRoom } from "./room";
 import styles from "./Everyday.module.css";
 import dynamic from "next/dynamic";
 import dates from "./Places.module.css";
+import { useLocale } from "./Language";
+import { eventTitle, ruCount, type Label } from "../lib/language";
+function MapLoading() {
+  const { t } = useLocale();
+  return (
+    <p role="status">{t("맛집 지도를 열고 있어요…", "Загружаем карту…")}</p>
+  );
+}
 
 const Places = dynamic(() => import("./Places").then((m) => m.Places), {
-  loading: () => <p role="status">맛집 지도를 열고 있어요…</p>,
+  loading: () => <MapLoading />,
 });
 
 export function PageHead({
@@ -47,19 +54,22 @@ export function PageHead({
 }
 const kindMark = { date: "♥", personal: "●", anniversary: "✦" };
 function KindTag({ kind }: { kind: Kind }) {
+  const { label } = useLocale();
   return (
     <span className={"kind " + kind}>
       <span aria-hidden="true">{kindMark[kind]}</span>
-      {kindName[kind]}
+      {label(kindName[kind])}
     </span>
   );
 }
 
-const memoryDates = new Intl.DateTimeFormat("ko-KR", {
-  timeZone: "UTC",
-  month: "long",
-  day: "numeric",
-});
+function memoryFormat(locale: string) {
+  return new Intl.DateTimeFormat(locale, {
+    timeZone: "UTC",
+    month: "long",
+    day: "numeric",
+  });
+}
 
 function MemoryPhoto({ path, video }: { path: string | null; video: boolean }) {
   const { url, retry } = useSignedUrl(path);
@@ -68,7 +78,10 @@ function MemoryPhoto({ path, video }: { path: string | null; video: boolean }) {
     <span className={styles.cover}>
       {url && url !== failedUrl ? (
         <img
-          src={url} alt="" loading="lazy" decoding="async"
+          src={url}
+          alt=""
+          loading="lazy"
+          decoding="async"
           onError={() => {
             if (!failedUrl) retry();
             setFailedUrl(url);
@@ -78,24 +91,30 @@ function MemoryPhoto({ path, video }: { path: string | null; video: boolean }) {
         <Icon name={video ? "play" : "album"} size={26} />
       )}
       {video && url && url !== failedUrl && (
-        <span className={styles.play}><Icon name="play" size={18} /></span>
+        <span className={styles.play}>
+          <Icon name="play" size={18} />
+        </span>
       )}
     </span>
   );
 }
 
-function MemoryCard({ group, paths }: {
+function MemoryCard({
+  group,
+  paths,
+}: {
   group: RecentAlbum;
   paths: Map<string, string | null>;
 }) {
+  const { t, locale, date: pretty } = useLocale();
   const { space, go } = useRoom();
   const { planId, coverId, photos, videos } = group;
   const plan = space.plans.find((p) => p.id === planId);
   if (!plan) return null;
   const ids = group.coverIds?.length ? group.coverIds : [coverId];
   const counts = [
-    photos ? `사진 ${photos}장` : "",
-    videos ? `동영상 ${videos}개` : "",
+    photos ? t(`사진 ${photos}장`, `${photos} фото`) : "",
+    videos ? t(`동영상 ${videos}개`, `${videos} видео`) : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -114,14 +133,16 @@ function MemoryCard({ group, paths }: {
           <MemoryPhoto key={id} path={paths.get(id) ?? null} video={!photos} />
         ))}
         {photos + videos > ids.length && (
-          <span className={styles.remaining}>+{photos + videos - ids.length}</span>
+          <span className={styles.remaining}>
+            +{photos + videos - ids.length}
+          </span>
         )}
       </span>
       <span className={styles.memoryText}>
         {start && (
           <time dateTime={start}>
             {end && end !== start
-              ? memoryDates.formatRange(new Date(start), new Date(end))
+              ? memoryFormat(locale).formatRange(new Date(start), new Date(end))
               : pretty(start)}
           </time>
         )}
@@ -134,6 +155,7 @@ function MemoryCard({ group, paths }: {
 }
 
 export function Home({ welcome }: { welcome: ReturnType<typeof useWelcome> }) {
+  const { lang, t, locale, date: pretty, label } = useLocale();
   const { space, today, open, go } = useRoom();
   const days = distance(space.couple.start_day, today) + 1;
   const upcoming = space.plans
@@ -147,9 +169,12 @@ export function Home({ welcome }: { welcome: ReturnType<typeof useWelcome> }) {
     space.members,
   ).filter((x) => x.kind === "anniversary")[0];
   const recent = useMemo(
-    () => recentAlbums(space.mediaIndex, {
-      plans: space.plans, today, linked: space.linkedPlans,
-    }),
+    () =>
+      recentAlbums(space.mediaIndex, {
+        plans: space.plans,
+        today,
+        linked: space.linkedPlans,
+      }),
     [space.mediaIndex, space.plans, space.linkedPlans, today],
   );
   const paths = useMemo(
@@ -157,7 +182,7 @@ export function Home({ welcome }: { welcome: ReturnType<typeof useWelcome> }) {
     [space.mediaIndex],
   );
   const past = space.plans
-    .filter(p => p.kind === "date" && p.end_day && p.end_day < today)
+    .filter((p) => p.kind === "date" && p.end_day && p.end_day < today)
     .sort((a, b) => b.end_day!.localeCompare(a.end_day!))
     .slice(0, 3);
   const latestMoments = space.moments
@@ -167,22 +192,34 @@ export function Home({ welcome }: { welcome: ReturnType<typeof useWelcome> }) {
     .slice(0, 2);
   return (
     <>
-      <section className="postcard" aria-label="우리의 오늘">
+      <section className="postcard" aria-label={t("우리의 오늘", "Наш день")}>
         <WelcomeScene {...welcome} />
         <div className="together-since">
           {space.couple.cover_path && (
-            <SignedMedia className="couple-photo" path={space.couple.cover_path}
-              mime="image/jpeg" alt="우리의 커플 사진" />
+            <SignedMedia
+              className="couple-photo"
+              path={space.couple.cover_path}
+              mime="image/jpeg"
+              alt={t("우리의 커플 사진", "Фото пары")}
+            />
           )}
           <div>
-            <strong>함께한 지 <b>{days.toLocaleString("ko-KR")}</b>일째</strong>
-            <small>{pretty(space.couple.start_day, true)}부터</small>
+            <strong>
+              {t("함께한 지 ", "Вместе ")}
+              <b>{days.toLocaleString(locale)}</b>
+              {t("일째", " " + ruCount(days, "день", "дня", "дней"))}
+            </strong>
+            <small>
+              {t("", "С ")}
+              {pretty(space.couple.start_day, true)}
+              {t("부터", "")}
+            </small>
           </div>
           <time dateTime={today}>{pretty(today)}</time>
         </div>
       </section>
       <div className="summary-grid">
-        <Section title="다음 데이트">
+        <Section title={t("다음 데이트", "Скоро")}>
           {upcoming ? (
             <button
               className="summary"
@@ -190,7 +227,7 @@ export function Home({ welcome }: { welcome: ReturnType<typeof useWelcome> }) {
             >
               <span className="mini-pill">
                 {upcoming.start_day! < today
-                  ? "진행 중"
+                  ? t("진행 중", "Уже идёт")
                   : countdown(upcoming.start_day!, today)}
               </span>
               <strong>{upcoming.title}</strong>
@@ -204,14 +241,15 @@ export function Home({ welcome }: { welcome: ReturnType<typeof useWelcome> }) {
               <span className="sum-icon">
                 <Icon name="date" />
               </span>
-              <strong>데이트 등록하기</strong>
+              <strong>{t("데이트 등록하기", "План встречи")}</strong>
               <small>
-                만날 날을 정해 봐요 <Icon name="arrow" size={14} />
+                {t("만날 날을 정해 봐요", "Выберем день")}{" "}
+                <Icon name="arrow" size={14} />
               </small>
             </button>
           )}
         </Section>
-        <Section title="다가오는 기념일">
+        <Section title={t("다가오는 기념일", "Особая дата")}>
           <button
             className="summary lilac"
             onClick={() =>
@@ -221,20 +259,28 @@ export function Home({ welcome }: { welcome: ReturnType<typeof useWelcome> }) {
             }
           >
             <span className="mini-pill">
-              {anniversary ? countdown(anniversary.day, today) : "기념일"}
+              {anniversary
+                ? countdown(anniversary.day, today)
+                : label("기념일")}
             </span>
-            <strong>{anniversary?.title ?? "기념일 보기"}</strong>
+            <strong>
+              {anniversary
+                ? eventTitle(lang, anniversary)
+                : t("기념일 보기", "Все даты")}
+            </strong>
             <small>
-              {anniversary ? pretty(anniversary.day) : "우리 캘린더"}
+              {anniversary
+                ? pretty(anniversary.day)
+                : t("우리 캘린더", "Наш календарь")}
             </small>
           </button>
         </Section>
       </div>
       <Section
-        title="최근 추억"
+        title={t("최근 추억", "Недавние моменты")}
         action={
           <button className="link" onClick={() => go("album")}>
-            앨범 보기 <Icon name="right" size={14} />
+            {t("앨범 보기", "В альбом")} <Icon name="right" size={14} />
           </button>
         }
       >
@@ -247,13 +293,17 @@ export function Home({ welcome }: { welcome: ReturnType<typeof useWelcome> }) {
         ) : (
           <Empty
             icon="album"
-            title="데이트에 사진을 연결하면 여기에 모여요"
+            title={t(
+              "데이트에 사진을 연결하면 여기에 모여요",
+              "Здесь появятся фото со свиданий",
+            )}
             action={
               <button
                 className="secondary"
                 onClick={() => open({ type: "upload" })}
               >
-                <Icon name="plus" size={16} /> 사진·영상 올리기
+                <Icon name="plus" size={16} />{" "}
+                {t("사진·영상 올리기", "Загрузить фото и видео")}
               </button>
             }
           />
@@ -273,13 +323,17 @@ export function Home({ welcome }: { welcome: ReturnType<typeof useWelcome> }) {
         ))}
       </Section>
       {past.length > 0 && (
-        <Section title="최근 데이트">
+        <Section title={t("최근 데이트", "Недавние свидания")}>
           <div className="card list">
-            {past.map(plan => (
-              <button key={plan.id} className="list-row"
-                onClick={() => open({type:"detail", id:plan.id})}>
+            {past.map((plan) => (
+              <button
+                key={plan.id}
+                className="list-row"
+                onClick={() => open({ type: "detail", id: plan.id })}
+              >
                 <small>{pretty(plan.start_day!)}</small>
-                <strong>{plan.title}</strong><Icon name="right" size={16} />
+                <strong>{plan.title}</strong>
+                <Icon name="right" size={16} />
               </button>
             ))}
           </div>
@@ -289,6 +343,7 @@ export function Home({ welcome }: { welcome: ReturnType<typeof useWelcome> }) {
   );
 }
 export function Calendar({ initialDay }: { initialDay?: string }) {
+  const { lang, t, locale, date: pretty, label } = useLocale();
   const { space, today, open } = useRoom();
   const [selected, setSelected] = useState(initialDay ?? today),
     [month, setMonth] = useState(monthStart(initialDay ?? today)),
@@ -302,9 +357,7 @@ export function Calendar({ initialDay }: { initialDay?: string }) {
     space.members,
   );
   const visible = filter ? all.filter((a) => a.kind === filter) : all;
-  const unfiltered = all.filter(
-    (a) => a.day <= selected && a.end >= selected,
-  );
+  const unfiltered = all.filter((a) => a.day <= selected && a.end >= selected);
   const selectedEvents = unfiltered.filter((a) => !filter || a.kind === filter);
   const hidden = unfiltered.length - selectedEvents.length;
   function addEvent() {
@@ -320,17 +373,22 @@ export function Calendar({ initialDay }: { initialDay?: string }) {
     setMonth(monthStart(day));
   }
   function eventRow(e: Occurrence) {
-    const author = e.kind === "personal"
-      ? space.members.find((m) => m.user_id === e.plan?.author_id)
-      : undefined;
+    const author =
+      e.kind === "personal"
+        ? space.members.find((m) => m.user_id === e.plan?.author_id)
+        : undefined;
     const content = (
       <>
         <KindTag kind={e.kind} />
         <strong>
-          {e.title}
+          {eventTitle(lang, e)}
           {author && <small className={styles.author}>{author.nickname}</small>}
         </strong>
-        {e.plan ? <Icon name="right" size={16} /> : <small>자동 기념일</small>}
+        {e.plan ? (
+          <Icon name="right" size={16} />
+        ) : (
+          <small>{t("자동 기념일", "Автоматически")}</small>
+        )}
       </>
     );
     return e.plan ? (
@@ -349,30 +407,34 @@ export function Calendar({ initialDay }: { initialDay?: string }) {
   }
   return (
     <>
-      <PageHead title="커플 캘린더">
+      <PageHead title={t("커플 캘린더", "Календарь")}>
         <button className="primary" onClick={addEvent}>
-          <Icon name="plus" size={16} /> 일정 추가
+          <Icon name="plus" size={16} /> {t("일정 추가", "Добавить")}
         </button>
       </PageHead>
       <section className="calendar-card card">
         <div className="month-bar">
           <h2>
-            {Number(month.slice(0, 4))}년 {Number(month.slice(5, 7))}월
+            {new Intl.DateTimeFormat(locale, {
+              timeZone: "UTC",
+              year: "numeric",
+              month: "long",
+            }).format(new Date(month))}
           </h2>
           <div>
             <button className="link" onClick={() => clickDay(today)}>
-              오늘
+              {t("오늘", "Сегодня")}
             </button>
             <button
               className="icon-btn"
-              aria-label="이전 달"
+              aria-label={t("이전 달", "Предыдущий месяц")}
               onClick={() => move(-1)}
             >
               <Icon name="left" />
             </button>
             <button
               className="icon-btn"
-              aria-label="다음 달"
+              aria-label={t("다음 달", "Следующий месяц")}
               onClick={() => move(1)}
             >
               <Icon name="right" />
@@ -380,7 +442,10 @@ export function Calendar({ initialDay }: { initialDay?: string }) {
           </div>
         </div>
         <div className="calendar-grid">
-          {["일", "월", "화", "수", "목", "금", "토"].map((w) => (
+          {(lang === "ru"
+            ? ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"]
+            : ["일", "월", "화", "수", "목", "금", "토"]
+          ).map((w) => (
             <span className="weekday" key={w}>
               {w}
             </span>
@@ -403,7 +468,8 @@ export function Calendar({ initialDay }: { initialDay?: string }) {
                 aria-label={
                   pretty(day) +
                   ", " +
-                  (items.map((i) => i.title).join(", ") || "일정 없음")
+                  (items.map((i) => eventTitle(lang, i)).join(", ") ||
+                    t("일정 없음", "Нет планов"))
                 }
               >
                 <b>{Number(day.slice(8))}</b>
@@ -419,9 +485,13 @@ export function Calendar({ initialDay }: { initialDay?: string }) {
           })}
         </div>
       </section>
-      <div className={"chips " + styles.calendarFilters} role="group" aria-label="일정 종류로 보기">
+      <div
+        className={"chips " + styles.calendarFilters}
+        role="group"
+        aria-label={t("일정 종류로 보기", "Тип события")}
+      >
         <button aria-pressed={filter === null} onClick={() => setFilter(null)}>
-          전체
+          {label("전체")}
         </button>
         {(["date", "personal", "anniversary"] as Kind[]).map((k) => (
           <button
@@ -436,7 +506,8 @@ export function Calendar({ initialDay }: { initialDay?: string }) {
       <Section title={pretty(selected)}>
         {hidden > 0 && (
           <button className="link" onClick={() => setFilter(null)}>
-            다른 일정 {hidden}개도 보기 <Icon name="right" size={15} />
+            {t(`다른 일정 ${hidden}개도 보기`, `Показать ещё ${hidden}`)}{" "}
+            <Icon name="right" size={15} />
           </button>
         )}
         {selectedEvents.length ? (
@@ -446,12 +517,20 @@ export function Calendar({ initialDay }: { initialDay?: string }) {
             icon="calendar"
             title={
               filter
-                ? `이날은 ${kindName[filter]}${filter === "date" ? "가" : "이"} 없어요`
-                : "아직 등록된 일정이 없어요"
+                ? t(
+                    `이날은 ${kindName[filter]}${filter === "date" ? "가" : "이"} 없어요`,
+                    {
+                      date: "В этот день нет свиданий",
+                      anniversary: "Нет особых дат",
+                      personal: "Личных планов нет",
+                    }[filter],
+                  )
+                : t("아직 등록된 일정이 없어요", "Планов пока нет")
             }
             action={
               <button className="link" onClick={addEvent}>
-                이날 일정 추가 <Icon name="plus" size={15} />
+                {t("이날 일정 추가", "Добавить событие")}{" "}
+                <Icon name="plus" size={15} />
               </button>
             }
           />
@@ -461,6 +540,7 @@ export function Calendar({ initialDay }: { initialDay?: string }) {
   );
 }
 export function Dates() {
+  const { label, t, date: pretty } = useLocale();
   const { space, open, today } = useRoom();
   const [mapOpened, setMapOpened] = useState(false);
   const [tab, setTab] = useState("계획"),
@@ -506,7 +586,7 @@ export function Dates() {
           </span>
           <span>
             <small>
-              {p.category}
+              {label(p.category)}
               {p.start_day ? " · " + pretty(p.start_day) : ""}
             </small>
             <strong>{p.title}</strong>
@@ -523,7 +603,8 @@ export function Dates() {
             className="link schedule"
             onClick={() => open({ type: "edit", plan: p, day: today })}
           >
-            데이트로 잡기 <Icon name="arrow" size={16} />
+            {t("데이트로 잡기", "Назначить свидание")}{" "}
+            <Icon name="arrow" size={16} />
           </button>
         )}
       </article>
@@ -531,17 +612,17 @@ export function Dates() {
   }
   return (
     <div className={dates.dates} data-map={mapActive}>
-      <h1 className="sr-only">데이트</h1>
+      <h1 className="sr-only">{label("데이트")}</h1>
       <div
         className={"seg " + dates.dateTabs}
         role="group"
-        aria-label="데이트 메뉴"
+        aria-label={t("데이트 메뉴", "Свидания")}
       >
         {["계획", ...(hasPlaces ? ["맛집 지도"] : []), "버킷리스트"].map(
           (name) => (
             <button
               aria-pressed={tab === name}
-              key={name}
+              key={label(name as Label)}
               onClick={() => {
                 if (tab === name) return;
                 if (name === "맛집 지도") setMapOpened(true);
@@ -549,7 +630,7 @@ export function Dates() {
                 window.scrollTo(0, 0);
               }}
             >
-              {name}
+              {label(name as Label)}
             </button>
           ),
         )}
@@ -560,28 +641,28 @@ export function Dates() {
         <section className={dates.schedule} key={tab}>
           <div className={dates.planHead}>
             {isBucket ? (
-              <h2>함께 하고 싶은 것</h2>
+              <h2>{t("함께 하고 싶은 것", "Наши мечты")}</h2>
             ) : (
               <div
                 className={dates.period}
                 role="group"
-                aria-label="데이트 시기"
+                aria-label={t("데이트 시기", "Когда")}
               >
                 <button aria-pressed={!past} onClick={() => setPast(false)}>
-                  예정된 데이트
+                  {t("예정된 데이트", "Будущие")}
                 </button>
                 <button aria-pressed={past} onClick={() => setPast(true)}>
-                  지난 데이트
+                  {t("지난 데이트", "Прошедшие")}
                 </button>
               </div>
             )}
             <button className="primary" onClick={add}>
               <Icon name="plus" size={16} />
               {isBucket
-                ? "버킷 추가"
+                ? t("버킷 추가", "Новая мечта")
                 : isPast
-                  ? "지난 데이트 기록"
-                  : "데이트 추가"}
+                  ? t("지난 데이트 기록", "Записать")
+                  : t("데이트 추가", "Добавить")}
             </button>
           </div>
           <div className="chips scroll">
@@ -589,9 +670,9 @@ export function Dates() {
               <button
                 aria-pressed={cat === c}
                 onClick={() => setCat(c)}
-                key={c}
+                key={label(c)}
               >
-                {c}
+                {label(c)}
               </button>
             ))}
           </div>
@@ -602,25 +683,37 @@ export function Dates() {
               icon={isBucket ? "flag" : "date"}
               title={
                 cat !== "전체"
-                  ? "이 분류의 기록이 없어요"
+                  ? t("이 분류의 기록이 없어요", "В этой категории пока пусто")
                   : isBucket
-                    ? "가고 싶은 곳을 담아 보세요"
+                    ? t(
+                        "가고 싶은 곳을 담아 보세요",
+                        "Добавь место, куда хочется пойти",
+                      )
                     : isPast
-                      ? "지난 데이트가 여기에 모여요"
-                      : "다음 데이트를 정해 보세요"
+                      ? t(
+                          "지난 데이트가 여기에 모여요",
+                          "Здесь будут прошедшие свидания",
+                        )
+                      : t(
+                          "다음 데이트를 정해 보세요",
+                          "Запланируй следующую встречу",
+                        )
               }
               action={
                 cat !== "전체" ? (
                   <button className="secondary" onClick={() => setCat("전체")}>
-                    모든 분류 보기
+                    {t("모든 분류 보기", "Все категории")}
                   </button>
                 ) : (
                   <button className="secondary" onClick={add}>
                     {isBucket
-                      ? "버킷리스트에 담기"
+                      ? t("버킷리스트에 담기", "Добавить мечту")
                       : isPast
-                        ? "지난 데이트 기록하기"
-                        : "데이트 등록하기"}
+                        ? t(
+                            "지난 데이트 기록하기",
+                            "Записать прошедшее свидание",
+                          )
+                        : t("데이트 등록하기", "Запланировать")}
                   </button>
                 )
               }

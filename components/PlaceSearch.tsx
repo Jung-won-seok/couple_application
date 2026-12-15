@@ -1,5 +1,7 @@
 "use client";
 
+import { useLocale } from "./Language";
+import { placeText, placeCount, placeMessage } from "../lib/placeMessages";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   searchMessages,
@@ -41,13 +43,14 @@ function readRecent(key: string): string[] {
 }
 
 export function SearchHeading({ item }: { item: SearchResult }) {
+  const tr = placeText(useLocale().lang);
   return (
     <div>
       <div className={css.source}>
-        <small>네이버 지역 검색</small>
+        <small>{tr("네이버 지역 검색")}</small>
         {item.link && (
           <a href={item.link} target="_blank" rel="noreferrer">
-            원문 보기 ↗
+            {tr("원문 보기 ↗")}
           </a>
         )}
       </div>
@@ -66,6 +69,7 @@ function SearchPreview({
   active: boolean;
   onPin: Props["onPin"];
 }) {
+  const tr = placeText(useLocale().lang);
   const origin = useMemo(
     () => ({ lat: item.lat, lng: item.lng }),
     [item.lat, item.lng],
@@ -93,14 +97,14 @@ function SearchPreview({
         />
       </div>
       <div className={css.note}>
-        <strong>지도에서 저장할 위치를 눌러 주세요</strong>
+        <strong>{tr("지도에서 저장할 위치를 눌러 주세요")}</strong>
         <p>
-          검색 결과는 저장하지 않아요. 직접 누른 위치만 등록 화면으로 가져와요.
+          {tr("검색 결과는 저장하지 않아요. 직접 누른 위치만 등록 화면으로 가져와요.")}
         </p>
       </div>
       {!available && (
         <button className="link" onClick={() => onPin()}>
-          지도에서 직접 등록
+          {tr("지도에서 직접 등록")}
         </button>
       )}
     </section>
@@ -116,20 +120,22 @@ export function SearchResults({
   status: SearchStatus;
   onChoose: (item: SearchResult & Point, button: HTMLButtonElement) => void;
 }) {
+  const { lang } = useLocale();
+  const tr = placeText(lang);
   return (
-    <section aria-label="네이버 지역 검색 결과" className={css.results}>
+    <section aria-label={tr("네이버 지역 검색 결과")} className={css.results}>
       <div className={css.row}>
-        <h3>네이버 지역 검색 결과</h3>
+        <h3>{tr("네이버 지역 검색 결과")}</h3>
         <a
           href="https://www.ncloud.com/product/applicationService/NAVERAPIHUB"
           target="_blank"
           rel="noreferrer"
         >
-          NAVER 오픈 API ↗
+          {tr("NAVER 오픈 API ↗")}
         </a>
       </div>
       <p role="status" className={css.message}>
-        {status !== "idle" && !results.length && searchMessages[status]}
+        {status !== "idle" && !results.length && placeMessage(lang, searchMessages[status])}
       </p>
       {results.map((item, index) => {
         const info = (
@@ -145,12 +151,12 @@ export function SearchResults({
           <article key={index}>
             {validPoint(item) ? (
               <button
-                aria-label={item.title + " 위치 확인"}
+                aria-label={item.title + " " + tr("위치 확인")}
                 onClick={(event) => onChoose(item, event.currentTarget)}
               >
                 {info}
                 <span>
-                  <Icon name="date" size={17} /> 위치 확인
+                  <Icon name="date" size={17} /> {tr("위치 확인")}
                 </span>
               </button>
             ) : (
@@ -158,7 +164,7 @@ export function SearchResults({
             )}
             {item.link && (
               <a href={item.link} target="_blank" rel="noreferrer">
-                원문 보기 ↗
+                {tr("원문 보기 ↗")}
               </a>
             )}
           </article>
@@ -182,6 +188,8 @@ function SearchDialog({
   onSelect,
   onPin,
 }: Props) {
+  const { lang, t } = useLocale();
+  const tr = placeText(lang);
   const key = "saitnal:place-search:" + userId;
   const { space } = useRoom();
   const modal = useRef<HTMLDialogElement>(null);
@@ -273,14 +281,14 @@ function SearchDialog({
       target="_blank"
       rel="noreferrer"
     >
-      네이버지도에서 검색 <Icon name="arrow" size={16} />
+      {tr("네이버지도에서 검색")} <Icon name="arrow" size={16} />
     </a>
   );
   return (
     <dialog
       ref={modal}
       className={css.modal}
-      aria-label="장소 검색"
+      aria-label={tr("장소 검색")}
       onCancel={(event) => {
         event.preventDefault();
         back();
@@ -289,18 +297,18 @@ function SearchDialog({
       <header className={css.header}>
         <button
           onClick={back}
-          aria-label={preview ? "검색 결과로 돌아가기" : "닫기"}
+          aria-label={preview ? tr("검색 결과로 돌아가기") : tr("닫기")}
         >
-          <Icon name="left" /> {preview && "검색 결과로 돌아가기"}
+          <Icon name="left" /> {preview && tr("검색 결과로 돌아가기")}
         </button>
-        {!preview && <h2>장소 검색</h2>}
+        {!preview && <h2>{tr("장소 검색")}</h2>}
         {preview ? (
-          <button aria-label="닫기" onClick={close}>
+          <button aria-label={tr("닫기")} onClick={close}>
             <Icon name="close" />
           </button>
         ) : (
           <button onClick={() => onPin()}>
-            <Icon name="date" size={16} /> 직접 핀 찍기
+            <Icon name="date" size={16} /> {tr("직접 핀 찍기")}
           </button>
         )}
       </header>
@@ -329,8 +337,8 @@ function SearchDialog({
             <input
               ref={input}
               type="search"
-              aria-label="장소 검색어"
-              placeholder="맛집, 카페 또는 지역"
+              aria-label={tr("장소 검색어")}
+              placeholder={tr("맛집, 카페 또는 지역")}
               maxLength={80}
               autoComplete="off"
               enterKeyHint="search"
@@ -340,7 +348,7 @@ function SearchDialog({
             {value && (
               <button
                 type="button"
-                aria-label="검색어 지우기"
+                aria-label={tr("검색어 지우기")}
                 onClick={() => {
                   change("");
                   input.current?.focus();
@@ -355,7 +363,7 @@ function SearchDialog({
             className="primary"
             disabled={!query || (naver && status === "loading")}
           >
-            네이버 검색
+            {tr("네이버 검색")}
           </button>
         </form>
         <div className={css.panel} ref={panel}>
@@ -364,12 +372,12 @@ function SearchDialog({
               {!query && !!recent.length && (
                 <section>
                   <div className={css.row}>
-                    <h3>최근 검색어</h3>
+                    <h3>{tr("최근 검색어")}</h3>
                     <button
-                      aria-label="최근 검색어 전체 삭제"
+                      aria-label={tr("최근 검색어 전체 삭제")}
                       onClick={() => updateRecent([])}
                     >
-                      전체 삭제
+                      {tr("전체 삭제")}
                     </button>
                   </div>
                   {recent.map((term) => (
@@ -384,7 +392,7 @@ function SearchDialog({
                         <span>{term}</span>
                       </button>
                       <button
-                        aria-label={term + " 삭제"}
+                        aria-label={term + " " + tr("삭제")}
                         onClick={() =>
                           updateRecent(recent.filter((q) => q !== term))
                         }
@@ -398,27 +406,27 @@ function SearchDialog({
               <section>
                 <div className={css.row}>
                   <h3>
-                    저장한 장소 <b>{saved.length}</b>
+                    {tr("저장한 장소")} <b>{saved.length}</b>
                   </h3>
                   {!!saved.length && (
                     <button
                       aria-label={
-                        "저장한 장소 " + saved.length + "곳 목록 보기"
+                        t("저장한 장소 " + saved.length + "곳 목록 보기", "Открыть список · " + placeCount(saved.length))
                       }
                       onClick={() => {
                         remember();
                         onFilter(query);
                       }}
                     >
-                      목록 보기 <Icon name="right" size={14} />
+                      {tr("목록 보기")} <Icon name="right" size={14} />
                     </button>
                   )}
                 </div>
                 {!saved.length && (
                   <p className={css.hint}>
                     {query
-                      ? "저장한 장소에 없어요. 네이버 검색으로 찾아보세요."
-                      : "첫 장소를 검색해 우리 지도에 담아 보세요."}
+                      ? tr("저장한 장소에 없어요. 네이버 검색으로 찾아보세요.")
+                      : tr("첫 장소를 검색해 우리 지도에 담아 보세요.")}
                   </p>
                 )}
                 {saved.slice(0, 5).map((p) => {
@@ -440,7 +448,7 @@ function SearchDialog({
                       <span>
                         <strong>{p.name}</strong>
                         <small>
-                          {[owner?.nickname, p.category, p.menu, p.address]
+                          {[owner?.nickname, tr(p.category), p.menu, p.address]
                             .filter(Boolean)
                             .join(" · ")}
                         </small>
@@ -451,15 +459,14 @@ function SearchDialog({
                 })}
               </section>
               <p className={css.hint}>
-                이름, 메뉴, 지역으로 찾아보세요. 네이버 검색을 누르면 입력한
-                검색어만 네이버에 전달돼요.
+                {tr("이름, 메뉴, 지역으로 찾아보세요. 네이버 검색을 누르면 입력한 검색어만 네이버에 전달돼요.")}
               </p>
             </>
           ) : (
             <>
               <div className={css.row}>
                 <button onClick={() => setNaver(false)}>
-                  <Icon name="left" size={15} /> 저장한 장소 {saved.length}곳
+                  <Icon name="left" size={15} /> {t("저장한 장소 " + saved.length + "곳", "Наши места · " + saved.length)}
                 </button>
                 {web}
               </div>
@@ -473,12 +480,12 @@ function SearchDialog({
               />
               {status === "failure" && (
                 <button className="primary wide" onClick={search}>
-                  다시 검색
+                  {tr("다시 검색")}
                 </button>
               )}
               {!results.length && status !== "loading" && (
                 <button className="secondary wide" onClick={() => onPin()}>
-                  <Icon name="date" size={18} /> 지도에서 직접 등록
+                  <Icon name="date" size={18} /> {tr("지도에서 직접 등록")}
                 </button>
               )}
             </>

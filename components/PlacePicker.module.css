@@ -114,6 +114,10 @@
   gap: 6px;
   flex-wrap: wrap;
 }
+.text:lang(ru) :is(strong, small) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 
 .mapTo button,
 .picks button,
