@@ -61,7 +61,7 @@ function loadSDK(key: string): Promise<SDK> {
   if (win.naver?.maps?.Map) return Promise.resolve(win.naver.maps);
   if (loading) return loading;
   loading = new Promise<SDK>((resolve, reject) => {
-    const script = document.createElement("script");
+    let script: HTMLScriptElement;
     const done = () => {
       window.clearTimeout(timer);
       delete win.saitnalMapReady;
@@ -76,19 +76,33 @@ function loadSDK(key: string): Promise<SDK> {
     };
     const timer = window.setTimeout(fail, 12000);
     failures.add(fail);
-    win.saitnalMapReady = () => {
-      const sdk = win.naver?.maps;
-      if (!sdk?.Map) return fail();
-      done();
-      resolve(sdk);
-    };
-    script.async = true;
-    script.onerror = fail;
-    script.src =
-      "https://oapi.map.naver.com/openapi/v3/maps.js?ncpKeyId=" +
-      encodeURIComponent(key) +
-      "&callback=saitnalMapReady";
-    document.head.appendChild(script);
+    // Share one retry and the original deadline across all mounted maps.
+    // Auth failures and timeouts go straight to fail without retrying.
+    function request(retry: boolean) {
+      const incomplete = () => {
+        // The loader itself owns one failure listener.
+        if (!retry || failures.size <= 1 || win.navigator?.onLine === false)
+          return fail();
+        script.onerror = null;
+        script.remove();
+        request(false);
+      };
+      win.saitnalMapReady = () => {
+        const sdk = win.naver?.maps;
+        if (!sdk?.Map) return incomplete();
+        done();
+        resolve(sdk);
+      };
+      script = document.createElement("script");
+      script.async = true;
+      script.onerror = incomplete;
+      script.src =
+        "https://oapi.map.naver.com/openapi/v3/maps.js?ncpKeyId=" +
+        encodeURIComponent(key) +
+        "&callback=saitnalMapReady";
+      document.head.appendChild(script);
+    }
+    request(true);
   });
   return loading;
 }

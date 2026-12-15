@@ -159,6 +159,11 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
     new URL(scripts[0].src).searchParams.get("ncpKeyId"),
     "local-test",
   );
+  scripts[0].onerror();
+  assert.equal(scripts.length, 2, "두 지도가 하나의 재시도를 공유한다");
+  assert.equal(scripts[0].onerror, null);
+  assert.equal(scripts[1].src, scripts[0].src);
+  assert.deepEqual(events, []);
   win.naver = { maps: sdk };
   win.saitnalMapReady();
   await Promise.resolve();
@@ -195,7 +200,7 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
   assert.equal(win.navermap_authFailure, previous);
 });
 
-test("SDK 로딩 실패 후 재시도할 수 있고 화면을 떠난 뒤엔 실패나 준비를 알리지 않는다", async (t) => {
+test("SDK 자동 재시도는 한 번뿐이며 인증 실패와 화면 이탈 시에는 중단한다", async (t) => {
   const scripts = [],
     events = [];
   const win = (globalThis.window = { setTimeout, clearTimeout });
@@ -234,16 +239,28 @@ test("SDK 로딩 실패 후 재시도할 수 있고 화면을 떠난 뒤엔 실�
     );
   const first = start();
   scripts[0].onerror();
+  assert.equal(scripts.length, 2);
+  assert.deepEqual(events, []);
+  scripts[1].onerror();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(scripts[0].removed, true);
+  assert.equal(scripts[1].removed, true);
   assert.deepEqual(events, ["loading"]);
   assert.equal(win.saitnalMapReady, undefined);
   first.stop();
   const next = start();
-  assert.equal(scripts.length, 2);
+  assert.equal(scripts.length, 3);
   next.stop();
-  scripts[1].onerror();
+  scripts[2].onerror();
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(events, ["loading"]);
+  assert.equal(scripts.length, 3);
+  assert.equal(win.navermap_authFailure, undefined);
+  const denied = start();
+  win.navermap_authFailure();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(scripts.length, 4);
+  assert.deepEqual(events, ["loading", "auth"]);
+  denied.stop();
   assert.equal(win.navermap_authFailure, undefined);
 });
