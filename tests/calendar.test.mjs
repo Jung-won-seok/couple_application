@@ -15,21 +15,28 @@ import { webUrl } from "../lib/model.ts";
 test("한국 자정과 사귄 첫날", () => {
   assert.equal(koreaDay(new Date("2026-12-13T14:59:59Z")), "2026-12-13");
   assert.equal(koreaDay(new Date("2026-12-13T15:00:00Z")), "2026-12-14");
-  assert.equal(distance("2026-11-23", "2026-11-23") + 1, 1);
-  assert.equal(distance("2026-11-23", "2026-12-13") + 1, 21);
+  const start = "2026-11-22";
+  assert.equal(distance(start, koreaDay(new Date("2026-11-21T15:00:00Z"))) + 1, 1);
+  assert.equal(distance(start, "2026-11-23") + 1, 2);
+  assert.equal(distance(start, "2026-12-13") + 1, 22);
+  assert.equal(distance(start, "2026-12-15") + 1, 24);
   assert.equal(countdown("2026-12-13", "2026-12-13"), "D-day");
   assert.equal(countdown("2026-12-15", "2026-12-13"), "D-2");
 });
 test("100일과 200일은 첫날을 포함하고 주년은 같은 월일", () => {
-  const start = "2026-11-23",
-    list = milestones(start, start, "2027-11-23");
+  const start = "2026-11-22",
+    list = milestones(start, start, "2027-11-22");
   assert.deepEqual(
     list.map((x) => x.title),
     ["100일", "200일", "300일", "1주년"],
   );
   assert.equal(list[0].day, plusDays(start, 99));
   assert.equal(list[1].day, plusDays(start, 199));
-  assert.equal(list.at(-1).day, "2027-11-23");
+  assert.deepEqual(list.map((x) => x.day), [
+    "2027-03-01", "2027-06-09", "2027-09-17", "2027-11-22",
+  ]);
+  assert.equal(countdown(list[0].day, "2026-12-15"), "D-76");
+  assert.equal(countdown(list[0].day, "2027-03-01"), "D-day");
   assert.equal(yearly("2024-02-29", 2025), "2025-02-28");
   assert.equal(yearly("2024-02-29", 2028), "2028-02-29");
 });
@@ -53,7 +60,7 @@ test("버킷을 일정으로 전환하면 동일 ID가 달력에 나타나고 �
     start_day: null,
     end_day: null,
   };
-  const args = ["2026-11-23", "2027-01-01", "2027-01-31"];
+  const args = ["2026-11-22", "2027-01-01", "2027-01-31"];
   assert.equal(agenda([p], ...args).filter((x) => x.plan).length, 0);
   const scheduled = { ...p, start_day: "2026-12-31", end_day: "2027-01-02" };
   const [entry] = agenda([scheduled], ...args);

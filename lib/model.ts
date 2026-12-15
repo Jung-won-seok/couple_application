@@ -38,6 +38,7 @@ export type Couple = {
   revision: number;
   media_revision: number;
   places_revision?: number;
+  links_revision?: number;
   start_day: string;
   cover_path: string | null;
 };
@@ -65,6 +66,13 @@ export type Media = {
   fourcut: boolean;
   caption: string;
   created_at: string;
+};
+export type RecentAlbum = {
+  planId: string | null;
+  coverId: string;
+  coverIds?: string[];
+  photos: number;
+  videos: number;
 };
 export type Moment = {
   id: string;
@@ -136,14 +144,30 @@ export type PlaceReview = PlaceRecord & {
   body: string;
   menu: string;
 };
+type PlaceLink = {
+  id: string;
+  couple_id: string;
+  place_id: string;
+  created_at: string;
+};
+export type PlaceMedia = PlaceLink & { media_id: string; is_cover: boolean };
+export type PlacePlanLink = PlaceLink & { plan_id: string };
+export type MediaIndexEntry = Pick<
+  Media,
+  "id" | "plan_id" | "mime" | "thumbnail_path"
+>;
 export type Space = {
   places: Place[];
+  placeMedia: PlaceMedia[];
+  placePlanLinks: PlacePlanLink[];
+  linkedPlans: Map<string, Set<string>>;
   placeReviews: PlaceReview[];
   couple: Couple;
   mediaLoaded: boolean;
   members: Member[];
   plans: Plan[];
   media: Media[];
+  mediaIndex: MediaIndexEntry[];
   moments: Moment[];
   wishes: Wish[];
   songs: Song[];

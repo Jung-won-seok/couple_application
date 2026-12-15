@@ -14,7 +14,12 @@ export type Panel =
       presetTime?: string;
     }
   | { type: "detail"; id: string }
-  | { type: "upload"; plan?: Plan; onSaved?: () => void }
+  | {
+      type: "upload";
+      plan?: Plan;
+      place?: Place;
+      onSaved?: (planId: string | null) => void;
+    }
   | { type: "media"; media: Media; ids?: string[]; returnPlanId?: string }
   | { type: "settings" };
 export type Room = {
@@ -23,7 +28,7 @@ export type Room = {
   today: string;
   refresh: () => Promise<void>;
   open: (p: Panel | null) => void;
-  go: (t: Tab, day?: string) => void;
+  go: (t: Tab, options?: { day?: string; albumPlanId?: string | null }) => void;
   notify: (text: string) => void;
 };
 export const RoomContext = createContext<Room | null>(null);

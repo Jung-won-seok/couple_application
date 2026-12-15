@@ -37,8 +37,8 @@ export function mediaType(file: File) {
   return { mime, extension };
 }
 
-export function fileKey(file: File) {
-  return JSON.stringify([file.name, file.size, file.lastModified, file.type]);
+export function fileKey(file: File, mime = file.type) {
+  return JSON.stringify([file.name, file.size, file.lastModified, mime]);
 }
 
 export type Preview = {
@@ -54,6 +54,41 @@ export type UploadItem = {
   mime: string;
   path: string;
 };
+
+export type ExcludedFile = { name: string; reason: string };
+
+export function selectUploads(
+  files: readonly File[],
+  selected: readonly UploadItem[],
+  cid: string,
+  uid: string,
+  destination: "album" | "place" = "album",
+) {
+  const seen = new Set(selected.map((item) => fileKey(item.file, item.mime)));
+  const accepted: UploadItem[] = [];
+  const excluded: ExcludedFile[] = [];
+  for (const file of files) {
+    try {
+      const { mime, extension } = mediaType(file);
+      // A browser's accept filter can be overridden by the file picker.
+      if (destination === "place" && !mime.startsWith("image/"))
+        throw new Error("장소에는 사진만 추가할 수 있어요.");
+      const key = fileKey(file, mime);
+      if (seen.has(key)) throw new Error("이미 선택한 파일이에요.");
+      const id = crypto.randomUUID();
+      const path = [cid, uid, id + "." + extension].join("/");
+      accepted.push({ file, mime, id, path });
+      seen.add(key);
+    } catch (error) {
+      excluded.push({
+        name: file.name,
+        reason:
+          error instanceof Error ? error.message : "파일을 확인해 주세요.",
+      });
+    }
+  }
+  return { accepted, excluded };
+}
 
 type UploadDetails = {
   day: string;

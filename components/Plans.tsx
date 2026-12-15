@@ -1,5 +1,6 @@
 "use client";
 import { MediaTile } from "./MediaTile";
+import { belongsToPlan } from "../lib/album";
 import { useRef, useState, type FormEvent } from "react";
 import {
   categories,
@@ -586,7 +587,12 @@ export function PlanDetail({ id }: { id: string }) {
       </Dialog>
     );
   const plan = p;
-  const media = space.media.filter((x) => x.plan_id === id),
+  const placeIds = new Set(space.placePlanLinks.filter((link) => link.plan_id === id).map((link) => link.place_id));
+  const routeIds = new Set(p.stops.map((stop) => stop.place_id));
+  const linkedPlaces = space.places.filter(
+    (place) => placeIds.has(place.id) && !routeIds.has(place.id),
+  );
+  const media = space.media.filter((x) => belongsToPlan(x, id, space.linkedPlans)),
     moments = space.moments.filter((x) => x.plan_id === id),
     mine = moments.find((x) => x.author_id === uid);
   const dirty = draft !== undefined && draft !== (mine?.body ?? "");
@@ -651,6 +657,21 @@ export function PlanDetail({ id }: { id: string }) {
           {p.annual ? " · 매년 반복" : ""}
         </p>
         {p.memo && <p className="preserve">{p.memo}</p>}
+        {linkedPlaces.length > 0 && (
+          <Section title="연결된 맛집">
+            <ul className={styles.linkedPlaces}>
+              {linkedPlaces.map((place) => (
+                <li key={place.id}>
+                  <span className="mini-pill">{place.category}</span>
+                  <div>
+                    <strong>{place.name}</strong>
+                    {place.address && <small>{place.address}</small>}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </Section>
+        )}
         {p.stops.length > 0 && (
           <ol className="route">
             {p.stops.map((s, i) => (
@@ -658,6 +679,9 @@ export function PlanDetail({ id }: { id: string }) {
                 <b>{i + 1}</b>
                 <div>
                   <strong>{s.name}</strong>
+                  {s.place_id && placeIds.has(s.place_id) && (
+                    <small>연결된 맛집</small>
+                  )}
                   <small>
                     {[s.day ? pretty(s.day) : "", s.time]
                       .filter(Boolean)

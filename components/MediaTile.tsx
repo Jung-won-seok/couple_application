@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { durationText } from "../lib/album";
+import { durationText, previewPath } from "../lib/album";
 import type { Media } from "../lib/model";
 import { Icon } from "./ui";
 import { useSignedUrl } from "./useSignedUrl";
@@ -28,10 +28,7 @@ export function MediaTile({
   const [broken, setBroken] = useState("");
   const [loaded, setLoaded] = useState(false);
   const video = item.mime.startsWith("video/");
-  // Never mount a player in a list. Old photos can still be seen until their
-  // uploader has generated a small preview. Older clips get a play tile.
-  const path =
-    item.thumbnail_path || (video || item.file_size ? null : item.path);
+  const path = previewPath(item);
   const { url, failed, retry } = useSignedUrl(visible ? path : null);
   const timer = useRef<number | undefined>(undefined);
   const pressed = useRef(false);

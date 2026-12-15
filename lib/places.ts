@@ -60,6 +60,20 @@ export const emptyFilters: Filters = {
   author: "",
   region: "",
 };
+// Counts describe the pair's complete saved list, including places without a
+// pin. The result count can differ while a local text search is active.
+export function savedPlaceCounts(places: readonly Pick<Place, "category">[]) {
+  const counts = new Map<Filters["category"], number>([["전체", places.length]]);
+  for (const { category } of places)
+    counts.set(category, (counts.get(category) ?? 0) + 1);
+  return counts;
+}
+export function selectPlaceCategory(
+  filters: Filters,
+  category: Filters["category"],
+) {
+  return category === "전체" ? emptyFilters : { ...filters, category };
+}
 // Region labels come only from the address people entered. No reverse geocoding.
 export function placeRegion(p: Pick<Place, "address">) {
   const first = p.address.trim().split(/\s+/)[0];
@@ -148,7 +162,7 @@ export function filterPlaces(places: Place[], query: string, filters: Filters) {
           : filters.visit === "다녀왔어요"
             ? !!p.visited_on
             : p.revisit)) &&
-      matchPlace(p, query),
+      (!query || matchPlace(p, query)),
   );
 }
 export function located(p: {

@@ -337,6 +337,8 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
   assert.equal(one.current.draggable, true);
   assert.equal(one.current.disableKineticPan, false);
   assert.equal(one.current.overlayZoomEffect, "all");
+  assert.equal(one.current.tileTransition, false, "축소 후 마커 병합 시 이전 타일의 배율을 남기지 않는다");
+  assert.equal(two.current.tileTransition, false);
   assert.equal(two.current.disableKineticPan, true);
   assert.equal(two.current.draggable, false);
   assert.equal(two.current.pinchZoom, false);

@@ -49,7 +49,6 @@ type Props = MapView & {
   locate?: boolean;
   locked?: boolean;
   onLongPress?: (point: MapPoint) => void;
-  onVisibleIds?: (ids: string[]) => void;
   onLocation?: (point: MapPoint) => void;
   marker?: "temporary" | "search";
   originalPoint?: MapPoint;
@@ -188,7 +187,7 @@ export function PlaceMap(props: Props) {
   const movingNow = useRef(false);
   const hold = useRef<(() => void) | null>(null);
   const didHold = useRef(false);
-  const visibleIds = useRef<string[] | null>(null);
+  const release = useRef<AbortController | null>(null);
   const request = useRef(0);
   const [draft, preview] = useState<MapView | null>(null);
   const view = draft ?? { center, zoom };
@@ -269,6 +268,27 @@ export function PlaceMap(props: Props) {
         : api.current?.unproject({ x, y });
       if (!point || !validPoint(point)) return;
       didHold.current = true;
+      // Recentering can put a different marker or a sheet button under the
+      // finger. Ignore the compatibility click from this hold only. A fresh
+      // pointerdown always starts a new gesture, even outside the map.
+      const controller = new AbortController();
+      release.current = controller;
+      const options = { capture: true, signal: controller.signal };
+      window.addEventListener("pointerdown", () => controller.abort(), options);
+      window.addEventListener(
+        "click",
+        (click) => {
+          controller.abort();
+          if (
+            click.detail === 0 ||
+            Math.hypot(click.clientX - clientX, click.clientY - clientY) > 24
+          )
+            return;
+          click.preventDefault();
+          click.stopImmediatePropagation();
+        },
+        options,
+      );
       showGroup([]);
       p.onLongPress(point);
       navigator.vibrate?.(10);
@@ -313,6 +333,7 @@ export function PlaceMap(props: Props) {
       window.removeEventListener("pageshow", resume);
       window.removeEventListener("pagehide", clearPosition);
       cancelHold();
+      release.current?.abort();
       request.current++;
     };
   }, []);
@@ -455,22 +476,6 @@ export function PlaceMap(props: Props) {
     view.center.lng,
     view.zoom,
   ]);
-
-  useEffect(() => {
-    if (!ready || moving || draft || !latest.current.onVisibleIds) return;
-    const ids = pins
-      .flatMap((group) => (group.buffered ? [] : group.items.map((p) => p.id)))
-      .sort();
-    const previous = visibleIds.current;
-    if (
-      previous &&
-      previous.length === ids.length &&
-      previous.every((id, i) => id === ids[i])
-    )
-      return;
-    visibleIds.current = ids;
-    latest.current.onVisibleIds(ids);
-  }, [pins, ready, moving, draft]);
 
   const focused = selectedId
     ? places.find((p) => p.id === selectedId)
@@ -699,7 +704,9 @@ export function PlaceMap(props: Props) {
                 pixel={{ x, y }}
                 kind="place"
                 order={selected ? 3 : 1}
-                choose={openPin}
+                choose={() => {
+                  if (!didHold.current) openPin();
+                }}
               >
                 <button
                   type="button"

@@ -11,6 +11,8 @@ import {
   visitGroups,
   placeRegion,
   sortPlaces,
+  savedPlaceCounts,
+  selectPlaceCategory,
   placeSorts,
   distanceMetres,
   type PlaceSort,
@@ -19,6 +21,8 @@ import {
   type Viewport,
 } from "../lib/places";
 import { archivedPlaces, restorePlace } from "../lib/placeActions";
+import { photosForPlace, plansForPlace } from "../lib/placeLinks";
+import { useSignedUrl } from "./useSignedUrl";
 import { message } from "../lib/db";
 import { naverSearch } from "../lib/naver";
 import { useRoom } from "./room";
@@ -77,11 +81,13 @@ const methods = [
 ] as const;
 
 function FilterDialog({
+  list,
   value,
   query,
   apply,
   close,
 }: {
+  list: boolean;
   value: Filters;
   query: string;
   apply: (v: Filters) => void;
@@ -130,17 +136,27 @@ function FilterDialog({
             m.nickname,
           ]),
         ])}
-        {options(
-          "카테고리",
-          "category",
-          (["전체", ...placeCategories] as const).map((v) => [v, v]),
-        )}
+        {!list &&
+          options(
+            "카테고리",
+            "category",
+            (["전체", ...placeCategories] as const).map((v) => [v, v]),
+          )}
         {options("지역", "region", [
           ["", "전체"],
           ...regions.map((r): [string, string] => [r, r]),
         ])}
         <div className={css.apply}>
-          <button className="secondary" onClick={() => set(emptyFilters)}>
+          <button
+            className="secondary"
+            onClick={() =>
+              set(
+                list
+                  ? { ...emptyFilters, category: value.category }
+                  : emptyFilters,
+              )
+            }
+          >
             초기화
           </button>
           <button className="primary" onClick={() => apply(f)}>
@@ -258,63 +274,117 @@ function Undo({ place, dismiss }: { place: Place; dismiss: () => void }) {
   );
 }
 
+function PlaceThumbnail({
+  path,
+  category,
+  count,
+}: {
+  path: string | null;
+  category: Place["category"];
+  count: number;
+}) {
+  const root = useRef<HTMLSpanElement>(null);
+  const [visible, setVisible] = useState(false);
+  const [broken, setBroken] = useState("");
+  const { url } = useSignedUrl(visible ? path : null);
+  useEffect(() => {
+    const el = root.current;
+    if (!el || !path) return;
+    if (!("IntersectionObserver" in window)) {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => setVisible(entry.isIntersecting),
+      { rootMargin: "180px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [path]);
+  return (
+    <span ref={root} className={css.cover} data-category={category}>
+      <SymbolIcon name={category} size={30} />
+      {url && url !== broken && (
+        <img
+          src={url}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onError={() => setBroken(url)}
+        />
+      )}
+      {count > 0 && (
+        <span className={css.count}>
+          <Icon name="album" size={12} />
+          <span className="sr-only">사진 </span>
+          {count}
+          <span className="sr-only">장</span>
+        </span>
+      )}
+    </span>
+  );
+}
+
 function Card({
   place,
-  rating,
   here,
   show,
   locate,
 }: {
   place: Place;
-  rating?: string;
   here?: Point;
   show: () => void;
   locate: () => void;
 }) {
-  const m = useRoom().space.members.find((m) => m.user_id === place.author_id);
+  const { space } = useRoom();
+  const member = space.members.find((m) => m.user_id === place.author_id);
   const distance = distanceMetres(place, here);
+  const photos = photosForPlace(space, place.id);
+  const dates = plansForPlace(space, place.id);
   return (
     <article className={css.card}>
       <button className={css.main} onClick={show}>
-        <span className={m?.slot === 1 ? css.dog : css.bunny}>
-          <Face dog={m?.slot === 1} />
-        </span>
+        <PlaceThumbnail
+          path={photos[0]?.thumbnail_path ?? null}
+          count={photos.length}
+          category={place.category}
+        />
         <span className={css.info}>
-          <small>
-            <SymbolIcon name={place.category} size={15} />
-            {place.category} · {m?.nickname} 저장
+          <small className={css.category}>
+            {place.category}
+            {Number.isFinite(distance) &&
+              " · " +
+                (distance < 1000
+                  ? Math.round(distance) + "m"
+                  : (distance / 1000).toFixed(1) + "km")}
           </small>
           <strong>{place.name}</strong>
           <small>
             {place.address ||
               (located(place) ? "지도에 핀 표시됨" : "위치 미지정")}
           </small>
-          {place.menu && <small className={css.menu}>{place.menu}</small>}
-        </span>
-        <span className={css.rating}>
-          {rating ? "★ " + rating : "후기 없음"}
-          {Number.isFinite(distance) && (
-            <small>
-              {distance < 1000
-                ? Math.round(distance) + "m"
-                : (distance / 1000).toFixed(1) + "km"}
+          {dates.length > 0 && (
+            <small className={css.plan}>
+              <Icon name="calendar" size={13} />
+              <span>{dates[0].title}</span>
+              {dates.length > 1 && <b>+{dates.length - 1}</b>}
             </small>
           )}
         </span>
-      </button>
-      <div className={css.cardBase}>
-        <span data-visited={!!place.visited_on}>
-          {place.revisit
-            ? "★ 또 가고 싶어요"
-            : place.visited_on
-              ? "✓ 다녀왔어요"
-              : "가고 싶어요"}
+        <span className={member?.slot === 1 ? css.dog : css.bunny}>
+          <Face dog={member?.slot === 1} />
+          <span className="sr-only">{member?.nickname} 저장</span>
         </span>
-        <button onClick={locate}>
-          <Icon name="date" size={16} />
-          {located(place) ? "지도에서 보기" : "위치 지정"}
-        </button>
-      </div>
+      </button>
+      <button
+        className={css.locate}
+        onClick={locate}
+        aria-label={
+          place.name + (located(place) ? " 지도에서 보기" : " 위치 지정")
+        }
+      >
+        <SymbolIcon name={located(place) ? "map" : "pin"} size={18} />
+      </button>
     </article>
   );
 }
@@ -330,7 +400,7 @@ type Screen =
   | { type: "add" | "search" | "archive" | "filter" }
   | null;
 
-export function Places({ leave }: { leave: () => void }) {
+export function Places({ active }: { active: boolean }) {
   const { space, uid, notify } = useRoom();
   const [view, setView] = useState<Viewport>(() => fitPlaces(space.places));
   const [list, toggle] = useState(false);
@@ -344,19 +414,25 @@ export function Places({ leave }: { leave: () => void }) {
   const [height, sheet] = useState(0);
   const [ready, mapReady] = useState(false);
   const [settled, setSettled] = useState(false);
-  const [regionIds, scope] = useState<Set<string>>();
-  const visible = useRef<string[]>([]);
   const [order, sort] = useState<PlaceSort>("최근 저장순");
   const [here, setHere] = useState<Point>();
   const [locating, busy] = useState(false);
   const [locationError, warn] = useState("");
   const positionRequest = useRef(0);
   const scroll = useRef<HTMLDivElement>(null);
+  const selectedCategory = useRef<HTMLButtonElement>(null);
   const current =
     screen && "id" in screen
       ? space.places.find((p) => p.id === screen.id)
       : undefined;
   const dismiss = useCallback(() => undo(undefined), []);
+  useEffect(() => {
+    if (active && list)
+      selectedCategory.current?.scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+      });
+  }, [active, list, filters.category]);
   useEffect(() => {
     if (screen && "id" in screen && !current) {
       setScreen(null);
@@ -382,15 +458,12 @@ export function Places({ leave }: { leave: () => void }) {
       document.removeEventListener("visibilitychange", clear);
     };
   }, []);
-  const matches = useMemo(
+  const counts = useMemo(() => savedPlaceCounts(space.places), [space.places]);
+  const items = useMemo(
     () => filterPlaces(space.places, query, filters),
     [space.places, query, filters],
   );
-  const items = useMemo(
-    () => (regionIds ? matches.filter((p) => regionIds.has(p.id)) : matches),
-    [matches, regionIds],
-  );
-  const pins = useMemo(() => matches.filter(located), [matches]);
+  const pins = useMemo(() => items.filter(located), [items]);
   const ratings = useMemo(
     () => ratingsFor(space.placeReviews),
     [space.placeReviews],
@@ -400,13 +473,17 @@ export function Places({ leave }: { leave: () => void }) {
     [items, order, ratings, here],
   );
   const tags = [
-    filters.category === "전체" ? "" : filters.category,
+    list || filters.category === "전체" ? "" : filters.category,
     filters.visit === "전체" ? "" : filters.visit,
     space.members.find((m) => m.user_id === filters.author)?.nickname,
     filters.region,
-    regionIds && "이 지역",
   ].filter(Boolean);
-  const filtered = !!(query || tags.length);
+  const resultLabel =
+    query || tags.length
+      ? "검색 결과"
+      : filters.category === "전체"
+        ? "저장한 곳"
+        : filters.category;
   function detail(p: Place) {
     stage(undefined);
     setScreen({ type: "detail", id: p.id });
@@ -417,9 +494,10 @@ export function Places({ leave }: { leave: () => void }) {
   function apply(f: Filters, q = query) {
     setFilters(f);
     search(q);
-    scope(undefined);
-    const results = filterPlaces(space.places, q, f);
-    if (results.some(located)) setView(fitPlaces(results));
+    if (!list) {
+      const results = filterPlaces(space.places, q, f);
+      if (results.some(located)) setView(fitPlaces(results));
+    }
     if (scroll.current) scroll.current.scrollTop = 0;
   }
   function focus(p: Place, confirmation?: string) {
@@ -427,7 +505,6 @@ export function Places({ leave }: { leave: () => void }) {
       search("");
       setFilters(emptyFilters);
     }
-    if (!regionIds?.has(p.id)) scope(undefined);
     if (located(p)) {
       toggle(false);
       setView({
@@ -454,7 +531,8 @@ export function Places({ leave }: { leave: () => void }) {
     );
   }
   function createPin(point?: Point) {
-    if (!point && temporary) setView({ center: temporary.point, zoom: view.zoom });
+    if (!point && temporary)
+      setView({ center: temporary.point, zoom: view.zoom });
     setScreen({ type: "edit", mode: "pin", point });
     stage(undefined);
   }
@@ -508,9 +586,11 @@ export function Places({ leave }: { leave: () => void }) {
         </span>
       </div>
       <strong>
-        {space.places.length
-          ? "조건에 맞는 장소가 없어요"
-          : "우리 함께 가고 싶은 곳을 모아볼까?"}
+        {!space.places.length
+          ? "우리 함께 가고 싶은 곳을 모아볼까?"
+          : !counts.get(filters.category)
+            ? "아직 " + filters.category + "에 저장한 곳이 없어요"
+            : "조건에 맞는 장소가 없어요"}
       </strong>
       {space.places.length ? (
         <button className="link" onClick={reset}>
@@ -530,24 +610,58 @@ export function Places({ leave }: { leave: () => void }) {
   );
   const showUI = !temporary && screen?.type !== "detail";
   return (
-    <div className={css.page} data-full={full} data-list={list}>
+    <div
+      className={css.page}
+      hidden={!active}
+      data-full={full}
+      data-list={list}
+    >
       {!full && !temporary && (
         <>
-          <div className={css.head}>
+          <div className={css.bar}>
+            {list ? (
+              <label className={css.search}>
+                <SymbolIcon name="search" />
+                <input
+                  type="search"
+                  aria-label="저장한 장소 검색"
+                  placeholder="장소명, 지역, 메뉴 검색"
+                  enterKeyHint="search"
+                  value={query}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing)
+                      e.currentTarget.blur();
+                  }}
+                  onChange={(e) => {
+                    search(e.target.value);
+                    if (scroll.current) scroll.current.scrollTop = 0;
+                  }}
+                />
+              </label>
+            ) : (
+              <button
+                className={css.search}
+                onClick={openSearch}
+                aria-label="맛집, 카페 또는 지역 검색"
+              >
+                <SymbolIcon name="search" />
+                <span>{query || "맛집, 카페 검색"}</span>
+              </button>
+            )}
+            <button
+              className={css.filter}
+              aria-pressed={!!tags.length}
+              onClick={() => setScreen({ type: "filter" })}
+            >
+              <Icon name="settings" size={17} />
+              필터{tags.length || ""}
+            </button>
             <button
               className="icon-btn"
-              onClick={leave}
-              aria-label="데이트로 돌아가기"
-            >
-              <Icon name="left" size={22} />
-            </button>
-            <h1>맛집 지도</h1>
-            <button
-              className={css.archive}
               onClick={() => setScreen({ type: "archive" })}
+              aria-label="내가 삭제한 장소"
             >
-              <Icon name="trash" size={16} />
-              내가 삭제한 장소
+              <Icon name="trash" size={18} />
             </button>
             {!list && (
               <button
@@ -559,27 +673,29 @@ export function Places({ leave }: { leave: () => void }) {
               </button>
             )}
           </div>
-          <div className={css.bar}>
-            <button
-              className={css.search}
-              onClick={openSearch}
-              aria-label="맛집, 카페 또는 지역 검색"
+          {list && (
+            <div
+              className={css.categories}
+              role="group"
+              aria-label="장소 카테고리"
             >
-              <SymbolIcon name="search" />
-              <span>{query || "맛집, 카페 또는 지역 검색"}</span>
-            </button>
-            <button
-              className={css.filter}
-              aria-pressed={!!tags.length}
-              onClick={() => setScreen({ type: "filter" })}
-            >
-              <Icon name="settings" size={17} />
-              필터{tags.length || ""}
-            </button>
-          </div>
-          {filtered && (
+              {(["전체", ...placeCategories] as const).map((category) => (
+                <button
+                  key={category}
+                  ref={filters.category === category ? selectedCategory : null}
+                  aria-pressed={filters.category === category}
+                  onClick={() => apply(selectPlaceCategory(filters, category))}
+                >
+                  {category} <span>{counts.get(category) ?? 0}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {(tags.length > 0 || (!list && query)) && (
             <div className={css.tags}>
-              <span>{[query, ...tags].filter(Boolean).join(" · ")}</span>
+              <span>
+                {[!list && query, ...tags].filter(Boolean).join(" · ")}
+              </span>
               <button onClick={reset}>
                 초기화 <Icon name="close" size={14} />
               </button>
@@ -590,14 +706,11 @@ export function Places({ leave }: { leave: () => void }) {
       <div className={css.canvas} hidden={list}>
         <PlaceMap
           {...view}
-          active={!list && (!screen || screen.type === "detail")}
+          active={active && !list && (!screen || screen.type === "detail")}
           onView={(center, zoom) => setView({ center, zoom })}
           onLocation={setHere}
           onReady={mapReady}
           onSettledChange={setSettled}
-          onVisibleIds={(ids) => {
-            visible.current = ids;
-          }}
           places={pins}
           selectedId={current?.id}
           onSelect={detail}
@@ -619,7 +732,6 @@ export function Places({ leave }: { leave: () => void }) {
                   <button
                     key={city}
                     onClick={() => {
-                      scope(undefined);
                       setView({ center, zoom: 13 });
                     }}
                   >
@@ -646,20 +758,6 @@ export function Places({ leave }: { leave: () => void }) {
                 <Icon name="close" />
               </button>
             )}
-            {ready && pins.length > 0 && (
-              <button
-                className={css.local}
-                disabled={!settled}
-                onClick={() => {
-                  scope(new Set(visible.current));
-                  toggle(true);
-                  expand(false);
-                  if (scroll.current) scroll.current.scrollTop = 0;
-                }}
-              >
-                <SymbolIcon name="list" size={17} />이 지역 보기
-              </button>
-            )}
             <button className={css.add} onClick={add} aria-label="장소 추가">
               <Icon name="plus" size={22} />
               장소 추가
@@ -674,11 +772,19 @@ export function Places({ leave }: { leave: () => void }) {
             <button onClick={cancelPin}>취소</button>
           </div>
           <div>
-            <button className="secondary" disabled={!settled} onClick={() => createPin()}>
+            <button
+              className="secondary"
+              disabled={!settled}
+              onClick={() => createPin()}
+            >
               위치 조정
             </button>
             <a
-              href={settled ? naverSearch(temporary.point.lat + "," + temporary.point.lng) : undefined}
+              href={
+                settled
+                  ? naverSearch(temporary.point.lat + "," + temporary.point.lng)
+                  : undefined
+              }
               aria-disabled={!settled}
               target="_blank"
               rel="noopener noreferrer"
@@ -686,7 +792,11 @@ export function Places({ leave }: { leave: () => void }) {
               네이버지도에서 열기
             </a>
           </div>
-          <button className="primary" disabled={!settled} onClick={() => createPin(temporary.point)}>
+          <button
+            className="primary"
+            disabled={!settled}
+            onClick={() => createPin(temporary.point)}
+          >
             이 위치에 장소 저장
           </button>
         </section>
@@ -718,7 +828,7 @@ export function Places({ leave }: { leave: () => void }) {
             </label>
           ) : (
             <button className={css.total} onClick={() => toggle(true)}>
-              {filtered ? "검색 결과" : "저장한 곳"} <b>{items.length}</b>
+              {resultLabel} <b>{items.length}</b>
               <Icon name="right" size={16} />
             </button>
           )}
@@ -742,7 +852,7 @@ export function Places({ leave }: { leave: () => void }) {
         )}
         <div className={css.listHead}>
           <h2>
-            {filtered ? "검색 결과" : "저장한 곳"} <b>{items.length}</b>
+            {resultLabel} <b>{items.length}</b>
           </h2>
           <button onClick={add} aria-label="장소 추가">
             <Icon name="plus" size={17} />
@@ -750,22 +860,21 @@ export function Places({ leave }: { leave: () => void }) {
           </button>
         </div>
         {list && !items.length && empty}
-        {ordered.map((p) => (
-          <Card
-            key={p.id}
-            place={p}
-            rating={ratings.get(p.id)}
-            show={() => detail(p)}
-            here={order === "가까운 순" ? here : undefined}
-            locate={() =>
-              located(p)
-                ? focus(p)
-                : setScreen({ type: "edit", original: p, mode: "move" })
-            }
-          />
-        ))}
+        {list &&
+          ordered.map((p) => (
+            <Card
+              key={p.id}
+              place={p}
+              show={() => detail(p)}
+              here={order === "가까운 순" ? here : undefined}
+              locate={() =>
+                located(p)
+                  ? focus(p)
+                  : setScreen({ type: "edit", original: p, mode: "move" })
+              }
+            />
+          ))}
       </div>
-      {!list && !full && !temporary && !matches.length && empty}
       {archived && (
         <Undo key={archived.id} place={archived} dismiss={dismiss} />
       )}
@@ -797,6 +906,7 @@ export function Places({ leave }: { leave: () => void }) {
       )}
       {screen?.type === "filter" && (
         <FilterDialog
+          list={list}
           value={filters}
           query={query}
           close={close}

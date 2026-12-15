@@ -16,20 +16,22 @@ import { Icon, Empty } from "./ui";
 import styles from "./Album.module.css";
 
 const pageSize = 36;
-export function Album() {
-  const { space, uid, open } = useRoom();
+export function Album({ planId }: { planId?: string | null }) {
+  const { space, uid, open, go } = useRoom();
+  const scoped = planId !== undefined;
+  const plan = space.plans.find((p) => p.id === planId);
   const [filter, setFilter] = useState<Filter>("전체");
   const [order, setOrder] = useState<Order>("최신순");
   const [limit, setLimit] = useState(pageSize);
   const [selection, setSelection] = useState<Set<string> | null>(null);
   const [confirm, setConfirm] = useState(false);
-  const { groups, records } = useMemo(
-    () => albumGroups(space.media, filter, order),
-    [space.media, filter, order],
+  const { groups, records, scope } = useMemo(
+    () => albumGroups(space.media, filter, order, planId, space.linkedPlans),
+    [space.media, space.linkedPlans, filter, order, planId],
   );
   const shown = useMemo(() => records.slice(0, limit), [records, limit]);
   const legacy = useLegacyPreviews(shown);
-  const movies = space.media.filter((m) => m.mime.startsWith("video/")).length;
+  const movies = scope.filter((m) => m.mime.startsWith("video/")).length;
   const accessible = records.filter((m) =>
     canRemove(m, uid, space.couple.cover_path),
   );
@@ -41,7 +43,12 @@ export function Album() {
   const upload = () =>
     open({
       type: "upload",
-      onSaved: () => {
+      plan,
+      onSaved: (savedPlanId) => {
+        if (scoped && savedPlanId !== planId) {
+          go("album", { albumPlanId: savedPlanId });
+          return;
+        }
         // Show the batch even if it belongs to an older day or another filter.
         setFilter("전체");
         setOrder("등록순");
@@ -107,15 +114,34 @@ export function Album() {
   return (
     <div className={styles.album} ref={root}>
       <div className={styles.sticky}>
+        {scoped && !selection && (
+          <div className={styles.scope}>
+            <button className="link" onClick={() => go("album")}>
+              <Icon name="left" size={15} /> 전체 앨범
+            </button>
+            {plan && (
+              <button
+                className="link"
+                onClick={() => open({ type: "detail", id: plan.id })}
+              >
+                데이트 보기 <Icon name="right" size={15} />
+              </button>
+            )}
+          </div>
+        )}
         <div className={styles.main}>
           <div className={styles.title}>
-            <h1>{heading}</h1>
+            <h1 className={scoped ? styles.scopedTitle : undefined}>
+              {scoped && !selection
+                ? (plan?.title ?? (planId ? "삭제된 데이트" : "데이트 미연결"))
+                : heading}
+            </h1>
             <p>
               {selection
                 ? "내 추억 " + accessible.length + "개"
                 : readable
                   ? "사진 " +
-                    (space.media.length - movies) +
+                    (scope.length - movies) +
                     "장 · 동영상 " +
                     movies +
                     "개"
@@ -145,8 +171,15 @@ export function Album() {
                   선택
                 </button>
               )}
-              <button className={"primary " + styles.add} onClick={upload}>
-                <Icon name="plus" size={18} /> 사진·영상 추가
+              <button
+                className={"primary " + styles.add}
+                onClick={upload}
+                aria-label="사진·영상 추가"
+              >
+                <Icon name="plus" size={18} />
+                <span>
+                  <span className={styles.addLabel}>사진·영상 </span>추가
+                </span>
               </button>
             </>
           )}
@@ -167,23 +200,30 @@ export function Album() {
         )}
       </div>
       {!selection && (
-        <div role="group" aria-label="앨범 분류" className={styles.filters}>
-          {albums.map((name) => (
-            <button
-              key={name}
-              aria-pressed={name === filter}
-              onClick={() => {
-                setFilter(name);
-                setLimit(pageSize);
-              }}
-            >
-              {name === "즐겨찾기" && <Icon name="heart" size={15} />}
-              {name}
-            </button>
-          ))}
+        <div
+          role="group"
+          aria-label="앨범 분류"
+          className={styles.filters}
+          data-scoped={scoped}
+        >
+          {albums
+            .filter((name) => !scoped || name !== "데이트별")
+            .map((name) => (
+              <button
+                key={name}
+                aria-pressed={name === filter}
+                onClick={() => {
+                  setFilter(name);
+                  setLimit(pageSize);
+                }}
+              >
+                {name === "즐겨찾기" && <Icon name="heart" size={15} />}
+                {name}
+              </button>
+            ))}
         </div>
       )}
-      {!selection && !!space.media.length && readable && (
+      {!selection && !!scope.length && readable && (
         <div className={styles.order}>
           <span>
             {filter} <b>{records.length}</b>
@@ -222,16 +262,22 @@ export function Album() {
         <Empty
           icon={filter === "즐겨찾기" ? "heart" : "album"}
           title={
-            !space.media.length
-              ? "첫 추억을 남겨 볼까요?"
-              : filter === "즐겨찾기"
-                ? "마음에 드는 추억에 하트를 눌러 보세요"
-                : filter === "인생네컷"
-                  ? "사진 정보에서 인생네컷을 선택해 보세요"
-                  : filter + "이 아직 없어요"
+            scoped && !scope.length
+              ? "이 앨범에 남은 추억이 없어요"
+              : !scope.length
+                ? "첫 추억을 남겨 볼까요?"
+                : filter === "즐겨찾기"
+                  ? "마음에 드는 추억에 하트를 눌러 보세요"
+                  : filter === "인생네컷"
+                    ? "사진 정보에서 인생네컷을 선택해 보세요"
+                    : filter + "이 아직 없어요"
           }
           action={
-            filter === "즐겨찾기" && !!space.media.length ? (
+            scoped && !scope.length ? (
+              <button className="secondary" onClick={() => go("album")}>
+                전체 앨범 보기
+              </button>
+            ) : filter === "즐겨찾기" && !!scope.length ? (
               <button className="secondary" onClick={() => setFilter("전체")}>
                 전체 보기
               </button>
@@ -245,7 +291,7 @@ export function Album() {
       )}
       {readable &&
         Array.from(groups).map(([key, list]) => {
-          if (!visible.has(list[0].id)) return null;
+          if (!list.some((item) => visible.has(item.id))) return null;
           const plan =
             filter === "데이트별"
               ? space.plans.find((p) => p.id === key)

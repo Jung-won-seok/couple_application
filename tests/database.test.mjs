@@ -354,9 +354,12 @@ test("두 계정의 접속 채널과 하루 한 번씩 재생되는 기념일", 
   assert.deepEqual(await read(), []);
 });
 
+const startDayMigration = "20261215043000_pair_start_day.sql";
+
 test("전용 계정만 공간을 초기화하고 각자 생일을 수정할 수 있다", async (t) => {
-  const { db, q, as, upgrade, setup } = await database(t);
+  const { db, q, as, migrate, upgrade, setup } = await database(t);
   await upgrade();
+  await migrate(startDayMigration);
   await assert.rejects(setup(A, A));
   await assert.rejects(setup(A, "10000000-0000-4000-8000-000000000004"));
   assert.equal((await q("select * from public.couples")).length, 0);
@@ -373,7 +376,7 @@ test("전용 계정만 공간을 초기화하고 각자 생일을 수정할 수 
     { nickname: "야나", slot: 2 },
   ]);
   assert.deepEqual(await q("select start_day::text from public.couples"), [
-    { start_day: "2026-11-23" },
+    { start_day: "2026-11-22" },
   ]);
   await q("select public.save_profile('원석',null,null,'2000-02-29',true)");
   await q("select public.save_profile('원석',null,null)");
@@ -393,6 +396,52 @@ test("전용 계정만 공간을 초기화하고 각자 생일을 수정할 수 
   await as(C);
   await assert.rejects(q("select public.save_profile('외부',null,null)"));
   await assert.rejects(q("select * from saitnal_private.pair"));
+});
+
+test("신규 시작일 설정은 기존 공간을 보존하고 승인된 공간만 별도 SQL로 수정한다", async (t) => {
+  const { db, q, as, migrate, upgrade, setup } = await database(t);
+  await upgrade();
+  const room = await setup();
+  await as(A);
+  const [plan] = await q(
+    `insert into plans(couple_id,kind,title,category,start_day,end_day,annual)
+       values ($1,'anniversary','직접 만든 기념일','여행','2026-11-23','2026-11-23',true)
+       returning *`,
+    [room],
+  );
+  const read = () => q("select start_day::text, revision from public.couples where id=$1", [room]);
+  const [before] = await read();
+  assert.equal(before.start_day, "2026-11-23");
+  await migrate(startDayMigration);
+  assert.equal(await setup(), room);
+  assert.deepEqual(await read(), [before]);
+
+  const sql = await readFile(new URL("../supabase/correct_pair_start_day.sql", import.meta.url), "utf8");
+  const correct = (target) => db.transaction(async (tx) => {
+    await tx.query("select set_config('saitnal.confirmed_couple_id',$1,true)", [target]);
+    await tx.exec(sql);
+  });
+  await as(B);
+  await assert.rejects(correct(room), /permission denied/);
+  await db.exec("reset role");
+  const [{ id: other }] = await q(
+    "insert into public.couples(start_day) values ('2026-11-23') returning id",
+  );
+  await assert.rejects(db.exec(sql), /커플 ID/);
+  await assert.rejects(correct(other), /일치하지/);
+  assert.deepEqual(await read(), [before]);
+  await correct(room);
+  await assert.rejects(correct(room), /일치하지/);
+  assert.deepEqual(await q("select start_day::text from public.couples where id=$1", [other]), [
+    { start_day: "2026-11-23" },
+  ]);
+  for (const uid of [A, B]) {
+    await as(uid);
+    const [after] = await read();
+    assert.equal(after.start_day, "2026-11-22");
+    assert.equal(Number(after.revision), Number(before.revision) + 1);
+    assert.deepEqual(await q("select * from public.plans"), [plan]);
+  }
 });
 
 test("기존 커플의 좌석이 반대여도 작성자와 비공개 메모를 보존한다", async (t) => {
@@ -755,4 +804,208 @@ test("방문 후 각자의 후기, 작성자 보관과 복구, 과거 동선 및
   assert.deepEqual(await q("select stops from plans"), [{ stops: [...oldStops, snapshot] }]);
   assert.deepEqual(await q("select plan_id,path from media"), [{ plan_id: plan, path }]);
   assert.equal((await revision()).media_revision, start.media_revision);
+});
+
+async function linkedPlaces(t) {
+  const env = await placeDatabase(t);
+  const { q, as, room, migrate, install } = env;
+  await install();
+  await migrate("20261215050000_place_links.sql");
+  await as(A);
+  const [{ id: place }, { id: cafe }] = await q(
+    "insert into places(couple_id,name) values($1,'식당'),($1,'카페') returning id", [room],
+  );
+  const changes = async () =>
+    (await q("select links_revision,revision,media_revision from couples"))[0];
+  const schedule = (plan, target = place) => q(
+    "insert into place_plan_links(couple_id,place_id,plan_id) values($1,$2,$3) returning id",
+    [room, target, plan],
+  );
+  const attach = (photo, target = place) => q(
+    "insert into place_media(couple_id,place_id,media_id) values($1,$2,$3) returning id",
+    [room, target, photo],
+  );
+  const cover = async (photo, previous = null, target = place) =>
+    (await q("select set_place_cover($1,$2,$3) ok", [target, photo, previous]))[0].ok;
+  const register = (item, target = place) =>
+    q("select register_place_photo($1,$2::jsonb) ok", [target, JSON.stringify(item)]);
+  return { ...env, place, cafe, changes, schedule, attach, cover, register };
+}
+
+test("맛집과 데이트의 다대다 연결·해제와 보관 복구가 양쪽에 반영되고 동선은 보존된다", async (t) => {
+  const { q, as, room, place, cafe, changes, schedule, archive, restore } = await linkedPlaces(t);
+  const stops = [{ place_id: place, name: "저장 당시 이름", time: "18:00" }];
+  const [past, future, bucket, personal] = await q(
+    `insert into plans(couple_id,title,kind,start_day,end_day,stops) values
+      ($1,'지난 만남','date','2026-01-01','2026-01-02',$2),
+      ($1,'다음 만남','date','2028-01-01','2028-01-01','[]'),
+      ($1,'언젠가','date',null,null,'[]'),
+      ($1,'개인','personal','2026-01-01','2026-01-01','[]') returning id`,
+    [room, JSON.stringify(stops)],
+  );
+  const start = await changes();
+  const [original] = await schedule(past.id);
+  await assert.rejects(schedule(past.id), { code: "23505" });
+  await assert.rejects(schedule(bucket.id));
+  await assert.rejects(schedule(personal.id));
+  await as(B);
+  assert.deepEqual(await q("select id from place_plan_links"), [original]);
+  await schedule(future.id);
+  await schedule(past.id, cafe);
+  await as(A);
+  assert.deepEqual(await changes(), {
+    ...start, links_revision: 3, revision: start.revision + 3,
+  });
+  assert.equal((await q("select * from place_plan_links")).length, 3);
+  await assert.rejects(q("update place_plan_links set place_id=$1", [cafe]));
+  await assert.rejects(q("update couples set links_revision=0"));
+  assert.ok(await archive(place, 1));
+  const archived = await changes();
+  await as(B);
+  assert.deepEqual(await q("select place_id from place_plan_links"), [{ place_id: cafe }]);
+  assert.deepEqual(await q("delete from place_plan_links where id=$1 returning id", [original.id]), []);
+  await as(A);
+  assert.ok(await restore(place, 2));
+  assert.ok((await changes()).links_revision > archived.links_revision);
+  await as(B);
+  assert.equal((await q("select * from place_plan_links")).length, 3);
+  const unlink = () => q("delete from place_plan_links where id=$1 returning id", [original.id]);
+  assert.deepEqual(await unlink(), [original]);
+  const [replacement] = await schedule(past.id);
+  assert.notEqual(replacement.id, original.id);
+  assert.deepEqual(await unlink(), []); // A stale delete cannot remove a newer association.
+  assert.deepEqual(await q("select stops,revision from plans where id=$1", [past.id]), [{ stops, revision: 1 }]);
+  await q("delete from plans where id=$1", [past.id]);
+  assert.deepEqual(await q("select plan_id from place_plan_links"), [{ plan_id: future.id }]);
+  const beforeBucket = await changes();
+  await q("update plans set start_day=null,end_day=null where id=$1", [future.id]);
+  assert.deepEqual(await q("select * from place_plan_links"), []);
+  assert.ok((await changes()).links_revision > beforeBucket.links_revision);
+  await q("update plans set start_day='2028-01-02',end_day='2028-01-02' where id=$1", [future.id]);
+  assert.deepEqual(await q("select plan_id from place_plan_links"), [{ plan_id: future.id }]);
+  assert.equal((await q("select * from places")).length, 2);
+});
+
+test("맛집 사진 등록은 원자적이며 재시도, 대표 변경 충돌, 삭제 권한과 원본을 보호한다", async (t) => {
+  const { q, as, room, place, cafe, put, remove, changes, attach, cover, register, archive, restore } =
+    await linkedPlaces(t);
+  const photo = () => {
+    const id = crypto.randomUUID();
+    return {
+      id, couple_id: room, path: room + "/" + A + "/" + id + ".heic",
+      mime: "image/heic", day: "2026-12-01", caption: "맛있었던 날", favorite: true,
+      thumbnail_path: room + "/" + A + "/" + id + ".thumb.jpg",
+      file_size: 1024, width: 960, height: 600, plan_id: null,
+    };
+  };
+  const first = photo();
+  const second = photo();
+  await assert.rejects(register(first), /원본/);
+  await put(first.path);
+  await assert.rejects(register(first), /미리보기/);
+  await put(first.thumbnail_path);
+  await assert.rejects(register({ ...first, mime: "video/mp4" }));
+  await assert.rejects(register({ ...first, plan_id: crypto.randomUUID() }));
+  await assert.rejects(register(first, crypto.randomUUID()));
+  assert.deepEqual(await q("select id from media"), []);
+  assert.deepEqual(await q("select id from place_media"), []);
+  assert.deepEqual(await register(first), [{ ok: true }]);
+  const created = await changes();
+  assert.deepEqual(await register(first), [{ ok: true }]);
+  assert.deepEqual(await changes(), created);
+  await put(second.path);
+  await put(second.thumbnail_path);
+  await register(second);
+  assert.deepEqual(await remove(first.path), []);
+  assert.deepEqual(await remove(first.thumbnail_path), []);
+  await as(B);
+  assert.deepEqual(await q(
+    "select author_id,plan_id,thumbnail_path,favorite,caption from media where id=$1", [first.id],
+  ), [{ author_id: A, plan_id: null, thumbnail_path: first.thumbnail_path, favorite: true, caption: first.caption }]);
+  await assert.rejects(register(first));
+  await assert.rejects(q("update place_media set is_cover=true"));
+  await assert.rejects(q(
+    "insert into place_media(couple_id,place_id,media_id,is_cover) values($1,$2,$3,true)",
+    [room, cafe, first.id],
+  ));
+  await attach(first.id, cafe);
+  await assert.rejects(attach(first.id, cafe), { code: "23505" });
+  const beforeCover = await changes();
+  assert.ok(await cover(first.id));
+  await as(A);
+  assert.equal(await cover(second.id), false); // Stale null cover.
+  assert.equal(await cover(crypto.randomUUID(), first.id), false);
+  assert.equal((await changes()).links_revision, beforeCover.links_revision + 1);
+  assert.ok(await cover(second.id, first.id));
+  assert.deepEqual(await q("select media_id from place_media where is_cover"), [{ media_id: second.id }]);
+  assert.equal((await changes()).media_revision, beforeCover.media_revision);
+  assert.ok(await archive(place, 1));
+  assert.equal(await cover(first.id, second.id), false);
+  assert.deepEqual(await q("select place_id from place_media"), [{ place_id: cafe }]);
+  assert.equal((await q("select * from media")).length, 2);
+  assert.ok(await restore(place, 2));
+  await as(B);
+  assert.equal((await q("select * from place_media")).length, 3);
+  assert.deepEqual(await q("delete from place_media returning id"), []);
+  assert.deepEqual(await q("delete from media returning id"), []);
+  await as(A);
+  await q("delete from place_media where place_id=$1 and media_id=$2", [place, first.id]);
+  await assert.rejects(register(first), /변경/); // Late retry must not resurrect the link.
+  assert.equal((await q("select * from media")).length, 2);
+  assert.deepEqual(await q("select * from media_cleanup"), []);
+  await q("delete from media where id=$1", [second.id]);
+  assert.deepEqual(await q("select media_id,place_id from place_media"), [{ media_id: first.id, place_id: cafe }]);
+  assert.deepEqual(await q("select id from media_cleanup"), [{ id: second.id }]);
+  assert.deepEqual(await q("select path from media"), [{ path: first.path }]);
+});
+
+test("미등록 계정·다른 공간·동영상은 맛집 사진과 데이트 연결에 접근할 수 없다", async (t) => {
+  const { db, q, as, room, place, put, schedule, attach, cover, register } = await linkedPlaces(t);
+  const path = room + "/" + A + "/original.jpg";
+  const video = room + "/" + A + "/video.mov";
+  await put(path);
+  await put(video);
+  const [{ id: plan }] = await q(
+    "insert into plans(couple_id,kind,title,start_day,end_day) values($1,'date','소풍','2026-12-12','2026-12-12') returning id",
+    [room],
+  );
+  const [photo, clip] = await q(
+    `insert into media(couple_id,path,mime,plan_id,day) values
+      ($1,$2,'image/jpeg',$4,'2026-12-12'),($1,$3,'video/quicktime',$4,'2026-12-12') returning id`,
+    [room, path, video, plan],
+  );
+  await assert.rejects(attach(clip.id), { code: "42501" });
+  await attach(photo.id);
+  await schedule(plan);
+  await db.exec("reset role");
+  const [{ id: other }] = await q("insert into couples(start_day) values('2026-01-01') returning id");
+  const [{ id: elsewhere }] = await q(
+    "insert into places(couple_id,name,author_id) values($1,'다른 공간',$2) returning id", [other, C],
+  );
+  // A privileged import cannot bypass the composite FK even when updating
+  // directly (no RLS or BEFORE INSERT guard on this path).
+  for (const table of ["place_media", "place_plan_links"]) {
+    await assert.rejects(q("update " + table + " set place_id=$1", [elsewhere]), { code: "23503" });
+  }
+  await as(A);
+  await assert.rejects(attach(photo.id, elsewhere));
+  await assert.rejects(schedule(plan, elsewhere));
+  await as(C);
+  for (const table of ["place_media", "place_plan_links"]) {
+    assert.deepEqual(await q("select * from " + table), []);
+    assert.deepEqual(await q("delete from " + table + " returning id"), []);
+  }
+  await assert.rejects(attach(photo.id));
+  await assert.rejects(schedule(plan));
+  await assert.rejects(register({ ...photo, couple_id: room, path, mime: "image/jpeg" }));
+  assert.equal(await cover(photo.id), false);
+  await db.exec("reset role; set role anon");
+  await assert.rejects(q("select * from place_media"));
+  await assert.rejects(q("select * from place_plan_links"));
+  await assert.rejects(cover(photo.id));
+  await assert.rejects(register({}));
+  await as(B);
+  await q("delete from place_plan_links where place_id=$1", [place]);
+  assert.deepEqual(await q("select id,plan_id from media where id=$1", [photo.id]), [{ ...photo, plan_id: plan }]);
+  assert.deepEqual(await q("select media_id from place_media"), [{ media_id: photo.id }]);
 });
