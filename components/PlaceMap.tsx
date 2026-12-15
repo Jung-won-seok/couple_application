@@ -55,7 +55,8 @@ type Props = MapView & {
   locked?: boolean;
   onLongPress?: (point: MapPoint) => void;
   onLocation?: (point: MapPoint) => void;
-  marker?: "temporary" | "search";
+  marker?: "temporary" | "search" | "home";
+  homePicker?: boolean;
   originalPoint?: MapPoint;
   focusInset?: number;
   newId?: string;
@@ -175,7 +176,10 @@ export function PlaceMap(props: Props) {
     focusInset,
     newId,
   } = props;
-  const { space } = useRoom();
+  const { space, uid } = useRoom();
+  const ownHomeDog =
+    (props.homePicker || marker === "home") &&
+    space.members.find((member) => member.user_id === uid)?.slot === 1;
   const host = useRef<HTMLDivElement>(null);
   const api = useRef<MapApi | null>(null);
   const [status, setStatus] = useState<Status>(
@@ -605,7 +609,9 @@ export function PlaceMap(props: Props) {
           ? "장소 위치 미리보기"
           : picking
             ? "위치 선택 지도"
-            : "저장한 장소 지도"
+            : marker === "home"
+              ? "집 위치 확인 지도"
+              : "저장한 장소 지도"
       }
     >
       <div className={styles.map} ref={host} />
@@ -849,7 +855,20 @@ export function PlaceMap(props: Props) {
               </GeoPin>
             );
           })}
-          {originalPoint && original && (
+          {originalPoint && original && marker === "home" && (
+            <GeoPin
+              api={api.current}
+              at={originalPoint}
+              pixel={original}
+              kind="place"
+              order={4}
+            >
+              <div data-marker="home" role="img" aria-label="선택한 집 위치">
+                <HomeIcon dog={ownHomeDog} />
+              </div>
+            </GeoPin>
+          )}
+          {originalPoint && original && marker !== "home" && (
             <GeoPin
               api={api.current}
               at={originalPoint}
@@ -874,7 +893,16 @@ export function PlaceMap(props: Props) {
               </div>
             </GeoPin>
           )}
-          {picking && !marker && (
+          {picking && !marker && props.homePicker && (
+            <div
+              className={styles.homeCenter}
+              role="img"
+              aria-label="선택할 위치"
+            >
+              <HomeIcon dog={ownHomeDog} />
+            </div>
+          )}
+          {picking && !marker && !props.homePicker && (
             <div
               className={styles.center}
               data-moving={moving || !!draft}

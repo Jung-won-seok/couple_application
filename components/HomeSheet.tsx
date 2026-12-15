@@ -1,13 +1,20 @@
 "use client";
 
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { Home, Member, Place } from "../lib/model";
 import { saveHome, removeHome } from "../lib/db";
 import type { Viewport } from "../lib/places";
 import { sameView, validPoint } from "../lib/mapGeometry";
+import { changePreview, startPreview } from "../lib/importLocation";
 import { useRoom } from "./room";
 import { Dialog, Icon, Notice, useAction } from "./ui";
 import { HomeIcon } from "./HomeIcon";
+import {
+  HomeImport,
+  HomeResult,
+  HomeSource,
+  type HomePreview,
+} from "./HomeImport";
 import { PlaceMap } from "./PlaceMap";
 import css from "./HomeSheet.module.css";
 
@@ -30,58 +37,134 @@ function HomePicker({
   view,
   visit,
   cancel,
-}: Pick<Props, "view" | "visit"> & { draft: Draft; cancel: () => void }) {
+  source,
+  search,
+  methods,
+  chooseAgain,
+}: Pick<Props, "view" | "visit"> &
+  HomePreview & { draft: Draft; cancel: () => void }) {
   const { uid, space, refresh, notify } = useRoom();
-  const [map, setMap] = useState<Viewport>(
-    previous ? { center: previous, zoom: 17 } : view,
-  );
+  const manual = source.kind === "manual";
+  const [preview, setPreview] = useState(() => {
+    if (source.kind === "reference") return startPreview(source.item);
+    if (source.kind === "manual") {
+      const initial = startPreview(previous ?? view.center);
+      if (!previous) initial.view.zoom = view.zoom;
+      return changePreview(initial, { type: "adjust" });
+    }
+    return { ...startPreview(source.point), point: source.point };
+  });
+  function dispatch(event: Parameters<typeof changePreview>[1]) {
+    setPreview((p) => changePreview(p, event));
+  }
+  const { view: map, origin, point, before } = preview;
+  const adjusting = !!before;
+  const dragging = useRef(false);
+  const [ready, setReady] = useState(false);
   const [settled, setSettled] = useState(false);
-  const [chosen, setChosen] = useState(false);
   const { run, busy, error } = useAction();
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+  const pinView = { center: point ?? origin, zoom: map.zoom };
+  const moved = !sameView(map, pinView);
+  const available = ready && settled && !busy;
   const latest = space.homes?.find((h) => h.user_id === uid);
   const stale =
+    !space.homes ||
     uid !== member.user_id ||
     space.couple.id !== member.couple_id ||
     latest?.revision !== previous?.revision;
   const canSave =
     !stale &&
-    !busy &&
-    settled &&
-    chosen &&
-    validPoint(map.center) &&
-    (!previous || !sameView(map, { center: previous, zoom: map.zoom }));
+    available &&
+    !moved &&
+    !!point &&
+    validPoint(point) &&
+    (!previous || !sameView(pinView, { center: previous, zoom: map.zoom }));
   function save() {
-    if (!canSave) return;
+    if (!canSave || !point || (adjusting && !manual)) return;
     void run(async () => {
-      const saved = await saveHome(member, map.center, previous).finally(
-        refresh,
-      );
+      const saved = await saveHome(member, point, previous).finally(refresh);
+      if (!active.current) return;
       visit(saved);
       notify(previous ? "집 위치를 변경했어요." : "내 집을 등록했어요.");
     });
   }
   return (
     <Dialog
-      title={previous ? "집 위치 수정" : "내 집 등록"}
+      title={adjusting ? "집 위치 조정" : "집 위치 확인"}
       onClose={() => !busy && cancel()}
     >
       <div className={css.picker} aria-busy={busy}>
+        <div className={css.heading}>
+          <strong>우리 집 위치가 맞는지 확인해 주세요.</strong>
+          {source.kind === "reference" ? (
+            <>
+              <HomeResult item={source.item} />
+              <HomeSource item={source.item} />
+            </>
+          ) : (
+            source.kind !== "manual" && (
+              <small>
+                {source.kind === "gps" ? "현재 위치" : "공유 링크의 위치"}
+              </small>
+            )
+          )}
+        </div>
         <div className={css.map} inert={busy}>
           <PlaceMap
             {...map}
             places={[]}
-            picking
-            originalPoint={previous}
-            onView={(center, zoom) => setMap({ center, zoom })}
+            picking={adjusting || !point}
+            homePicker
+            locate={false}
+            marker={adjusting ? undefined : point ? "home" : "search"}
+            originalPoint={
+              adjusting ? (manual ? previous : origin) : (point ?? origin)
+            }
             onSelect={() => {}}
-            onPick={() => setChosen(true)}
-            onDragStart={() => setChosen(true)}
-            onLocation={() => setChosen(true)}
-            onSettledChange={setSettled}
+            onReady={setReady}
+            onSettledChange={(value) => {
+              if (value) dragging.current = false;
+              setSettled(value);
+            }}
+            onDragStart={() => {
+              dragging.current = adjusting;
+            }}
+            onPick={(point) => dispatch({ type: "tap", point })}
+            onView={(center, zoom) =>
+              dispatch({
+                type: "view",
+                view: { center, zoom },
+                dragged: dragging.current,
+              })
+            }
           />
+          {!adjusting && moved && ready && (
+            <button
+              className={css.recenter}
+              disabled={!available}
+              onClick={() =>
+                dispatch({ type: "view", view: pinView, dragged: false })
+              }
+            >
+              <Icon name="date" size={16} /> 선택 위치로 돌아가기
+            </button>
+          )}
         </div>
         <div className={css.guide}>
-          <strong>지도를 누르거나 움직여 가운데 핀을 맞춰 주세요.</strong>
+          <strong role="status">
+            {adjusting
+              ? "지도를 누르거나 움직여 가운데 집을 맞춰 주세요."
+              : point
+                ? "집 아이콘이 가리키는 곳으로 등록돼요."
+                : "초록 핀은 참고용이에요. 지도에서 집이 있는 곳을 누르거나 위치를 조정해 주세요."}
+          </strong>
           <p>
             <Icon name="lock" size={15} /> 등록한 위치는 우리 둘만 볼 수 있어요.
           </p>
@@ -92,17 +175,56 @@ function HomePicker({
                 : error
             }
           />
-          <div className={css.actions}>
-            <button className="secondary" onClick={cancel} disabled={busy}>
-              취소
+          {adjusting && !manual ? (
+            <div className={css.actions}>
+              <button
+                className="secondary"
+                disabled={!available}
+                onClick={() => dispatch({ type: "cancel" })}
+              >
+                조정 취소
+              </button>
+              <button
+                className="primary"
+                disabled={!canSave}
+                onClick={() => setPreview({ ...preview, before: undefined })}
+              >
+                이 위치로 선택
+              </button>
+            </div>
+          ) : (
+            <div className={css.actions}>
+              <button className="primary" onClick={save} disabled={!canSave}>
+                {busy
+                  ? "저장 중…"
+                  : previous
+                    ? "이 위치로 변경"
+                    : "이 위치를 내 집으로 등록"}
+              </button>
+            </div>
+          )}
+          <div className={css.options}>
+            {!adjusting && (
+              <button
+                disabled={!available}
+                onClick={() => dispatch({ type: "adjust" })}
+              >
+                위치 조정
+              </button>
+            )}
+            {chooseAgain && (
+              <button disabled={busy} onClick={chooseAgain}>
+                다른 후보 선택
+              </button>
+            )}
+            <button disabled={busy} onClick={search}>
+              다른 주소 검색
             </button>
-            <button className="primary" onClick={save} disabled={!canSave}>
-              {busy
-                ? "저장 중…"
-                : previous
-                  ? "집 위치 변경"
-                  : "이 위치를 내 집으로 등록"}
-            </button>
+            {manual && (
+              <button disabled={busy} onClick={methods}>
+                등록 방법 선택
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -136,14 +258,23 @@ export function HomeSheet({
       close();
     });
   }
-  if (draft)
+  if (
+    draft &&
+    draft.member.user_id === uid &&
+    draft.member.couple_id === space.couple.id
+  )
     return (
-      <HomePicker
-        draft={draft}
-        view={view}
-        visit={visit}
-        cancel={() => edit(undefined)}
-      />
+      <HomeImport editing={!!draft.previous} cancel={() => edit(undefined)}>
+        {(preview) => (
+          <HomePicker
+            {...preview}
+            draft={draft}
+            view={view}
+            visit={visit}
+            cancel={() => edit(undefined)}
+          />
+        )}
+      </HomeImport>
     );
   return (
     <Dialog title="우리 집" onClose={() => !busy && close()}>

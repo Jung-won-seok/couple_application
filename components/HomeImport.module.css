@@ -1,0 +1,98 @@
+.panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  font-size: 14px;
+}
+.panel small,
+.source {
+  color: #625f78;
+  font-size: 13px;
+}
+.panel button,
+.source a {
+  min-height: 44px;
+}
+.panel > :global(.primary) {
+  min-height: 48px;
+  font-size: 15px;
+}
+.field {
+  border: 1px solid #d6d4e8;
+  border-radius: 16px;
+  overflow: hidden;
+}
+.field:focus-within {
+  border-color: #716bd4;
+  box-shadow: 0 0 0 3px var(--lav);
+}
+.field textarea {
+  display: block;
+  width: 100%;
+  color: var(--ink);
+  padding: 12px;
+  line-height: 1.5;
+  font-size: 16px;
+  border: 0;
+  resize: vertical;
+  outline: none;
+}
+.field > div {
+  display: flex;
+  justify-content: space-between;
+  background: #f6f6ff;
+}
+.field button {
+  font-size: 14px;
+  padding-inline: 14px;
+  color: var(--blue);
+  font-weight: 650;
+}
+.field button:last-child {
+  color: #625f78;
+  font-weight: 500;
+}
+.item {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+}
+.item > button,
+.source {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.item > button {
+  width: 100%;
+  padding: 12px 14px;
+  text-align: left;
+}
+.item > button:active {
+  background: var(--lav);
+}
+.item svg {
+  flex: none;
+  color: var(--blue);
+}
+.result {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  color: #554f69;
+  font-size: 13px;
+}
+.result strong {
+  font-size: 15px;
+  color: var(--ink);
+}
+.item .source {
+  padding-inline: 14px;
+  background: #f7f7ff;
+  min-height: 32px;
+}
+.source a {
+  display: inline-flex;
+  align-items: center;
+}

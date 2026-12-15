@@ -288,6 +288,16 @@
   top: auto;
   bottom: calc(100% + 5px);
 }
+.homeCenter {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 46px;
+  height: 48px;
+  transform: translate(-50%, -100%);
+  z-index: 3;
+  pointer-events: none;
+}
 .center {
   --pin-color: #6251d3;
   position: absolute;

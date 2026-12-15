@@ -8,6 +8,8 @@ import {
   type Pixel,
 } from "./mapGeometry.ts";
 
+import type { Geocoder } from "./homeGeocode.ts";
+
 type Coord = { lat(): number; lng(): number };
 type NativeMarker = {
   setMap(map: MapInstance | null): void;
@@ -34,6 +36,7 @@ type MapInstance = {
   destroy(): void;
 };
 type SDK = {
+  Service?: Geocoder;
   Map: new (el: HTMLElement, options: Record<string, unknown>) => MapInstance;
   Marker: new (options: Record<string, unknown>) => NativeMarker;
   Size: new (width: number, height: number) => unknown;
@@ -75,10 +78,10 @@ function releaseListener(listener: () => void) {
 
 // The main map and the picker's map may coexist. Load the SDK once and
 // remove per-map listeners on unmount without destroying the other view.
-function loadSDK(key: string): Promise<SDK> {
+export function loadSDK(key: string): Promise<SDK> {
   const win = window as MapWindow;
-  if (win.naver?.maps?.Map) return Promise.resolve(win.naver.maps);
   if (loading) return loading;
+  if (win.naver?.maps?.Map) return Promise.resolve(win.naver.maps);
   loading = new Promise<SDK>((resolve, reject) => {
     let script: HTMLScriptElement;
     const done = () => {
@@ -126,7 +129,7 @@ function loadSDK(key: string): Promise<SDK> {
       script.src =
         "https://oapi.map.naver.com/openapi/v3/maps.js?ncpKeyId=" +
         encodeURIComponent(key) +
-        "&callback=saitnalMapReady";
+        "&submodules=geocoder&callback=saitnalMapReady";
       document.head.appendChild(script);
     }
     request(true);
