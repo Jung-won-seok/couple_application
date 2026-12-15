@@ -40,7 +40,24 @@ function readRecent(key: string): string[] {
   return [];
 }
 
-export function SearchPreview({
+export function SearchHeading({ item }: { item: SearchResult }) {
+  return (
+    <div>
+      <div className={css.source}>
+        <small>네이버 지역 검색</small>
+        {item.link && (
+          <a href={item.link} target="_blank" rel="noreferrer">
+            원문 보기 ↗
+          </a>
+        )}
+      </div>
+      <h3>{item.title}</h3>
+      <small>{item.roadAddress || item.address}</small>
+    </div>
+  );
+}
+
+function SearchPreview({
   item,
   active,
   onPin,
@@ -58,18 +75,7 @@ export function SearchPreview({
   const [available, setAvailable] = useState(false);
   return (
     <section className={css.preview} hidden={!active}>
-      <div>
-        <div className={css.source}>
-          <small>네이버 지역 검색</small>
-          {item.link && (
-            <a href={item.link} target="_blank" rel="noreferrer">
-              원문 보기 ↗
-            </a>
-          )}
-        </div>
-        <h3>{item.title}</h3>
-        <small>{item.roadAddress || item.address}</small>
-      </div>
+      <SearchHeading item={item} />
       <div className={css.map}>
         <PlaceMap
           {...view}
@@ -209,18 +215,10 @@ function SearchDialog({
 
   useLayoutEffect(() => {
     const dialog = modal.current!;
-    const viewport = window.visualViewport;
-    const resize = () => {
-      if (viewport)
-        dialog.style.setProperty("--visible-height", viewport.height + "px");
-    };
     setRecent(readRecent(key));
-    resize();
-    viewport?.addEventListener("resize", resize);
     dialog.showModal();
     input.current?.focus({ preventScroll: true });
     return () => {
-      viewport?.removeEventListener("resize", resize);
       dialog.close();
     };
   }, [key]);

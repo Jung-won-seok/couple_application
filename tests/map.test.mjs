@@ -194,6 +194,10 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
     updateBy(center, zoom) {
       this.current = { center, zoom };
     }
+    morph(center, zoom, options) {
+      this.animation = options;
+      this.updateBy(center, zoom);
+    }
     autoResize() {
       this.resizes++;
     }
@@ -262,10 +266,12 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
   const host = { clientWidth: 0, clientHeight: 0 };
   let active = false;
   const moving = [];
+  let gestures = 0;
   const events = [];
   let draws = 0;
   const hooks = {
     active: () => active,
+    dragStart: () => gestures++,
     moving(value) {
       moving.push(value);
     },
@@ -388,6 +394,9 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
   assert.ok(Math.abs(held.lng - 128.59) < 1e-9);
   first.set(daegu);
   one.handlers.get("dragstart")();
+  one.handlers.get("pinch")();
+  one.handlers.get("pinch")();
+  assert.equal(gestures, 1, "한 제스처에서 한 번만 직접 위치 조정을 시작한다");
   assert.deepEqual(first.currentView(), daegu, "줌 버튼은 idle 전에도 SDK의 현재 위치를 사용한다");
   one.handlers.get("bounds_changed")();
   assert.equal(draws, 1);
@@ -439,7 +448,30 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
   saved.update(daegu.center, 3);
   assert.deepEqual(savedMarker.changes, [3, [35.87, 128.6]]);
   assert.equal(markers.length, 2, "선택과 위치 수정은 기존 마커를 재사용한다");
+  assert.equal(gestures, 1, "일반 중심 이동과 확대가 위치를 직접 지정하지 않는다");
+  assert.equal(first.currentView().zoom, daegu.zoom);
+  const homes = [0, 1].map(() => first.marker({}, layout, daegu.center, 2, () => taps++));
+  for (const house of markers.slice(-2)) {
+    assert.deepEqual({ ...house.icon.anchor }, { x: 23, y: 48 });
+    assert.deepEqual([house.position.lat(), house.position.lng()], [daegu.center.lat, daegu.center.lng]);
+    house.handlers.get("click")();
+  }
+  assert.equal(taps, 3, "같은 위치의 집 두 곳도 각각 선택할 수 있다");
+  const homeView = { center, zoom: 17 };
+  first.set(homeView, true);
+  assert.ok(one.animation.duration > 0);
+  assert.deepEqual(first.currentView(), homeView);
+  win.matchMedia = () => ({ matches: true });
+  one.animation = null;
+  first.set(daegu, true);
+  assert.equal(one.animation, null, "동작 줄이기에서는 애니메이션 없이 이동한다");
+  assert.equal(gestures, 1);
+  homes[0].detach();
+  homes[1].update(center, 2);
   first.stop();
+  assert.deepEqual(markers[2].changes, [null]);
+  assert.deepEqual(markers[3].changes, [[center.lat, center.lng], null]);
+  assert.ok(markers.slice(-2).every((house) => !house.handlers.size));
   saved.detach();
   saved.update(center, 2);
   assert.equal(savedMarker.handlers.size, 0);

@@ -13,6 +13,8 @@
   --line: #e3e2ee;
   --paper: white;
   --pink: #a94c78;
+  /* Reserve the same space in the page and in the fixed-height map. */
+  --app-tabs-space: calc(68px + max(12px, env(safe-area-inset-bottom)));
 }
 * {
   box-sizing: border-box;
@@ -20,6 +22,7 @@
 html {
   min-height: 100%;
   background: var(--bg);
+  scroll-padding-block: env(safe-area-inset-top) var(--app-tabs-space);
 }
 body {
   margin: 0;
@@ -37,6 +40,11 @@ input,
 textarea,
 select {
   font: inherit;
+}
+input,
+textarea,
+select {
+  font-size: 16px;
 }
 button,
 a {
@@ -341,11 +349,14 @@ button:active:not(:disabled) {
 .shell {
   max-width: 880px;
   margin: auto;
-  padding: env(safe-area-inset-top) 32px
-    calc(108px + env(safe-area-inset-bottom));
+  padding: env(safe-area-inset-top) max(32px, env(safe-area-inset-right))
+    calc(var(--app-tabs-space) + 30px) max(32px, env(safe-area-inset-left));
 }
 .app-head {
   border-bottom: 1px solid var(--line);
+}
+.app-head > button {
+  min-height: 44px;
 }
 .account-button {
   color: #4c4962;
@@ -772,7 +783,7 @@ button:active:not(:disabled) {
 }
 .toast {
   position: fixed;
-  bottom: calc(95px + env(safe-area-inset-bottom));
+  bottom: calc(var(--app-tabs-space) + 20px);
   left: 50%;
   transform: translateX(-50%);
   background: #343047;
@@ -915,12 +926,15 @@ button:active:not(:disabled) {
   font-weight: 650;
 }
 @media (max-width: 640px) {
+  :root {
+    --app-tabs-space: calc(64px + env(safe-area-inset-bottom));
+  }
   .app-head {
     min-height: 64px;
   }
   .shell {
-    padding: env(safe-area-inset-top) 17px
-      calc(95px + env(safe-area-inset-bottom));
+    padding-inline: max(17px, env(safe-area-inset-left))
+      max(17px, env(safe-area-inset-right));
   }
   .app-main {
     padding-top: 21px;
@@ -962,10 +976,11 @@ button:active:not(:disabled) {
     bottom: 0;
     width: 100%;
     max-width: none;
-    max-height: 92dvh;
+    max-height: min(92dvh, 100dvh - env(safe-area-inset-top) - 8px);
     margin: 0;
     border-radius: 23px 23px 0 0;
-    padding: 20px 18px calc(20px + env(safe-area-inset-bottom));
+    padding: 20px max(18px, env(safe-area-inset-right))
+      calc(20px + env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
   }
   .recent-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -984,7 +999,8 @@ button:active:not(:disabled) {
     width: 100%;
     max-width: none;
     border-radius: 18px 18px 0 0;
-    padding: 4px 8px calc(4px + env(safe-area-inset-bottom));
+    padding: 4px max(8px, env(safe-area-inset-right))
+      calc(4px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
   }
   .form-grid {
     gap: 8px;
@@ -1008,6 +1024,20 @@ button:active:not(:disabled) {
   }
 }
 @media (orientation: landscape) and (max-height: 500px) {
+  :root {
+    --app-tabs-space: calc(56px + env(safe-area-inset-bottom));
+  }
+  .tabs {
+    bottom: env(safe-area-inset-bottom);
+    padding-block: 3px;
+    border-radius: 18px;
+  }
+  .tabs > button {
+    flex-direction: row;
+    gap: 6px;
+    min-height: 44px;
+    font-size: 12px;
+  }
   .shell {
     padding-inline: max(17px, env(safe-area-inset-left)) max(17px, env(safe-area-inset-right));
   }
@@ -1050,7 +1080,7 @@ html[data-paused] *::after {
   }
 }
 /* Consistent touch targets, including the bottom sheet's close control. */
-:is(.link,.back,.check,.option,.account-button,.icon-btn),
+:is(.link,.back,.check,.option,.icon-btn),
 .seg > button, .chips > button, .mini-actions button, .stop-edit .mini-actions button {min-height:44px}
 .icon-btn {width:44px;flex-shrink:0}
 .dialog-head {
@@ -1068,3 +1098,26 @@ html[data-paused] *::after {
 .recent-item > .link {width:100%;padding:6px;overflow-wrap:anywhere}
 @media (max-width:640px) {.dialog-head {top:-20px}}
 @media (max-height:500px) {.dialog-head {position:static}}
+
+/* On iOS the keyboard can shrink and pan the visual viewport independently
+   of the layout viewport. Keep each sheet within its visible part. */
+html[data-keyboard] .dialog {
+  bottom: var(--keyboard-bottom);
+  max-height: calc(
+    var(--keyboard-height) - max(0px, env(safe-area-inset-top) - var(--keyboard-top))
+  );
+  padding-block: 12px;
+  scroll-padding-block: 12px;
+}
+html[data-keyboard] .dialog textarea {
+  max-height: clamp(72px, var(--keyboard-height) - 36px, 34dvh);
+}
+@media (min-width: 641px) {
+  html[data-keyboard] .dialog {
+    top: max(var(--keyboard-top), env(safe-area-inset-top));
+  }
+}
+html[data-keyboard] .dialog-head,
+html[data-keyboard] .sticky-action {
+  position: static;
+}

@@ -323,17 +323,14 @@
   overscroll-behavior: contain;
   scrollbar-width: thin;
 }
-.picker[data-keyboard] {
+:global(html[data-keyboard]) .picker {
   gap: 6px;
 }
-.picker[data-keyboard] > small {
+:global(html[data-keyboard]) .picker > small {
   display: none;
 }
-.picker[data-keyboard] .options {
-  max-height: max(
-    70px,
-    calc(var(--visible-height) - 248px - env(safe-area-inset-bottom))
-  );
+:global(html[data-keyboard]) .picker .options {
+  max-height: max(70px, var(--keyboard-height) - 248px);
 }
 .options p {
   margin: 16px auto;

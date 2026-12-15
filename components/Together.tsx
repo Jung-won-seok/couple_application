@@ -1,5 +1,5 @@
 "use client";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { check, db } from "../lib/db";
 import { questions, webUrl, type Goal } from "../lib/model";
 import { useRoom } from "./room";
@@ -24,12 +24,12 @@ const features: { title: string; icon: IconName; desc: string }[] = [
   },
   { title: "공동 목표", icon: "flag", desc: "둘이 함께 쌓아 가는 기록" },
 ];
-export function Together() {
+export function Together({ children }: { children?: ReactNode }) {
   const { space, open } = useRoom(),
     [active, setActive] = useState<number | null>(null);
   if (active !== null)
     return (
-      <>
+      <div data-editing="">
         <button className="back" onClick={() => setActive(null)}>
           <Icon name="left" size={15} /> 우리 메뉴로
         </button>
@@ -43,7 +43,7 @@ export function Together() {
         ) : (
           <Goals />
         )}
-      </>
+      </div>
     );
   return (
     <>
@@ -73,6 +73,7 @@ export function Together() {
           </button>
         ))}
       </div>
+      {children}
     </>
   );
 }

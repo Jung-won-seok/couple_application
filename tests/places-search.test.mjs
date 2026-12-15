@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readSearchResults, searchRequest } from "../lib/localSearch.ts";
+import { changePreview, startPreview } from "../lib/importLocation.ts";
 import { POST } from "../app/api/places/search/route.ts";
 
 const query = "대전 빵 & 커피 + #1";
@@ -24,6 +25,50 @@ const sample = {
     },
   ],
 };
+
+test("공유 링크 후보는 참고용이며 탐색·탭·취소만으로 검색 좌표가 복제되지 않는다", () => {
+  const [first, second] = readSearchResults(sample);
+  let state = startPreview(first);
+  assert.deepEqual(state.origin, { lat: first.lat, lng: first.lng });
+  assert.equal(state.point, undefined);
+  const dispatch = (event) => { state = changePreview(state, event); };
+  dispatch({ type: "tap", point: first });
+  assert.equal(state.point, undefined);
+  const view = { center: { lat: 35.7, lng: 127.5 }, zoom: 15 };
+  dispatch({ type: "view", view, dragged: true });
+  assert.equal(state.point, undefined);
+  const selected = { lat: 35.71, lng: 127.51 };
+  dispatch({ type: "tap", point: { ...selected, title: "전달 금지" } });
+  dispatch({ type: "view", view, dragged: true });
+  assert.deepEqual(state.point, selected, "일반 지도 이동은 직접 찍은 위치를 바꾸지 않는다");
+  dispatch({ type: "adjust" });
+  assert.deepEqual(state.view.center, selected);
+  dispatch({ type: "view", view, dragged: true });
+  assert.deepEqual(state.point, view.center);
+  dispatch({ type: "cancel" });
+  assert.deepEqual(state.point, selected);
+  assert.deepEqual(state.view, view);
+  dispatch({ type: "reset", origin: second });
+  assert.deepEqual(state, startPreview(second));
+  assert.equal(state.point, undefined);
+});
+
+test("위치 조정은 직접 움직인 중앙 핀만 확정하며 줌과 초기화만으로 위치가 생기지 않는다", () => {
+  const origin = { lat: 36.5, lng: 127.3 };
+  const initial = changePreview(startPreview(origin), { type: "adjust" });
+  const shifted = { lat: 36.51, lng: 127.32 };
+  const move = (state, center, dragged) => changePreview(state, {
+    type: "view", view: { center, zoom: 18 }, dragged,
+  });
+  assert.equal(move(initial, origin, true).point, undefined);
+  assert.equal(move(initial, shifted, false).point, undefined);
+  assert.equal(move(initial, { lat: NaN, lng: 125 }, true).point, undefined);
+  const adjusted = move(initial, shifted, true);
+  assert.deepEqual(adjusted.point, shifted);
+  assert.equal(move(adjusted, origin, true).point, undefined);
+  assert.equal(changePreview(adjusted, { type: "cancel" }).point, undefined);
+  assert.equal(changePreview(adjusted, { type: "reset", origin }).point, undefined);
+});
 
 test("지역 검색은 API HUB에 UTF-8 검색어 한 개와 첫 페이지 최대 다섯 건만 요청한다", () => {
   const url = searchRequest(query);

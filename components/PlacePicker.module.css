@@ -224,6 +224,9 @@
     position: static;
   }
 }
+:global(html[data-keyboard]) .footer {
+  position: static;
+}
 
 @media (max-height: 620px) {
   .results {

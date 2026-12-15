@@ -1,6 +1,13 @@
 "use client";
-import { useCallback, useEffect, useState, useMemo, useRef } from "react";
-import { placeCategories, type Place } from "../lib/model";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useMemo,
+  useRef,
+} from "react";
+import { placeCategories, type Home, type Place } from "../lib/model";
 import {
   cities,
   emptyFilters,
@@ -25,9 +32,10 @@ import { photosForPlace, plansForPlace } from "../lib/placeLinks";
 import { useSignedUrl } from "./useSignedUrl";
 import { message } from "../lib/db";
 import { naverSearch } from "../lib/naver";
-import { useRoom } from "./room";
+import { useRoom, type PlaceSession } from "./room";
 import { Dialog, Icon, Notice, useAction } from "./ui";
 import { PlaceMap, categoryIcons } from "./PlaceMap";
+import { HomeSheet } from "./HomeSheet";
 import { Face } from "./PlaceEntry";
 import { PlaceDetail } from "./PlaceDetail";
 import { PlaceEditor } from "./PlaceEditor";
@@ -69,14 +77,13 @@ function SymbolIcon({
   );
 }
 const methods = [
-  ["search", "search", "장소 검색해서 저장", "상호명이나 지역으로 찾아봐요"],
-  ["pin", "pin", "지도에서 핀 찍기", "지도에서 원하는 곳을 길게 눌러도 돼요"],
   [
     "link",
     "link",
     "네이버지도 공유 링크로 등록",
     "링크나 공유 글을 붙여넣고 위치를 확인해요",
   ],
+  ["pin", "pin", "지도에서 핀 찍기", "지도에서 원하는 곳을 길게 눌러도 돼요"],
   ["direct", "pen", "장소 직접 입력", "위치를 몰라도 이름으로 먼저 저장해요"],
 ] as const;
 
@@ -390,6 +397,7 @@ function Card({
 }
 
 type Screen =
+  | { type: "homes"; nearby: string[] }
   | { type: "detail" | "plan"; id: string; confirmation?: string }
   | {
       type: "edit";
@@ -400,15 +408,50 @@ type Screen =
   | { type: "add" | "search" | "archive" | "filter" }
   | null;
 
+function samePoint(a: Point, b: Point, tolerance = 0.0000001) {
+  return (
+    Math.abs(a.lat - b.lat) < tolerance && Math.abs(a.lng - b.lng) < tolerance
+  );
+}
+
 export function Places({ active }: { active: boolean }) {
-  const { space, uid, notify } = useRoom();
-  const [view, setView] = useState<Viewport>(() => fitPlaces(space.places));
+  const { space, uid, notify, placeSession } = useRoom();
+  const [camera, setView] = useState<PlaceSession["camera"]>(
+    () => placeSession?.current?.camera ?? fitPlaces(space.places),
+  );
+  const [showHomes, setShowHomes] = useState(
+    () => placeSession?.current?.showHomes ?? true,
+  );
+  const [temporary, stage] = useState<{
+    point: Point;
+    before: PlaceSession["camera"];
+  }>();
+  const focusedHome =
+    "homeRevision" in camera && showHomes
+      ? space.homes?.find((h) => h.revision === camera.homeRevision)
+      : undefined;
+  const view = useMemo<Viewport & { animate?: boolean }>(() => {
+    if ("center" in camera) return camera;
+    if (!focusedHome) return fitPlaces(space.places);
+    return {
+      center: { lat: focusedHome.lat, lng: focusedHome.lng },
+      zoom: camera.zoom,
+      animate: true,
+    };
+  }, [camera, focusedHome, space.places]);
+  useLayoutEffect(() => {
+    if ("homeRevision" in camera && !focusedHome) {
+      setView(view);
+      return;
+    }
+    if (placeSession)
+      placeSession.current = { camera: temporary?.before ?? camera, showHomes };
+  }, [camera, focusedHome, view, showHomes, placeSession, temporary]);
   const [list, toggle] = useState(false);
   const [full, expand] = useState(false);
   const [query, search] = useState("");
   const [filters, setFilters] = useState(emptyFilters);
   const [screen, setScreen] = useState<Screen>(null);
-  const [temporary, stage] = useState<{ point: Point; before: Viewport }>();
   const [archived, undo] = useState<Place>();
   const [added, mark] = useState<string>();
   const [height, sheet] = useState(0);
@@ -491,10 +534,19 @@ export function Places({ active }: { active: boolean }) {
   function close() {
     setScreen(null);
   }
+  function openHomes(nearby: string[] = []) {
+    stage(undefined);
+    setScreen({ type: "homes", nearby });
+  }
+  function visitHome(home: Home) {
+    close();
+    setShowHomes(true);
+    setView({ homeRevision: home.revision, zoom: 17 });
+  }
   function apply(f: Filters, q = query) {
     setFilters(f);
     search(q);
-    if (!list) {
+    if (!list && q !== query && q) {
       const results = filterPlaces(space.places, q, f);
       if (results.some(located)) setView(fitPlaces(results));
     }
@@ -609,10 +661,16 @@ export function Places({ active }: { active: boolean }) {
     </div>
   );
   const showUI = !temporary && screen?.type !== "detail";
+  // A long press can land exactly on a hidden house. Do not construct an
+  // outbound search URL for that point, even before the user opens the link.
+  const nearHome =
+    temporary &&
+    space.homes?.some((home) => samePoint(home, temporary.point, 0.00001));
   return (
     <div
       className={css.page}
       hidden={!active}
+      data-editing={temporary ? "" : undefined}
       data-full={full}
       data-list={list}
     >
@@ -706,19 +764,32 @@ export function Places({ active }: { active: boolean }) {
       <div className={css.canvas} hidden={list}>
         <PlaceMap
           {...view}
-          active={active && !list && (!screen || screen.type === "detail")}
-          onView={(center, zoom) => setView({ center, zoom })}
+          active={
+            active &&
+            !list &&
+            (!screen ||
+              screen.type === "detail" ||
+              screen.type === "homes" ||
+              screen.type === "add")
+          }
+          onView={(center, zoom) => {
+            if (focusedHome && samePoint(center, focusedHome))
+              setView({ homeRevision: focusedHome.revision, zoom });
+            else setView({ center, zoom });
+          }}
           onLocation={setHere}
           onReady={mapReady}
           onSettledChange={setSettled}
           places={pins}
+          homes={showHomes ? space.homes : undefined}
+          onHome={openHomes}
           selectedId={current?.id}
           onSelect={detail}
           focusInset={screen?.type === "detail" ? height : 0}
           newId={added}
           onLongPress={(point) => {
             setScreen(null);
-            stage({ point, before: temporary?.before ?? view });
+            stage({ point, before: temporary?.before ?? camera });
             setView({ center: point, zoom: view.zoom });
           }}
           originalPoint={temporary?.point}
@@ -726,9 +797,9 @@ export function Places({ active }: { active: boolean }) {
         />
         {showUI && (
           <>
-            {ready && (
-              <div className={css.jumps}>
-                {Object.entries(cities).map(([city, center]) => (
+            <div className={css.jumps}>
+              {ready &&
+                Object.entries(cities).map(([city, center]) => (
                   <button
                     key={city}
                     onClick={() => {
@@ -738,6 +809,7 @@ export function Places({ active }: { active: boolean }) {
                     {city}
                   </button>
                 ))}
+              {ready && (
                 <button
                   onClick={() => {
                     reset();
@@ -747,8 +819,16 @@ export function Places({ active }: { active: boolean }) {
                   <Icon name="date" size={16} />
                   전체 핀
                 </button>
-              </div>
-            )}
+              )}
+              <button
+                className={css.homes}
+                aria-haspopup="dialog"
+                onClick={() => openHomes()}
+              >
+                <Icon name="home" size={16} />
+                우리 집
+              </button>
+            </div>
             {full && (
               <button
                 className={css.exit}
@@ -779,18 +859,22 @@ export function Places({ active }: { active: boolean }) {
             >
               위치 조정
             </button>
-            <a
-              href={
-                settled
-                  ? naverSearch(temporary.point.lat + "," + temporary.point.lng)
-                  : undefined
-              }
-              aria-disabled={!settled}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              네이버지도에서 열기
-            </a>
+            {!nearHome && (
+              <a
+                href={
+                  settled
+                    ? naverSearch(
+                        temporary.point.lat + "," + temporary.point.lng,
+                      )
+                    : undefined
+                }
+                aria-disabled={!settled}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                네이버지도에서 열기
+              </a>
+            )}
           </div>
           <button
             className="primary"
@@ -878,6 +962,18 @@ export function Places({ active }: { active: boolean }) {
       {archived && (
         <Undo key={archived.id} place={archived} dismiss={dismiss} />
       )}
+      {screen?.type === "homes" && (
+        <HomeSheet
+          key={uid}
+          view={view}
+          visible={showHomes}
+          setVisible={setShowHomes}
+          close={close}
+          visit={visitHome}
+          nearby={pins.filter((p) => screen.nearby.includes(p.id))}
+          selectPlace={detail}
+        />
+      )}
       {screen?.type === "add" && (
         <Dialog title="장소 추가" onClose={close}>
           <div className={css.methods}>
@@ -885,11 +981,7 @@ export function Places({ active }: { active: boolean }) {
               <button
                 key={mode}
                 aria-label={title}
-                onClick={() =>
-                  mode === "search"
-                    ? openSearch()
-                    : setScreen({ type: "edit", mode })
-                }
+                onClick={() => setScreen({ type: "edit", mode })}
               >
                 <span>
                   <SymbolIcon name={icon} size={23} />

@@ -1,10 +1,10 @@
 // Only the static offline page is cached. Account data and media stay out of Cache Storage.
-const cacheName = "saitnal-shell-v1";
+const cacheName = "saitnal-shell-v2";
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(cacheName)
-      .then((cache) => cache.add("/offline.html"))
+      .then((cache) => cache.add(new Request("/offline.html", { cache: "reload" })))
       .then(() => self.skipWaiting()),
   );
 });
@@ -15,7 +15,7 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key.startsWith("saitnal-") && key !== cacheName)
+            .filter((key) => key.startsWith("saitnal-shell-") && key !== cacheName)
             .map((key) => caches.delete(key)),
         ),
       )
@@ -28,7 +28,10 @@ self.addEventListener("fetch", (event) => {
     new URL(event.request.url).origin === self.location.origin
   ) {
     event.respondWith(
-      fetch(event.request).catch(() => caches.match("/offline.html")),
+      fetch(event.request, { cache: "no-store" }).catch(async () => {
+        const offline = await caches.match("/offline.html", { cacheName });
+        return offline || Response.error();
+      }),
     );
   }
 });

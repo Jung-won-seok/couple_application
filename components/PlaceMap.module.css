@@ -74,6 +74,9 @@
 .fallback svg {
   color: var(--blue);
 }
+.fallback[data-status="ready"] {
+  display: none;
+}
 .fallback strong {
   font-size: 17px;
 }
@@ -338,7 +341,7 @@
 .group {
   position: absolute;
   z-index: 4;
-  right: 12px;
+  right: var(--gutter, 12px);
   border-radius: 15px;
   background: #fff;
   box-shadow:
@@ -401,7 +404,7 @@
 }
 .group {
   bottom: var(--map-group-bottom, 40px);
-  left: 12px;
+  left: var(--gutter, 12px);
   max-height: calc(100% - var(--map-group-bottom, 40px) - 14px);
   overflow-y: auto;
   overscroll-behavior: contain;

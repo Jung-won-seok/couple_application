@@ -19,6 +19,7 @@
 | 6 | [20261214100000_places.sql](../supabase/migrations/20261214100000_places.sql) | 커플 맛집, 작성자별 후기, 장소 삭제·복구, 변경 번호 |
 | 7 | [20261215043000_pair_start_day.sql](../supabase/migrations/20261215043000_pair_start_day.sql) | 새 공간을 만들 때만 시작일을 2026년 11월 22일로 설정 |
 | 8 | [20261215050000_place_links.sql](../supabase/migrations/20261215050000_place_links.sql) | 맛집과 데이트·앨범 사진 연결, 대표 사진, 변경 번호 |
+| 9 | [20261215070000_homes.sql](../supabase/migrations/20261215070000_homes.sql) | [두 사람의 집 위치와 접근 권한](homes.md), 변경 번호 |
 
 7번 마이그레이션은 기존 커플의 시작일이나 직접 등록한 기념일을 변경하지 않습니다. 기존 공간의 시작일 교정은 [별도 관리 SQL](../supabase/correct_pair_start_day.sql)로 분리했습니다. 운영 변경 승인 후 해당 공간의 ID와 시작일을 먼저 확인하고, 한 트랜잭션에서 `SET LOCAL saitnal.confirmed_couple_id`에 확인한 ID를 지정해 실행합니다. 두 계정과 좌석이 일치하고 시작일이 `2026-11-23`인 경우에만 `2026-11-22`로 바꿉니다. 커플 ID는 파일에 기록하지 않습니다.
 

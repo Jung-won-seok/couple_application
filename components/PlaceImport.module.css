@@ -8,6 +8,88 @@
 .panel :is(button, a) {
   min-height: 44px;
 }
+.preview:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.preview h3 {
+  font-size: 20px;
+}
+.preview .map {
+  position: relative;
+  height: clamp(196px, 32dvh, 305px);
+  overflow: hidden;
+  border-radius: 18px;
+}
+.recenter {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 10px;
+  border-radius: 14px;
+  box-shadow: 0 2px 9px #34356820;
+  color: var(--blue-dark);
+  background: white;
+  font-size: 13px;
+}
+.preview .map > div {
+  min-height: 0;
+}
+.preview .map:has([data-status]:not([data-status="loading"])) {
+  min-height: 240px;
+}
+.guide {
+  padding: 10px 12px;
+  border-radius: 14px;
+  color: #514f70;
+  font-size: 13px;
+  line-height: 1.5;
+  word-break: keep-all;
+  background: linear-gradient(110deg, #ebf6ff, #f4f0ff);
+}
+.confirm {
+  display: grid;
+  gap: 2px;
+}
+.confirm button:first-child {
+  min-height: 48px;
+  font-size: 16px;
+}
+@media (max-height: 710px) {
+  .panel:has(.preview:not([hidden])),
+  .preview:not([hidden]) {
+    gap: 6px;
+  }
+  .guide {
+    padding-block: 6px;
+  }
+}
+@media (orientation: landscape) and (min-width: 641px) and (max-height: 500px) {
+  :global(.dialog):has(.preview:not([hidden])) {
+    width: min(760px, 100vw - 16px - env(safe-area-inset-left) - env(safe-area-inset-right));
+    max-height: calc(100dvh - 10px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    padding-block: 10px;
+  }
+  .preview:not([hidden]) {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    column-gap: 14px;
+    align-items: start;
+  }
+  .preview .map {
+    grid-column: 1;
+    grid-row: 1 / 4;
+    height: 100%;
+    min-height: 200px;
+  }
+  .confirm {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
+  }
+}
 .intro {
   color: #575673;
   font-size: 14px;

@@ -1,6 +1,7 @@
 {
   "id": "/",
-  "name": "사잇날 · 둘이 모은 날들",
+  "name": "사잇날",
+  "description": "둘이 계획하고 함께 기록하는 데이트 앨범",
   "short_name": "사잇날",
   "lang": "ko",
   "start_url": "/",
@@ -18,7 +19,13 @@
       "src": "/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

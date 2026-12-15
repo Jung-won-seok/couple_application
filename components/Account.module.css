@@ -2,7 +2,7 @@
   position: relative;
   isolation: isolate;
   min-height: 100vh;
-  min-height: 100svh;
+  min-height: 100dvh;
   display: grid;
   place-items: center;
   padding: calc(24px + env(safe-area-inset-top))
@@ -316,6 +316,7 @@
   width: 100%;
   padding: 11px 0;
   font-size: 16px;
+  scroll-margin-block: 24px 96px;
   color: #302e53;
   border: 0;
   outline: none;
@@ -433,5 +434,42 @@
   }
   .login {
     gap: 10px;
+  }
+}
+
+/* Landscape phones keep both characters and the submit action in reach. */
+@media (min-width: 640px) and (max-height: 500px) {
+  .gate {
+    padding-block: max(12px, env(safe-area-inset-top))
+      max(12px, env(safe-area-inset-bottom));
+  }
+  .panel {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    width: min(100%, 660px);
+    padding: 16px 22px;
+    gap: 12px;
+  }
+  .panel h1 {
+    justify-self: end;
+    font-size: 21px;
+    margin: 0;
+  }
+  .login {
+    grid-column: 1 / -1;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px 20px;
+    align-items: center;
+  }
+  .picker {
+    grid-area: 1 / 1 / span 4 / 2;
+    margin: 0;
+    gap: 8px;
+  }
+  .portrait {
+    padding: 8px 0;
+  }
+  .figure {
+    max-width: 84px;
   }
 }

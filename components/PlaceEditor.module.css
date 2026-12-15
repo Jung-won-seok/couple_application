@@ -351,6 +351,10 @@
     position: static;
   }
 }
+:global(html[data-keyboard]) .footer {
+  position: static;
+  padding-bottom: 0;
+}
 
 @media (prefers-reduced-motion: no-preference) {
   .extra summary svg {

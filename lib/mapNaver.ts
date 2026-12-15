@@ -25,6 +25,7 @@ type MapInstance = {
   getCenter(): Coord;
   getZoom(): number;
   updateBy(center: Coord, zoom: number): void;
+  morph?(center: Coord, zoom: number, options: { duration: number }): void;
   getProjection(): {
     fromCoordToOffset(point: Coord): Pixel;
     fromOffsetToCoord(offset: Pixel): Coord;
@@ -140,6 +141,7 @@ type Hooks = {
   idle: (view: MapView) => void;
   click: (point: MapPoint) => void;
   moving?: (moving: boolean) => void;
+  dragStart?: () => void;
   active?: () => boolean;
 };
 
@@ -170,10 +172,17 @@ export function mountNaver(
     moving = true;
     hooks.moving?.(true);
   }
-  function set(view: MapView) {
+  function set(view: MapView, animate = false) {
     target = view;
-    if (ready && map && !sameView(read(), view))
-      map.updateBy(toCoord(view.center), view.zoom);
+    if (!ready || !map || sameView(read(), view)) return;
+    const center = toCoord(view.center);
+    if (
+      animate &&
+      map.morph &&
+      !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    )
+      map.morph(center, view.zoom, { duration: 280 });
+    else map.updateBy(center, view.zoom);
   }
   function stop() {
     if (stopped) return;
@@ -250,13 +259,22 @@ export function mountNaver(
     });
     // dragend only means the finger lifted. Momentum and pinch zoom may
     // still move the map. Publish the final center before enabling confirm.
-    listen("dragstart", beginMotion);
+    let dragging = false;
+    function drag() {
+      if (!ready || locked || dragging) return;
+      dragging = true;
+      beginMotion();
+      hooks.dragStart?.();
+    }
+    listen("dragstart", drag);
+    listen("pinch", drag);
     listen("center_changed", beginMotion);
     listen("zoom_changed", () => {
       zooming = true;
       beginMotion();
     });
     listen("idle", () => {
+      dragging = false;
       if (ready && map) {
         const view = read();
         if (!validPoint(view.center) || !Number.isFinite(view.zoom)) return;
@@ -377,7 +395,7 @@ export function mountNaver(
     stop,
     resize,
     marker,
-    currentView: () => ready && map ? read() : undefined,
+    currentView: () => (ready && map ? read() : undefined),
     projector,
     project: (p: MapPoint) => projector()(p),
     unproject: ({ x, y }: Pixel): MapPoint | null => {

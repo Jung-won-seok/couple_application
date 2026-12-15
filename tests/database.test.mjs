@@ -1009,3 +1009,98 @@ test("미등록 계정·다른 공간·동영상은 맛집 사진과 데이트 �
   assert.deepEqual(await q("select id,plan_id from media where id=$1", [photo.id]), [{ ...photo, plan_id: plan }]);
   assert.deepEqual(await q("select media_id from place_media"), [{ media_id: photo.id }]);
 });
+
+async function homesDatabase(t) {
+  const env = await placeDatabase(t);
+  const { as, install, migrate, q, room } = env;
+  await install();
+  await migrate(startDayMigration);
+  await migrate("20261215050000_place_links.sql");
+  await as(A);
+  await q("insert into places(couple_id,name) values($1,'기존 식당')", [room]);
+  await migrate("20261215070000_homes.sql");
+  await as(A);
+  // Synthetic points, not residential addresses.
+  const save = async (user, version = null, lat = 4, lng = 5, target = room) =>
+    (await q("select save_home($1,$2,$3,$4,$5) value", [target, user, lat, lng, version]))[0].value;
+  const remove = async (user, version, target = room) =>
+    (await q("select remove_home($1,$2,$3) ok", [target, user, version]))[0].ok;
+  const read = () => q("select * from homes order by user_id");
+  const versions = async () =>
+    (await q("select revision,homes_revision,places_revision,links_revision,media_revision from couples"))[0];
+  return { ...env, save, remove, read, versions };
+}
+
+test("같은 좌표도 집마다 구분하고 두 계정의 변경 번호만 갱신한다", async (t) => {
+  const { as, q, room, read, save, remove, versions } = await homesDatabase(t);
+  const initial = await versions();
+  assert.equal(initial.homes_revision, 0);
+  assert.deepEqual(await read(), []);
+  const first = await save(A);
+  assert.deepEqual(first, { user_id: A, couple_id: room, lat: 4, lng: 5, revision: first.revision });
+  await as(B);
+  assert.deepEqual(await read(), [first]);
+  const second = await save(B);
+  await as(A);
+  assert.deepEqual(await read(), [first, second]);
+  assert.equal(await save(A), null); // Two requests to create one pin.
+  const moved = await save(A, first.revision, -2, 3);
+  assert.notEqual(moved.revision, first.revision);
+  assert.equal(moved.lat, -2);
+  assert.equal(await save(A, first.revision), null);
+  assert.equal(await remove(A, first.revision), false);
+  await as(B);
+  assert.deepEqual(await read(), [moved, second]);
+  assert.equal(await remove(B, second.revision), true);
+  await as(A);
+  assert.deepEqual(await read(), [moved]);
+  await as(B);
+  const recreated = await save(B);
+  assert.notEqual(recreated.revision, second.revision);
+  assert.equal(await remove(B, second.revision), false);
+  assert.equal(await save(B, second.revision), null);
+  await as(A);
+  assert.deepEqual(await read(), [moved, recreated]);
+  assert.deepEqual(await versions(), { ...initial, revision: initial.revision + 5, homes_revision: 5 });
+  assert.deepEqual(await q("select name from places"), [{ name: "기존 식당" }]);
+});
+
+test("집 정보의 범위·소속·소유자 검증과 다른 커플·비로그인 격리", async (t) => {
+  const { as, db, q, room, read, save, remove, versions } = await homesDatabase(t);
+  for (const [lat, lng] of [[86,0], [-86,0], [0,-181], [0,181], [null,0], [0,null], ["NaN",0], [0,"Infinity"]])
+    await assert.rejects(save(A, null, lat, lng), { code: "22023" });
+  const first = await save(A);
+  const changed = await versions();
+  await db.exec("reset role");
+  const [{ id: other }] = await q("insert into couples(start_day) values(current_date) returning id");
+  await q("insert into members(user_id,couple_id,slot,nickname) values($1,$2,1,'다른 사람')", [C, other]);
+  const direct = (target, user) =>
+    q("insert into homes(couple_id,user_id,lat,lng) values($1,$2,4,5)", [target, user]);
+  await assert.rejects(direct(other, B), { code: "23503" });
+  await direct(other, C);
+  const deny = (request) => assert.rejects(request, { code: "42501" });
+  await as(B);
+  assert.deepEqual(await read(), [first]);
+  await deny(save(A, first.revision));
+  await deny(remove(A, first.revision));
+  await deny(save(B, null, 4, 5, other));
+  await deny(remove(B, first.revision, other));
+  await deny(save(null));
+  await deny(direct(room, B));
+  await deny(q("update homes set user_id=$1", [B]));
+  await deny(q("update homes set couple_id=$1", [other]));
+  await deny(q("update homes set lat=3"));
+  await deny(q("delete from homes"));
+  await as(C);
+  assert.deepEqual(await read(), []); // Only the explicitly paired accounts are active.
+  await deny(save(C));
+  await deny(save(A, first.revision));
+  await deny(remove(A, first.revision));
+  await db.exec("reset role; set role anon");
+  await deny(read());
+  await deny(save(A));
+  await deny(remove(A, first.revision));
+  await as(A);
+  assert.deepEqual(await read(), [first]);
+  assert.deepEqual(await versions(), changed);
+});

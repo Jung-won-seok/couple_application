@@ -1,12 +1,22 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
+import { changePreview, startPreview } from "../lib/importLocation";
 import type { SearchResult } from "../lib/localSearch";
+import { sameView } from "../lib/mapGeometry";
 import type { Place } from "../lib/model";
 import { parseNaverShare, type NaverImport } from "../lib/naver";
 import type { Point } from "../lib/places";
 import { usePlaceSearch } from "../lib/searchClient";
-import { SearchPreview, SearchResults } from "./PlaceSearch";
+import { PlaceMap } from "./PlaceMap";
+import { SearchHeading, SearchResults } from "./PlaceSearch";
 import { useRoom } from "./room";
 import { Icon, Notice } from "./ui";
 import css from "./PlaceImport.module.css";
@@ -34,6 +44,122 @@ type Props = {
   onContinue: (source: NaverImport, pickLocation: boolean) => void;
   onCancel: () => void;
 };
+
+// Share the result heading with ordinary search, but keep its immediate
+// tap-to-open behavior separate from this deliberate two-step selection.
+function ImportPreview({
+  item,
+  active,
+  confirm,
+  manual,
+}: {
+  item: SearchResult & Point;
+  active: boolean;
+  confirm: (point: Point) => void;
+  manual: () => void;
+}) {
+  const [state, dispatch] = useReducer(changePreview, item, startPreview);
+  const [ready, setReady] = useState(false);
+  const [settled, setSettled] = useState(false);
+  const dragging = useRef(false);
+  const section = useRef<HTMLElement>(null);
+  const { view, origin, point, before } = state;
+  const adjusting = !!before;
+  const available = active && ready && settled;
+  const pinView = { center: point ?? origin, zoom: view.zoom };
+
+  // Keep a single map for the result list. Going back, including to the
+  // same branch, always clears its unconfirmed selection and gesture state.
+  useLayoutEffect(() => {
+    dragging.current = false;
+    dispatch({ type: "reset", origin: item });
+    if (active) section.current?.focus({ preventScroll: true });
+  }, [item, active]);
+
+  return (
+    <section
+      ref={section}
+      className={css.preview}
+      aria-label="가져올 장소 위치 선택"
+      tabIndex={-1}
+      hidden={!active}
+    >
+      <SearchHeading item={item} />
+      <div className={css.map}>
+        <PlaceMap
+          {...view}
+          active={active}
+          picking
+          marker={adjusting ? undefined : point ? "temporary" : "search"}
+          originalPoint={adjusting ? origin : point ?? origin}
+          places={[]}
+          locate={false}
+          onSelect={() => {}}
+          onReady={setReady}
+          onSettledChange={(value) => {
+            if (value) dragging.current = false;
+            setSettled(value);
+          }}
+          onDragStart={() => {
+            dragging.current = adjusting;
+          }}
+          onPick={(point) => dispatch({ type: "tap", point })}
+          onView={(center, zoom) =>
+            dispatch({
+              type: "view",
+              view: { center, zoom },
+              dragged: dragging.current,
+            })
+          }
+        />
+        {!adjusting && ready && !sameView(view, pinView) && (
+          <button
+            type="button"
+            className={css.recenter}
+            disabled={!settled}
+            onClick={() =>
+              dispatch({ type: "view", view: pinView, dragged: false })
+            }
+          >
+            <Icon name="date" size={16} />
+            {point ? "선택한 위치 보기" : "검색 위치 보기"}
+          </button>
+        )}
+      </div>
+      <p role="status" className={css.guide}>
+        {adjusting
+          ? "흐린 핀은 검색 위치예요. 지도를 움직여 가운데 핀을 맞춰 주세요."
+          : point
+            ? "분홍 핀이 직접 고른 위치예요. 지도에서 다시 고를 수 있어요."
+            : "초록 핀은 검색 위치예요. 지도에서 원하는 곳을 누르거나 위치를 조정해 주세요."}
+      </p>
+      <div className={css.confirm}>
+        <button
+          type="button"
+          className="primary"
+          disabled={!available || !point}
+          onClick={() => available && point && confirm(point)}
+        >
+          <Icon name="check" size={18} /> 이 위치로 선택
+        </button>
+        {ready ? (
+          <button
+            type="button"
+            className="link"
+            disabled={!available}
+            onClick={() => dispatch({ type: adjusting ? "cancel" : "adjust" })}
+          >
+            {adjusting ? "조정 취소" : "위치 조정"}
+          </button>
+        ) : (
+          <button type="button" className="link" onClick={manual}>
+            지도에서 직접 등록
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
 
 export function PlaceImport({
   active,
@@ -108,8 +234,8 @@ export function PlaceImport({
     if (source.query) void search(source.query);
     else reset();
   }
-  // Only the user's shared text and the point they actually tapped go into
-  // the editor. The search item and its viewport stay inside SearchPreview.
+  // Only the user's shared text and their manually selected point go into
+  // the editor. The search response is never spread into a saved record.
   function proceed(point?: Point, manual = false) {
     if (!source) return;
     if (loading) reset();
@@ -251,10 +377,11 @@ export function PlaceImport({
             )}
           </div>
           {candidate && (
-            <SearchPreview
+            <ImportPreview
               item={candidate}
               active={preview}
-              onPin={(point) => proceed(point, !point)}
+              confirm={(point) => proceed(point)}
+              manual={() => proceed(undefined, true)}
             />
           )}
           {!preview && (
@@ -264,7 +391,7 @@ export function PlaceImport({
                 {loading
                   ? "장소 정보를 확인하고 있어요."
                   : results.length
-                    ? "지점을 고른 뒤 지도에서 위치를 눌러 주세요."
+                    ? "원하는 지점을 고른 뒤 지도에서 위치를 확인해 주세요."
                     : "링크만으로 정확한 위치를 알 수 없어요. 장소를 검색하거나 직접 핀을 찍어 주세요."}
               </p>
               <form
