@@ -89,6 +89,14 @@
   line-height: 1.5;
   text-wrap: balance;
 }
+.fallback:lang(ru) {
+  padding: 10px;
+  overflow: auto;
+  justify-content: safe center;
+}
+.fallback:lang(ru) > * {
+  flex-shrink: 0;
+}
 .fallback[data-status="loading"]::after {
   content: "";
   width: min(200px, 80%);
@@ -287,6 +295,16 @@
 .name[data-above="true"] {
   top: auto;
   bottom: calc(100% + 5px);
+}
+.homeCenter {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 46px;
+  height: 48px;
+  transform: translate(-50%, -100%);
+  z-index: 3;
+  pointer-events: none;
 }
 .center {
   --pin-color: #6251d3;

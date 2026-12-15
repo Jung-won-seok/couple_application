@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import { bucket, check, db } from "../lib/db";
 import type { Media } from "../lib/model";
 import { makeThumbnail } from "../lib/thumbnail";
+import { isR2, transferBlob } from "../lib/r2Transfer";
+import { mediaCommand } from "../lib/r2Client";
 import { signMedia } from "./useSignedUrl";
 import { useRoom } from "./room";
 
@@ -22,16 +24,30 @@ async function createPreview(m: Media, signal: AbortSignal) {
       signal,
     );
     signal.throwIfAborted();
-    const path = [m.couple_id, m.author_id, m.id + ".thumb.jpg"].join("/");
-    const uploaded = await bucket().upload(path, blob, {
-      upsert: false,
-      contentType: "image/jpeg",
-    });
-    if (
-      uploaded.error &&
-      !/already exists|duplicate/i.test(uploaded.error.message)
-    )
-      throw uploaded.error;
+    let path: string;
+    if (isR2(m.path)) {
+      const receipt = await transferBlob({
+        id: m.id,
+        mime: "image/jpeg",
+        thumbnail: true,
+        legacy: true,
+        data: blob,
+        command: mediaCommand(m.author_id),
+        signal,
+      });
+      path = receipt.path;
+    } else {
+      path = [m.couple_id, m.author_id, m.id + ".thumb.jpg"].join("/");
+      const uploaded = await bucket().upload(path, blob, {
+        upsert: false,
+        contentType: "image/jpeg",
+      });
+      if (
+        uploaded.error &&
+        !/already exists|duplicate/i.test(uploaded.error.message)
+      )
+        throw uploaded.error;
+    }
     // Even if the browser is backgrounded after the upload, finish registering
     // the deterministic key. Storage cleanup covers a concurrent deletion.
     check(

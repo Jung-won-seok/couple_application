@@ -123,3 +123,13 @@
   border-radius: 12px;
   padding: 6px 8px;
 }
+.date:lang(ru) {
+  flex-wrap: wrap;
+}
+.date:lang(ru) .name {
+  flex-basis: 165px;
+}
+.name:lang(ru) :is(strong, small) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

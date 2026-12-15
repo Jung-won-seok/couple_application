@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { message } from "../lib/db";
 import { protectWrite } from "../lib/appUpdate";
 import { useSignedUrl } from "./useSignedUrl";
+import { LanguageSwitch, useLocale } from "./Language";
 export const paths = {
   trash:
     "M3 6h18M10 10v7m4-7v7M5 6l1.2 14a1 1 0 0 0 1 1h9.6a1 1 0 0 0 1-1L19 6M9 6V3h6v3",
@@ -108,19 +109,27 @@ export function Dialog({
   children,
   confirmDiscard,
   dirty,
+  hasLanguagePicker = false,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   confirmDiscard?: boolean;
   dirty?: boolean;
+  hasLanguagePicker?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const { t, label, failed } = useLocale();
   const changed = useRef(false);
   function close() {
     if (
       (dirty || (confirmDiscard && changed.current)) &&
-      !window.confirm("저장하지 않은 내용이 있어요. 작성 중인 내용을 버릴까요?")
+      !window.confirm(
+        t(
+          "저장하지 않은 내용이 있어요. 작성 중인 내용을 버릴까요?",
+          "Есть несохранённые изменения. Закрыть без сохранения?",
+        ),
+      )
     )
       return;
     onClose();
@@ -153,15 +162,21 @@ export function Dialog({
     >
       <div className="dialog-head">
         <h2>{title}</h2>
+        {!hasLanguagePicker && <LanguageSwitch compact />}
         <button
           type="button"
           className="icon-btn"
           onClick={close}
-          aria-label="닫기"
+          aria-label={label("닫기")}
         >
           <Icon name="close" />
         </button>
       </div>
+      {failed && !hasLanguagePicker && (
+        <p role="alert" className="error">
+          {t("언어를 저장하지 못했어요.", "Не удалось сохранить язык.")}
+        </p>
+      )}
       {children}
     </dialog>
   );
@@ -201,9 +216,10 @@ export function useAction() {
   return { busy, error, run };
 }
 export function Notice({ text }: { text: string }) {
+  const { translate } = useLocale();
   return text ? (
     <p className="error" role="alert">
-      {text}
+      {translate(text)}
     </p>
   ) : null;
 }
@@ -218,6 +234,7 @@ export function SignedMedia({
   mime: string;
 }) {
   const { url, failed, retry } = useSignedUrl(path);
+  const { t } = useLocale();
   const [broken, setBroken] = useState("");
   if (failed || broken === url)
     return (
@@ -229,14 +246,14 @@ export function SignedMedia({
           retry();
         }}
       >
-        사진 다시 열기
+        {t("사진 다시 열기", "Открыть фото снова")}
       </button>
     );
   if (!url)
     return (
       <span
         className={"media-loading " + className}
-        aria-label="사진 불러오는 중"
+        aria-label={t("사진 불러오는 중", "Загрузка фото")}
       />
     );
   return (

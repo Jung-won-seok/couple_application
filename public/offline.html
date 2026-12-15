@@ -31,4 +31,15 @@
     <p>인터넷에 연결되면 둘의 기록을 다시 열 수 있어요.</p>
     <a href="/">다시 연결하기</a>
   </main>
+  <script>
+    let saved;
+    try { saved = localStorage.getItem("saitnal:language"); } catch {}
+    if (saved === "ru" || (!saved && /^ru(?:-|$)/i.test(navigator.language))) {
+      document.documentElement.lang = "ru";
+      document.title = "사잇날 · Нет подключения";
+      document.querySelector("h1").textContent = "Сейчас нет сети";
+      document.querySelector("p").textContent = "Когда появится интернет, можно будет снова открыть наши записи.";
+      document.querySelector("a").textContent = "Подключиться снова";
+    }
+  </script>
 </html>

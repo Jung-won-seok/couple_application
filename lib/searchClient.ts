@@ -14,6 +14,31 @@ export const searchMessages = {
 };
 export type SearchStatus = "idle" | keyof typeof searchMessages;
 
+export async function requestPlaces(query: string, signal: AbortSignal) {
+  const {
+    data: { session },
+  } = await db().auth.getSession();
+  signal.throwIfAborted();
+  if (!session) return "session";
+  const response = await fetch("/api/places/search", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + session.access_token,
+    },
+    body: JSON.stringify({ query }),
+    cache: "no-store",
+    signal,
+  });
+  if (response.status === 503) return "keys";
+  if (response.status === 429) return "quota";
+  if (response.status === 401 || response.status === 403) return "session";
+  if (!response.ok) throw new Error();
+  const data = await response.json();
+  if (!Array.isArray(data.items)) throw new Error();
+  return data.items as SearchResult[];
+}
+
 // Both dialogs use the same authenticated endpoint. Only the current search
 // survives while the user switches between the result list and the map.
 export function usePlaceSearch() {
@@ -49,33 +74,11 @@ export function usePlaceSearch() {
     const stopTimer = () => window.clearTimeout(timeout);
     controller.signal.addEventListener("abort", stopTimer, { once: true });
     try {
-      const {
-        data: { session },
-      } = await db().auth.getSession();
+      const result = await requestPlaces(query, controller.signal);
       if (controller.signal.aborted) return;
-      if (!session) return setStatus("session");
-      const response = await fetch("/api/places/search", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: "Bearer " + session.access_token,
-        },
-        body: JSON.stringify({ query }),
-        cache: "no-store",
-        signal: controller.signal,
-      });
-      if (controller.signal.aborted) return;
-      if (response.status === 503) return setStatus("keys");
-      if (response.status === 429) return setStatus("quota");
-      if (response.status === 401 || response.status === 403)
-        return setStatus("session");
-      if (!response.ok) throw new Error();
-      const data = await response.json();
-      if (!Array.isArray(data.items)) throw new Error();
-      if (!controller.signal.aborted) {
-        setResults(data.items);
-        setStatus("ready");
-      }
+      if (typeof result === "string") return setStatus(result);
+      setResults(result);
+      setStatus("ready");
     } catch {
       if (!controller.signal.aborted) {
         lastQuery.current = "";

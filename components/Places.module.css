@@ -374,6 +374,51 @@
 .jumps .homes:only-child {
   border-radius: 15px;
 }
+.jumps:lang(ru) {
+  justify-content: flex-start;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+.jumps:lang(ru) button {
+  flex: none;
+  padding-inline: 7px;
+  font-size: 13px;
+}
+.search:lang(ru) span,
+.main:lang(ru) .info :is(strong, small, .plan span) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.search:lang(ru) span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.2;
+}
+.filter:lang(ru) {
+  padding-inline: 8px;
+}
+.order:lang(ru) {
+  min-width: 0;
+}
+.order:lang(ru) select {
+  max-width: 100%;
+  min-width: 0;
+}
+.base:lang(ru) .tabs button {
+  padding-inline: 6px;
+}
+@media (max-width: 400px) {
+  .base:lang(ru) .tabs button {
+    min-width: 58px;
+  }
+  .base:lang(ru) .tabs svg,
+  .order:lang(ru) svg,
+  .bar:lang(ru) .filter svg {
+    display: none;
+  }
+}
 .exit {
   display: grid;
   place-items: center;

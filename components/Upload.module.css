@@ -193,12 +193,26 @@
 }
 .progress {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
   gap: 5px;
   font-size: 13px;
   font-weight: 650;
   color: var(--blue-dark);
   margin-bottom: 10px;
+}
+.progress span + span {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+:global(html:lang(ru)) .flags label,
+:global(html:lang(ru)) .pickers button {
+  padding: 6px;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+  text-align: center;
+}
+:global(html:lang(ru)) .flags input {
+  flex-shrink: 0;
 }
 .progress progress,
 .progress small {

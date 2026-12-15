@@ -1,5 +1,7 @@
 "use client";
 
+import { useLocale } from "./Language";
+import { placeText, placeCount } from "../lib/placeMessages";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Place, Stop } from "../lib/model";
@@ -15,9 +17,14 @@ import { useRoom } from "./room";
 import { Dialog, Empty, Icon } from "./ui";
 import styles from "./PlacePicker.module.css";
 
+function LoadingMap() {
+  const tr = placeText(useLocale().lang);
+  return <p role="status">{tr("지도를 불러오고 있어요…")}</p>;
+}
+
 const PlaceMap = dynamic(
   () => import("./PlaceMap").then((module) => module.PlaceMap),
-  { ssr: false, loading: () => <p role="status">지도를 불러오고 있어요…</p> },
+  { ssr: false, loading: LoadingMap },
 );
 
 function inputStop(point?: Point): Stop {
@@ -59,6 +66,8 @@ type PickerProps = {
 };
 
 export function PlacePicker({ stops, onAdd, onClose }: PickerProps) {
+  const { lang, t } = useLocale();
+  const tr = placeText(lang);
   const { space } = useRoom();
   const places = space.places;
   const [onMap, setOnMap] = useState(false);
@@ -97,7 +106,7 @@ export function PlacePicker({ stops, onAdd, onClose }: PickerProps) {
 
   function toggle(place: Place) {
     if (unavailable.has(place.id)) {
-      setNotice("이미 동선에 있는 장소예요. " + place.name);
+      setNotice(place.name);
       return;
     }
     setNotice("");
@@ -122,7 +131,7 @@ export function PlacePicker({ stops, onAdd, onClose }: PickerProps) {
   }
   return (
     <Dialog
-      title="장소 추가"
+      title={tr("장소 추가")}
       dirty={picking || selected.length > 0}
       onClose={onClose}
     >
@@ -130,32 +139,32 @@ export function PlacePicker({ stops, onAdd, onClose }: PickerProps) {
         <div
           className={styles.modes}
           role="group"
-          aria-label="장소를 추가하는 방법"
+          aria-label={tr("장소를 추가하는 방법")}
         >
           <button
             type="button"
             aria-pressed={!onMap}
             onClick={() => changeView(false)}
           >
-            저장한 맛집
+            {tr("저장한 맛집")}
           </button>
           <button
             type="button"
             aria-pressed={onMap}
             onClick={() => changeView(true)}
           >
-            지도에서 선택
+            {tr("지도에서 선택")}
           </button>
           <button type="button" onClick={() => add(inputStop())}>
-            직접 입력 <Icon name="right" size={14} />
+            {tr("직접 입력")} <Icon name="right" size={14} />
           </button>
         </div>
         {!picking && (
           <label className="field">
             <input
               type="search"
-              aria-label="저장한 맛집 검색"
-              placeholder="이름, 지역, 메뉴, 메모 검색"
+              aria-label={tr("저장한 맛집 검색")}
+              placeholder={tr("이름, 지역, 메뉴, 메모 검색")}
               value={search}
               onChange={(event) => {
                 setSearch(event.target.value);
@@ -173,7 +182,7 @@ export function PlacePicker({ stops, onAdd, onClose }: PickerProps) {
                   key={city}
                   onClick={() => setView({ center: cities[city], zoom: 13 })}
                 >
-                  {city}
+                  {tr(city)}
                 </button>
               ))}
               <button
@@ -181,7 +190,7 @@ export function PlacePicker({ stops, onAdd, onClose }: PickerProps) {
                 disabled={!filtered.some(located)}
                 onClick={() => setView(fitPlaces(filtered))}
               >
-                {search.trim() ? "검색 핀" : "전체 핀"}
+                {search.trim() ? tr("검색 핀") : tr("전체 핀")}
               </button>
               <button
                 type="button"
@@ -192,7 +201,7 @@ export function PlacePicker({ stops, onAdd, onClose }: PickerProps) {
                   setNotice("");
                 }}
               >
-                {picking ? "위치 선택 취소" : "새 위치 찍기"}
+                {picking ? tr("위치 선택 취소") : tr("새 위치 찍기")}
               </button>
             </div>
             <div className={styles.map} ref={map}>
@@ -212,17 +221,17 @@ export function PlacePicker({ stops, onAdd, onClose }: PickerProps) {
             </div>
             <small>
               {picking
-                ? "지점을 누르거나 중심 핀을 맞춰 주세요. 장소 이름은 다음 화면에서 입력해요."
+                ? tr("지점을 누르거나 중심 핀을 맞춰 주세요. 장소 이름은 다음 화면에서 입력해요.")
                 : search && !filtered.some(located)
-                  ? "검색 결과에 위치가 등록된 맛집이 없어요. 목록에서 확인해 보세요."
-                  : "핀을 누르면 선택돼요. 핀이 없는 맛집은 목록에서 골라 주세요."}
+                  ? tr("검색 결과에 위치가 등록된 맛집이 없어요. 목록에서 확인해 보세요.")
+                  : tr("핀을 누르면 선택돼요. 핀이 없는 맛집은 목록에서 골라 주세요.")}
             </small>
           </>
         ) : filtered.length ? (
           <div
             className={styles.results}
             role="group"
-            aria-label="저장한 맛집 목록"
+            aria-label={tr("저장한 맛집 목록")}
           >
             {filtered.map((p) => {
               const index = selectedIds.indexOf(p.id);
@@ -246,16 +255,16 @@ export function PlacePicker({ stops, onAdd, onClose }: PickerProps) {
                     <strong>{p.name}</strong>
                     <small>
                       {[
-                        p.category,
+                        tr(p.category),
                         p.address ||
                           p.menu ||
-                          (p.lat == null ? "위치 미지정" : ""),
+                          (p.lat == null ? tr("위치 미지정") : ""),
                       ]
                         .filter(Boolean)
                         .join(" · ")}
                     </small>
                   </span>
-                  {added && <small>동선에 있음</small>}
+                  {added && <small>{tr("동선에 있음")}</small>}
                 </button>
               );
             })}
@@ -263,7 +272,7 @@ export function PlacePicker({ stops, onAdd, onClose }: PickerProps) {
         ) : (
           <Empty
             icon="date"
-            title={search ? "검색 결과가 없어요" : "아직 저장한 맛집이 없어요"}
+            title={search ? tr("검색 결과가 없어요") : tr("아직 저장한 맛집이 없어요")}
             action={
               search ? (
                 <button
@@ -271,23 +280,23 @@ export function PlacePicker({ stops, onAdd, onClose }: PickerProps) {
                   className="link"
                   onClick={() => setSearch("")}
                 >
-                  검색 초기화
+                  {tr("검색 초기화")}
                 </button>
               ) : undefined
             }
           >
-            {!search && "지도에서 위치를 고르거나 직접 입력해 보세요."}
+            {!search && tr("지도에서 위치를 고르거나 직접 입력해 보세요.")}
           </Empty>
         )}
         <div className={styles.footer}>
           {notice && (
             <p role="status" className="info">
-              {notice}
+              {tr("이미 동선에 있는 장소예요.")} {notice}
             </p>
           )}
           {chosen.length !== selected.length && (
             <p role="status" className="info">
-              선택 중에 삭제된 장소는 제외했어요.
+              {tr("선택 중에 삭제된 장소는 제외했어요.")}
             </p>
           )}
           {selected.length > 0 ? (
@@ -295,13 +304,13 @@ export function PlacePicker({ stops, onAdd, onClose }: PickerProps) {
               ref={chips}
               className={styles.picks}
               role="group"
-              aria-label="선택한 순서"
+              aria-label={tr("선택한 순서")}
             >
               {selected.map((p, i) => (
                 <button
                   type="button"
                   key={p.id}
-                  aria-label={p.name + " 선택 해제"}
+                  aria-label={p.name + " " + tr("선택 해제")}
                   onClick={() => toggle(p)}
                 >
                   <span>
@@ -312,7 +321,7 @@ export function PlacePicker({ stops, onAdd, onClose }: PickerProps) {
               ))}
             </div>
           ) : (
-            <small>여러 곳을 고르면 선택한 순서대로 추가돼요.</small>
+            <small>{tr("여러 곳을 고르면 선택한 순서대로 추가돼요.")}</small>
           )}
           {picking ? (
             <button
@@ -322,8 +331,8 @@ export function PlacePicker({ stops, onAdd, onClose }: PickerProps) {
               onClick={() => add(inputStop(view.center))}
             >
               {selected.length
-                ? `선택한 ${selected.length}곳과 이 위치 추가`
-                : "이 위치로 선택"}
+                ? t(`선택한 ${selected.length}곳과 이 위치 추가`, `Добавить ${placeCount(selected.length)} и эту точку`)
+                : tr("이 위치로 선택")}
             </button>
           ) : (
             <button
@@ -333,8 +342,8 @@ export function PlacePicker({ stops, onAdd, onClose }: PickerProps) {
               disabled={!selected.length}
             >
               {selected.length
-                ? `${selected.length}곳 추가`
-                : "추가할 장소를 골라 주세요"}
+                ? t(`${selected.length}곳 추가`, `Добавить ${placeCount(selected.length)}`)
+                : tr("추가할 장소를 골라 주세요")}
             </button>
           )}
         </div>

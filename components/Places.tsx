@@ -1,4 +1,6 @@
 "use client";
+import { useLocale } from "./Language";
+import { placeText, placeCount, placeMessage } from "../lib/placeMessages";
 import {
   useCallback,
   useEffect,
@@ -100,6 +102,8 @@ function FilterDialog({
   apply: (v: Filters) => void;
   close: () => void;
 }) {
+  const { lang, t } = useLocale();
+  const tr = placeText(lang);
   const { space } = useRoom();
   const [f, set] = useState(value);
   const n = filterPlaces(space.places, query, f).length;
@@ -129,15 +133,15 @@ function FilterDialog({
     );
   }
   return (
-    <Dialog onClose={close} title="맛집 필터">
+    <Dialog onClose={close} title={tr("맛집 필터")}>
       <div className="stack">
         {options(
-          "방문 상태",
+          tr("방문 상태"),
           "visit",
-          visitGroups.map((v) => [v, v]),
+          visitGroups.map((v) => [v, tr(v)]),
         )}
-        {options("저장한 사람", "author", [
-          ["", "전체"],
+        {options(tr("저장한 사람"), "author", [
+          ["", tr("전체")],
           ...space.members.map((m): [string, string] => [
             m.user_id,
             m.nickname,
@@ -145,13 +149,13 @@ function FilterDialog({
         ])}
         {!list &&
           options(
-            "카테고리",
+            tr("카테고리"),
             "category",
-            (["전체", ...placeCategories] as const).map((v) => [v, v]),
+            (["전체", ...placeCategories] as const).map((v) => [v, tr(v)]),
           )}
-        {options("지역", "region", [
-          ["", "전체"],
-          ...regions.map((r): [string, string] => [r, r]),
+        {options(tr("지역"), "region", [
+          ["", tr("전체")],
+          ...regions.map((r): [string, string] => [r, r === "주소 미등록" ? tr(r) : r]),
         ])}
         <div className={css.apply}>
           <button
@@ -164,10 +168,10 @@ function FilterDialog({
               )
             }
           >
-            초기화
+            {tr("초기화")}
           </button>
           <button className="primary" onClick={() => apply(f)}>
-            {n}곳 보기
+            {t(n + "곳 보기", "Показать " + placeCount(n))}
           </button>
         </div>
       </div>
@@ -176,6 +180,7 @@ function FilterDialog({
 }
 
 function Archive({ close }: { close: () => void }) {
+  const tr = placeText(useLocale().lang);
   const { notify, refresh } = useRoom();
   const [rows, set] = useState<Place[]>();
   const [attempt, retry] = useState(0);
@@ -197,7 +202,7 @@ function Archive({ close }: { close: () => void }) {
   }, [attempt]);
   return (
     <Dialog
-      title="내가 삭제한 장소"
+      title={tr("내가 삭제한 장소")}
       onClose={() => {
         if (!action.busy) close();
       }}
@@ -205,17 +210,17 @@ function Archive({ close }: { close: () => void }) {
       <div className="stack">
         <p className={css.hint}>
           {rows?.length
-            ? "장소를 복구하면 두 사람의 후기도 함께 돌아와요."
+            ? tr("장소를 복구하면 두 사람의 후기도 함께 돌아와요.")
             : rows
-              ? "삭제한 장소가 없어요."
+              ? tr("삭제한 장소가 없어요.")
               : failure
                 ? ""
-                : "불러오는 중…"}
+                : tr("불러오는 중…")}
         </p>
         <Notice text={failure || action.error} />
         {(failure || action.error) && (
           <button className="secondary" onClick={() => retry((a) => a + 1)}>
-            새로 불러오기
+            {tr("새로 불러오기")}
           </button>
         )}
         {rows?.map((p) => (
@@ -227,16 +232,16 @@ function Archive({ close }: { close: () => void }) {
               action.run(async () => {
                 await restorePlace(p);
                 await refresh();
-                notify("장소를 복구했어요.");
+                notify(tr("장소를 복구했어요."));
                 close();
               })
             }
           >
             <span className={css.info}>
               <strong>{p.name}</strong>
-              <small>{p.address || p.category}</small>
+              <small>{p.address || tr(p.category)}</small>
             </span>
-            <b>복구</b>
+            <b>{tr("복구")}</b>
           </button>
         ))}
       </div>
@@ -245,6 +250,8 @@ function Archive({ close }: { close: () => void }) {
 }
 
 function Undo({ place, dismiss }: { place: Place; dismiss: () => void }) {
+  const { lang, translate } = useLocale();
+  const tr = placeText(lang);
   const { refresh, notify } = useRoom();
   const { busy, error, run } = useAction();
   const [paused, pause] = useState(false);
@@ -260,7 +267,7 @@ function Undo({ place, dismiss }: { place: Place; dismiss: () => void }) {
       onFocus={() => pause(true)}
       onBlur={() => pause(false)}
     >
-      <span>{error || place.name + " 삭제됨"}</span>
+      <span>{translate(error) || place.name + " " + tr("삭제됨")}</span>
       <button
         disabled={busy}
         onClick={() =>
@@ -268,13 +275,13 @@ function Undo({ place, dismiss }: { place: Place; dismiss: () => void }) {
             await restorePlace(place);
             await refresh();
             dismiss();
-            notify("장소와 후기를 복구했어요.");
+            notify(tr("장소와 후기를 복구했어요."));
           })
         }
       >
-        {busy ? "복구 중…" : "실행 취소"}
+        {busy ? tr("복구 중…") : tr("실행 취소")}
       </button>
-      <button aria-label="알림 닫기" disabled={busy} onClick={dismiss}>
+      <button aria-label={tr("알림 닫기")} disabled={busy} onClick={dismiss}>
         <Icon name="close" size={17} />
       </button>
     </div>
@@ -290,6 +297,7 @@ function PlaceThumbnail({
   category: Place["category"];
   count: number;
 }) {
+  const { t } = useLocale();
   const root = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(false);
   const [broken, setBroken] = useState("");
@@ -323,9 +331,8 @@ function PlaceThumbnail({
       {count > 0 && (
         <span className={css.count}>
           <Icon name="album" size={12} />
-          <span className="sr-only">사진 </span>
-          {count}
-          <span className="sr-only">장</span>
+          <span className="sr-only">{t(`사진 ${count}장`, `${count} фото`)}</span>
+          <span aria-hidden="true">{count}</span>
         </span>
       )}
     </span>
@@ -343,6 +350,8 @@ function Card({
   show: () => void;
   locate: () => void;
 }) {
+  const { lang, t } = useLocale();
+  const tr = placeText(lang);
   const { space } = useRoom();
   const member = space.members.find((m) => m.user_id === place.author_id);
   const distance = distanceMetres(place, here);
@@ -358,17 +367,17 @@ function Card({
         />
         <span className={css.info}>
           <small className={css.category}>
-            {place.category}
+            {tr(place.category)}
             {Number.isFinite(distance) &&
               " · " +
                 (distance < 1000
-                  ? Math.round(distance) + "m"
-                  : (distance / 1000).toFixed(1) + "km")}
+                  ? Math.round(distance) + t("m", " м")
+                  : t((distance / 1000).toFixed(1) + "km", (distance / 1000).toFixed(1).replace(".", ",") + " км"))}
           </small>
           <strong>{place.name}</strong>
           <small>
             {place.address ||
-              (located(place) ? "지도에 핀 표시됨" : "위치 미지정")}
+              (located(place) ? tr("지도에 핀 표시됨") : tr("위치 미지정"))}
           </small>
           {dates.length > 0 && (
             <small className={css.plan}>
@@ -380,14 +389,14 @@ function Card({
         </span>
         <span className={member?.slot === 1 ? css.dog : css.bunny}>
           <Face dog={member?.slot === 1} />
-          <span className="sr-only">{member?.nickname} 저장</span>
+          <span className="sr-only">{t((member?.nickname ?? "") + " 저장", "Автор · " + (member?.nickname ?? ""))}</span>
         </span>
       </button>
       <button
         className={css.locate}
         onClick={locate}
         aria-label={
-          place.name + (located(place) ? " 지도에서 보기" : " 위치 지정")
+          place.name + (located(place) ? " " + tr("지도에서 보기") : " " + tr("위치 지정"))
         }
       >
         <SymbolIcon name={located(place) ? "map" : "pin"} size={18} />
@@ -415,6 +424,8 @@ function samePoint(a: Point, b: Point, tolerance = 0.0000001) {
 }
 
 export function Places({ active }: { active: boolean }) {
+  const { lang, t } = useLocale();
+  const tr = placeText(lang);
   const { space, uid, notify, placeSession } = useRoom();
   const [camera, setView] = useState<PlaceSession["camera"]>(
     () => placeSession?.current?.camera ?? fitPlaces(space.places),
@@ -479,7 +490,7 @@ export function Places({ active }: { active: boolean }) {
   useEffect(() => {
     if (screen && "id" in screen && !current) {
       setScreen(null);
-      notify("다른 기기에서 이 장소를 삭제했어요.");
+      notify(tr("다른 기기에서 이 장소를 삭제했어요."));
     }
   }, [screen, current, notify]);
   useEffect(() => {
@@ -516,17 +527,17 @@ export function Places({ active }: { active: boolean }) {
     [items, order, ratings, here],
   );
   const tags = [
-    list || filters.category === "전체" ? "" : filters.category,
-    filters.visit === "전체" ? "" : filters.visit,
+    list || filters.category === "전체" ? "" : tr(filters.category),
+    filters.visit === "전체" ? "" : tr(filters.visit),
     space.members.find((m) => m.user_id === filters.author)?.nickname,
-    filters.region,
+    filters.region === "주소 미등록" ? tr(filters.region) : filters.region,
   ].filter(Boolean);
   const resultLabel =
     query || tags.length
-      ? "검색 결과"
+      ? tr("검색 결과")
       : filters.category === "전체"
-        ? "저장한 곳"
-        : filters.category;
+        ? tr("저장한 곳")
+        : tr(filters.category);
   function detail(p: Place) {
     stage(undefined);
     setScreen({ type: "detail", id: p.id });
@@ -639,22 +650,22 @@ export function Places({ active }: { active: boolean }) {
       </div>
       <strong>
         {!space.places.length
-          ? "우리 함께 가고 싶은 곳을 모아볼까?"
+          ? tr("우리 함께 가고 싶은 곳을 모아볼까?")
           : !counts.get(filters.category)
-            ? "아직 " + filters.category + "에 저장한 곳이 없어요"
-            : "조건에 맞는 장소가 없어요"}
+            ? t("아직 " + filters.category + "에 저장한 곳이 없어요", "В категории «" + tr(filters.category) + "» пока пусто")
+            : tr("조건에 맞는 장소가 없어요")}
       </strong>
       {space.places.length ? (
         <button className="link" onClick={reset}>
-          검색과 필터 초기화
+          {tr("검색과 필터 초기화")}
         </button>
       ) : (
         <div className={css.first}>
           <button className="primary" onClick={openSearch}>
-            첫 맛집 검색하기
+            {tr("첫 맛집 검색하기")}
           </button>
           <button className="secondary" onClick={() => createPin()}>
-            지도에서 핀 찍기
+            {tr("지도에서 핀 찍기")}
           </button>
         </div>
       )}
@@ -682,8 +693,8 @@ export function Places({ active }: { active: boolean }) {
                 <SymbolIcon name="search" />
                 <input
                   type="search"
-                  aria-label="저장한 장소 검색"
-                  placeholder="장소명, 지역, 메뉴 검색"
+                  aria-label={tr("저장한 장소 검색")}
+                  placeholder={tr("장소명, 지역, 메뉴 검색")}
                   enterKeyHint="search"
                   value={query}
                   onKeyDown={(e) => {
@@ -700,10 +711,10 @@ export function Places({ active }: { active: boolean }) {
               <button
                 className={css.search}
                 onClick={openSearch}
-                aria-label="맛집, 카페 또는 지역 검색"
+                aria-label={tr("맛집, 카페 또는 지역 검색")}
               >
                 <SymbolIcon name="search" />
-                <span>{query || "맛집, 카페 검색"}</span>
+                <span>{query || tr("맛집, 카페 검색")}</span>
               </button>
             )}
             <button
@@ -712,19 +723,19 @@ export function Places({ active }: { active: boolean }) {
               onClick={() => setScreen({ type: "filter" })}
             >
               <Icon name="settings" size={17} />
-              필터{tags.length || ""}
+              {tr("필터")}{tags.length || ""}
             </button>
             <button
               className="icon-btn"
               onClick={() => setScreen({ type: "archive" })}
-              aria-label="내가 삭제한 장소"
+              aria-label={tr("내가 삭제한 장소")}
             >
               <Icon name="trash" size={18} />
             </button>
             {!list && (
               <button
                 className="icon-btn"
-                aria-label="지도 전체 화면"
+                aria-label={tr("지도 전체 화면")}
                 onClick={() => expand(true)}
               >
                 <SymbolIcon name="expand" />
@@ -735,7 +746,7 @@ export function Places({ active }: { active: boolean }) {
             <div
               className={css.categories}
               role="group"
-              aria-label="장소 카테고리"
+              aria-label={tr("장소 카테고리")}
             >
               {(["전체", ...placeCategories] as const).map((category) => (
                 <button
@@ -744,7 +755,7 @@ export function Places({ active }: { active: boolean }) {
                   aria-pressed={filters.category === category}
                   onClick={() => apply(selectPlaceCategory(filters, category))}
                 >
-                  {category} <span>{counts.get(category) ?? 0}</span>
+                  {tr(category)} <span>{counts.get(category) ?? 0}</span>
                 </button>
               ))}
             </div>
@@ -755,7 +766,7 @@ export function Places({ active }: { active: boolean }) {
                 {[!list && query, ...tags].filter(Boolean).join(" · ")}
               </span>
               <button onClick={reset}>
-                초기화 <Icon name="close" size={14} />
+                {tr("초기화")} <Icon name="close" size={14} />
               </button>
             </div>
           )}
@@ -806,7 +817,7 @@ export function Places({ active }: { active: boolean }) {
                       setView({ center, zoom: 13 });
                     }}
                   >
-                    {city}
+                    {tr(city as keyof typeof cities)}
                   </button>
                 ))}
               {ready && (
@@ -817,7 +828,7 @@ export function Places({ active }: { active: boolean }) {
                   }}
                 >
                   <Icon name="date" size={16} />
-                  전체 핀
+                  {tr("전체 핀")}
                 </button>
               )}
               <button
@@ -826,21 +837,21 @@ export function Places({ active }: { active: boolean }) {
                 onClick={() => openHomes()}
               >
                 <Icon name="home" size={16} />
-                우리 집
+                {tr("우리 집")}
               </button>
             </div>
             {full && (
               <button
                 className={css.exit}
-                aria-label="전체 화면 닫기"
+                aria-label={tr("전체 화면 닫기")}
                 onClick={() => expand(false)}
               >
                 <Icon name="close" />
               </button>
             )}
-            <button className={css.add} onClick={add} aria-label="장소 추가">
+            <button className={css.add} onClick={add} aria-label={tr("장소 추가")}>
               <Icon name="plus" size={22} />
-              장소 추가
+              {tr("장소 추가")}
             </button>
           </>
         )}
@@ -848,8 +859,8 @@ export function Places({ active }: { active: boolean }) {
       {temporary && (
         <section className={css.pin}>
           <div>
-            <strong>이 위치에 핀 찍기</strong>
-            <button onClick={cancelPin}>취소</button>
+            <strong>{tr("이 위치에 핀 찍기")}</strong>
+            <button onClick={cancelPin}>{tr("취소")}</button>
           </div>
           <div>
             <button
@@ -857,7 +868,7 @@ export function Places({ active }: { active: boolean }) {
               disabled={!settled}
               onClick={() => createPin()}
             >
-              위치 조정
+              {tr("위치 조정")}
             </button>
             {!nearHome && (
               <a
@@ -872,7 +883,7 @@ export function Places({ active }: { active: boolean }) {
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                네이버지도에서 열기
+                {tr("네이버지도에서 열기")}
               </a>
             )}
           </div>
@@ -881,7 +892,7 @@ export function Places({ active }: { active: boolean }) {
             disabled={!settled}
             onClick={() => createPin(temporary.point)}
           >
-            이 위치에 장소 저장
+            {tr("이 위치에 장소 저장")}
           </button>
         </section>
       )}
@@ -890,23 +901,23 @@ export function Places({ active }: { active: boolean }) {
           <div className={css.tabs}>
             <button aria-pressed={!list} onClick={() => toggle(false)}>
               <SymbolIcon name="map" size={17} />
-              지도
+              {tr("지도")}
             </button>
             <button aria-pressed={list} onClick={() => toggle(true)}>
               <SymbolIcon name="list" size={17} />
-              목록
+              {tr("목록")}
             </button>
           </div>
           {list ? (
             <label className={css.order}>
               <Icon name="sort" size={16} />
               <select
-                aria-label="목록 정렬"
+                aria-label={tr("목록 정렬")}
                 value={order}
                 onChange={(e) => chooseOrder(e.target.value as PlaceSort)}
               >
                 {placeSorts.map((s) => (
-                  <option key={s}>{s}</option>
+                  <option key={s} value={s}>{tr(s)}</option>
                 ))}
               </select>
             </label>
@@ -919,18 +930,18 @@ export function Places({ active }: { active: boolean }) {
         </div>
       )}
       <div ref={scroll} className={css.list} hidden={!list}>
-        {locating && <p role="status">현재 위치를 확인하고 있어요…</p>}
+        {locating && <p role="status">{tr("현재 위치를 확인하고 있어요…")}</p>}
         {locationError && (
           <div className={css.error} role="alert">
-            {locationError}
+            {placeMessage(lang, locationError)}
             <button className="link" onClick={() => chooseOrder("가까운 순")}>
-              다시 시도
+              {tr("다시 시도")}
             </button>
             <button
               className="link"
               onClick={() => setScreen({ type: "filter" })}
             >
-              지역 필터
+              {tr("지역 필터")}
             </button>
           </div>
         )}
@@ -938,9 +949,9 @@ export function Places({ active }: { active: boolean }) {
           <h2>
             {resultLabel} <b>{items.length}</b>
           </h2>
-          <button onClick={add} aria-label="장소 추가">
+          <button onClick={add} aria-label={tr("장소 추가")}>
             <Icon name="plus" size={17} />
-            장소 추가
+            {tr("장소 추가")}
           </button>
         </div>
         {list && !items.length && empty}
@@ -975,20 +986,20 @@ export function Places({ active }: { active: boolean }) {
         />
       )}
       {screen?.type === "add" && (
-        <Dialog title="장소 추가" onClose={close}>
+        <Dialog title={tr("장소 추가")} onClose={close}>
           <div className={css.methods}>
             {methods.map(([mode, icon, title, hint]) => (
               <button
                 key={mode}
-                aria-label={title}
+                aria-label={tr(title)}
                 onClick={() => setScreen({ type: "edit", mode })}
               >
                 <span>
                   <SymbolIcon name={icon} size={23} />
                 </span>
                 <span className={css.info}>
-                  <strong>{title}</strong>
-                  <small>{hint}</small>
+                  <strong>{tr(title)}</strong>
+                  <small>{tr(hint)}</small>
                 </span>
                 <Icon name="right" size={17} />
               </button>

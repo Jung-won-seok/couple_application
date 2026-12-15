@@ -133,12 +133,40 @@
 }
 .picker {
   grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
+  gap: 10px;
+}
+.heading {
+  display: grid;
+  gap: 2px;
+  font-size: 14px;
+}
+.heading small {
+  color: #625f78;
+  font-size: 13px;
 }
 .map {
-  height: clamp(240px, 47dvh, 480px);
+  position: relative;
+  height: clamp(220px, 39dvh, 420px);
   border-radius: 20px;
   overflow: hidden;
+}
+.map > div {
+  min-height: 0;
+}
+.recenter {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  position: absolute;
+  inset: 10px auto auto 10px;
+  color: var(--blue-dark);
+  background: white;
+  border-radius: 14px;
+  font-size: 13px;
+  font-weight: 650;
+  box-shadow: 0 2px 9px #34356820;
+  padding-inline: 10px;
+  min-height: 44px;
 }
 .guide {
   font-size: 14px;
@@ -153,7 +181,7 @@
   font-size: 13px;
 }
 .actions {
-  margin-top: 16px;
+  margin-top: 10px;
   gap: 8px;
 }
 .actions button {
@@ -163,6 +191,29 @@
   flex: 1;
   padding-inline: 8px;
   font-size: 15px;
+}
+.options {
+  display: flex;
+  justify-content: space-evenly;
+  flex-wrap: wrap;
+}
+.options button {
+  color: var(--blue);
+  font-size: 13px;
+  font-weight: 650;
+  padding-inline: 6px;
+  min-height: 44px;
+}
+@media (max-height: 740px) and (orientation: portrait) {
+  :global(.dialog):has(.picker) {
+    max-height: calc(
+      100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px
+    );
+  }
+  .map {
+    height: 34dvh;
+    min-height: 220px;
+  }
 }
 @media (orientation: landscape) and (max-height: 520px) and (min-width: 680px) {
   :global(.dialog):has(.picker) {
@@ -179,10 +230,13 @@
     padding-block: 12px;
   }
   .picker {
-    grid-template-columns: 1.3fr 1fr;
-    align-items: center;
+    grid-template-columns: 1.2fr 1fr;
+    grid-template-rows: auto 1fr;
+    gap: 8px 14px;
   }
   .map {
+    grid-column: 1;
+    grid-row: 1 / span 2;
     height: 240px;
   }
 }

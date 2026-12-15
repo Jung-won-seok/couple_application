@@ -13,6 +13,8 @@ import { makeThumbnail } from "../lib/thumbnail";
 import { captureDay } from "../lib/uploadDate";
 import { protectWrite } from "../lib/appUpdate";
 import {
+  albumProvider,
+  mediaLimit,
   publishMedia,
   runQueue,
   selectUploads,
@@ -27,6 +29,7 @@ import {
   startTransfer,
 } from "../lib/uploadStorage";
 import { flushCleanup } from "../lib/mediaActions";
+import { useLocale } from "./Language";
 import { useRoom } from "./room";
 import { Dialog, Field, Icon } from "./ui";
 import styles from "./Upload.module.css";
@@ -40,6 +43,7 @@ type Job = UploadItem & {
 };
 
 const Picture = memo(function Picture({ job }: { job: Job }) {
+  const { t } = useLocale();
   const blob = job.prepared?.preview?.blob;
   const [url, setUrl] = useState("");
   useEffect(() => {
@@ -52,23 +56,39 @@ const Picture = memo(function Picture({ job }: { job: Job }) {
   return (
     <span className={styles.preview}>
       {url ? (
-        <img alt={job.file.name + " 미리보기"} src={url} />
+        <img alt={job.file.name + t(" 미리보기", " · миниатюра")} src={url} />
       ) : (
         <Icon name="album" />
       )}
-      {video && <span>영상</span>}
+      {video && <span>{t("영상", "Видео")}</span>}
     </span>
   );
 });
 
-function statusText(job: Job, individual: boolean) {
-  if (job.message) return job.message;
-  if (!job.prepared) return "미리보기 준비 중";
-  if (!job.prepared.preview) return "미리보기 불가 · 원본 저장 가능";
+type Locale = ReturnType<typeof useLocale>;
+function statusMessage(text: string, { t, translate }: Locale) {
+  if (text === "미리보기 준비 중") return t(text, "Подготовка миниатюры");
+  if (text === "저장 완료") return t(text, "Сохранено");
+  if (text === "다시 시도해 주세요.") return t(text, "Попробуй ещё раз.");
+  return translate(text);
+}
+function statusText(job: Job, individual: boolean, locale: Locale) {
+  const { t } = locale;
+  if (job.message) return statusMessage(job.message, locale);
+  if (!job.prepared) return t("미리보기 준비 중", "Подготовка миниатюры");
+  if (!job.prepared.preview)
+    return t(
+      "미리보기 불가 · 원본 저장 가능",
+      "Можно сохранить оригинал без миниатюры",
+    );
   const size = job.file.size / 1024;
   return (
-    (individual ? job.prepared.day + " · " : "") +
-    (size < 1024 ? Math.ceil(size) + "KB" : (size / 1024).toFixed(1) + "MB")
+    (individual ? locale.date(job.prepared.day, true) + " · " : "") +
+    (size < 1024
+      ? Math.ceil(size) + t("KB", " КБ")
+      : (size / 1024).toLocaleString(locale.locale, {
+          maximumFractionDigits: 1,
+        }) + t("MB", " МБ"))
   );
 }
 
@@ -82,6 +102,23 @@ export function Upload({
   onSaved?: (planId: string | null) => void;
 }) {
   const { space, uid, today, open, refresh, notify } = useRoom();
+  const locale = useLocale();
+  const { t, translate } = locale;
+  const provider = albumProvider();
+  const limit = (type: string) => mediaLimit(type, provider) / (1024 * 1024);
+  const photoLimit = limit("image/jpeg");
+  const movieLimit = limit("video/mp4");
+  const [offline, setOffline] = useState(false);
+  useEffect(() => {
+    const change = () => setOffline(!navigator.onLine);
+    change();
+    window.addEventListener("offline", change);
+    window.addEventListener("online", change);
+    return () => {
+      window.removeEventListener("offline", change);
+      window.removeEventListener("online", change);
+    };
+  }, []);
   const cid = space.couple.id;
   const transport = useMemo(
     () => albumTransport(uid, place?.id),
@@ -140,6 +177,7 @@ export function Upload({
       cid,
       uid,
       place ? "place" : "album",
+      provider,
     );
     if (selection.excluded.length)
       setExcluded((list) => [...selection.excluded, ...list]);
@@ -256,13 +294,26 @@ export function Upload({
       if (total) onSaved?.(planId);
       notify(
         signal.aborted
-          ? "전송을 중단했어요." +
-              (total ? " 저장한 " + total + "개는 유지돼요." : "")
+          ? t(
+              "전송을 중단했어요." +
+                (total ? " 저장한 " + total + "개는 유지돼요." : ""),
+              "Загрузка остановлена." +
+                (total ? " Сохранено файлов · " + total : ""),
+            )
           : excluded.length
-            ? total + "개 저장 완료 · 선택 시 " + excluded.length + "개 제외"
+            ? t(
+                total + "개 저장 완료 · 선택 시 " + excluded.length + "개 제외",
+                `Сохранено ${total} · пропущено ${excluded.length}`,
+              )
             : place
-              ? "사진 " + total + "장을 장소와 앨범에 저장했어요."
-              : total + "개를 앨범에 저장했어요.",
+              ? t(
+                  "사진 " + total + "장을 장소와 앨범에 저장했어요.",
+                  `Добавлено в место и альбом · ${total}`,
+                )
+              : t(
+                  total + "개를 앨범에 저장했어요.",
+                  "Добавлено в альбом · " + total,
+                ),
       );
       leave();
     }
@@ -270,7 +321,11 @@ export function Upload({
 
   return (
     <Dialog
-      title={place ? "장소 사진 올리기" : "사진·영상 올리기"}
+      title={
+        place
+          ? t("장소 사진 올리기", "Фото места")
+          : t("사진·영상 올리기", "Добавить фото и видео")
+      }
       onClose={close}
       dirty={!busy && pending.length > 0}
       confirmDiscard={!busy && !done}
@@ -285,13 +340,22 @@ export function Upload({
             <div className={styles.place}>
               <Icon name="date" size={17} />
               <strong>{place.name}</strong>
-              <span>앨범에 한 번 저장하고 연결된 데이트에 함께 표시해요.</span>
+              <span>
+                {t(
+                  "앨범에 한 번 저장하고 연결된 데이트에 함께 표시해요.",
+                  "Фото появятся в альбоме и в связанных свиданиях.",
+                )}
+              </span>
             </div>
           )}
           <input
             ref={picker}
             type="file"
-            aria-label={place ? "장소 사진" : "사진 또는 동영상"}
+            aria-label={
+              place
+                ? t("장소 사진", "Фото места")
+                : t("사진 또는 동영상", "Фото или видео")
+            }
             multiple
             accept={accept}
             hidden
@@ -300,7 +364,7 @@ export function Upload({
           <input
             ref={camera}
             type="file"
-            aria-label="카메라"
+            aria-label={t("카메라", "Камера")}
             capture="environment"
             accept={accept}
             hidden
@@ -312,52 +376,79 @@ export function Upload({
                 <Icon name="album" />
                 {place
                   ? jobs.length
-                    ? "사진 더 추가"
-                    : "사진 선택"
+                    ? t("사진 더 추가", "Добавить ещё фото")
+                    : t("사진 선택", "Выбрать фото")
                   : jobs.length
-                    ? "파일 더 추가"
-                    : "사진·영상 선택"}
+                    ? t("파일 더 추가", "Добавить ещё")
+                    : t("사진·영상 선택", "Фото и видео")}
               </button>
               <button type="button" onClick={() => camera.current?.click()}>
                 <Icon name="camera" />
-                카메라로 촬영
+                {t("카메라로 촬영", "Камера")}
               </button>
             </div>
             <p className={styles.info}>
               {place
-                ? "여러 장 선택 가능 · 한 장당 최대 50MB"
-                : "하루 업로드 개수 제한 없음 · 파일당 최대 50MB"}
+                ? t(
+                    `여러 장 선택 가능 · 한 장당 최대 ${photoLimit}MiB`,
+                    `Можно выбрать несколько фото до ${photoLimit} МиБ каждое`,
+                  )
+                : t(
+                    `사진 최대 ${photoLimit}MiB · 영상 최대 ${movieLimit}MiB`,
+                    `Фото до ${photoLimit} МиБ · видео до ${movieLimit} МиБ`,
+                  )}
+              {provider === "r2" && (
+                <>
+                  <br />
+                  {t(
+                    "앱을 종료하면 파일을 다시 선택해야 해요.",
+                    "После закрытия приложения нужно заново выбрать файлы.",
+                  )}
+                </>
+              )}
             </p>
           </div>
           {!!excluded.length && (
             <div className={styles.excluded}>
               <strong role="status">
-                저장 대상 {jobs.length}개 · 선택 시 제외 {excluded.length}개
+                {t(
+                  `저장 대상 ${jobs.length}개 · 선택 시 제외 ${excluded.length}개`,
+                  `Выбрано ${jobs.length} · пропущено ${excluded.length}`,
+                )}
               </strong>
-              <ul aria-label="제외된 파일과 사유" tabIndex={0}>
+              <ul
+                aria-label={t(
+                  "제외된 파일과 사유",
+                  "Пропущенные файлы и причины",
+                )}
+                tabIndex={0}
+              >
                 {excluded.map(({ name, reason }, index) => (
                   <li key={index}>
-                    <b>{name}</b> · {reason}
+                    <b>{name}</b> · {translate(reason)}
                   </li>
                 ))}
               </ul>
             </div>
           )}
           {jobs.length > 0 && (
-            <ul className={styles.files} aria-label="선택한 파일">
+            <ul
+              className={styles.files}
+              aria-label={t("선택한 파일", "Выбранные файлы")}
+            >
               {jobs.map((job) => (
                 <li key={job.id} data-state={job.status}>
                   <Picture job={job} />
                   <div>
                     <strong>{job.file.name}</strong>
-                    <small>{statusText(job, useFileDays)}</small>
+                    <small>{statusText(job, useFileDays, locale)}</small>
                   </div>
                   {job.status !== "done" && !busy && (
                     <button
                       className="icon-btn"
                       type="button"
                       onClick={() => remove(job)}
-                      aria-label={job.file.name + " 선택 해제"}
+                      aria-label={job.file.name + t(" 선택 해제", " · убрать")}
                     >
                       <Icon name="close" size={16} />
                     </button>
@@ -368,10 +459,16 @@ export function Upload({
           )}
           {pending.some((job) => job.prepared && !job.prepared.preview) && (
             <small className="muted">
-              미리보기가 없는 파일은 이 기기에서 열리지 않을 수 있어요.{" "}
+              {t(
+                "미리보기가 없는 파일은 이 기기에서 열리지 않을 수 있어요.",
+                "Файлы без миниатюр могут не открыться на этом устройстве.",
+              )}{" "}
               {place
-                ? "사진을 JPG로 바꿔 보세요."
-                : "사진은 JPG, 영상은 MP4(H.264)로 바꿔 보세요."}
+                ? t("사진을 JPG로 바꿔 보세요.", "Попробуй формат JPG.")
+                : t(
+                    "사진은 JPG, 영상은 MP4(H.264)로 바꿔 보세요.",
+                    "Попробуй JPG для фото и MP4 (H.264) для видео.",
+                  )}
             </small>
           )}
           {pending.length > 1 && (
@@ -381,11 +478,14 @@ export function Upload({
                 checked={individual}
                 onChange={(e) => setIndividual(e.target.checked)}
               />
-              파일별 촬영일 또는 수정일로 정리
+              {t(
+                "파일별 촬영일 또는 수정일로 정리",
+                "Использовать дату съёмки или изменения каждого файла",
+              )}
             </label>
           )}
           {!useFileDays && (
-            <Field label="앨범 날짜">
+            <Field label={t("앨범 날짜", "Дата в альбоме")}>
               <input
                 type="date"
                 required
@@ -398,36 +498,39 @@ export function Upload({
             </Field>
           )}
           {!place && (
-            <Field label="연결할 데이트">
+            <Field label={t("연결할 데이트", "Свидание")}>
               <select name="plan" defaultValue={plan?.id ?? ""}>
-                <option value="">연결하지 않음</option>
+                <option value="">{t("연결하지 않음", "Не привязывать")}</option>
                 {space.plans
                   .filter((p) => p.kind === "date" && p.start_day)
                   .sort((a, b) => b.start_day!.localeCompare(a.start_day!))
                   .map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.title} · {p.start_day}
+                      {p.title} · {locale.date(p.start_day!, true)}
                     </option>
                   ))}
               </select>
             </Field>
           )}
-          <Field label="설명">
+          <Field label={t("설명", "Описание")}>
             <input
               name="caption"
               maxLength={160}
-              placeholder="이 순간을 한마디로 (선택)"
+              placeholder={t(
+                "이 순간을 한마디로 (선택)",
+                "Пара слов об этом моменте",
+              )}
             />
           </Field>
           {!place && (
             <div className={styles.flags}>
               <label>
                 <input type="checkbox" name="fourcut" />
-                인생네컷
+                {t("인생네컷", "Фотобудка")}
               </label>
               <label>
                 <input type="checkbox" name="favorite" />
-                즐겨찾기
+                {t("즐겨찾기", "Избранное")}
               </label>
             </div>
           )}
@@ -437,21 +540,34 @@ export function Upload({
             <>
               <div role="status" className={styles.progress}>
                 <span>
-                  {done} / {jobs.length}개 저장 완료
+                  {t(
+                    `${done} / ${jobs.length}개 저장 완료`,
+                    `Сохранено ${done} / ${jobs.length}`,
+                  )}
                 </span>
                 <span>
                   {stopping
-                    ? "전송 중단 중"
-                    : current?.message || "목록 갱신 중"}
+                    ? t("전송 중단 중", "Останавливаем")
+                    : offline
+                      ? t("연결 대기 중", "Ждём подключения")
+                      : current?.message
+                        ? statusMessage(current.message, locale)
+                        : t("목록 갱신 중", "Обновление")}
                 </span>
                 <progress
-                  value={done}
+                  value={
+                    done +
+                    Number(current?.message?.match(/(\d+)%$/)?.[1] ?? 0) / 100
+                  }
                   max={jobs.length}
-                  aria-label="전체 저장 진행"
+                  aria-label={t("전체 저장 진행", "Ход загрузки")}
                 />
                 <small>
                   {stopping
-                    ? "이미 저장한 파일은 유지돼요."
+                    ? t(
+                        "이미 저장한 파일은 유지돼요.",
+                        "Загруженные файлы сохранятся.",
+                      )
                     : current?.file.name}
                 </small>
               </div>
@@ -461,23 +577,32 @@ export function Upload({
                 disabled={stopping}
                 onClick={close}
               >
-                업로드 취소
+                {t("업로드 취소", "Отменить загрузку")}
               </button>
             </>
           ) : (
             <>
               {!!failed.length && (
                 <p role="alert">
-                  {done}개 저장 완료 · {failed.length}개 실패
+                  {t(
+                    `저장 완료 ${done}개 · 실패 ${failed.length}개`,
+                    `Сохранено ${done} · ошибок ${failed.length}`,
+                  )}
                   <br />
                   {failed.every((job) => job.message === failed[0].message)
-                    ? failed[0].message
-                    : "파일 목록에서 각각의 실패 사유를 확인해 주세요."}
+                    ? statusMessage(
+                        failed[0].message ?? "다시 시도해 주세요.",
+                        locale,
+                      )
+                    : t(
+                        "파일 목록에서 각각의 실패 사유를 확인해 주세요.",
+                        "Посмотри причины ошибок в списке файлов.",
+                      )}
                 </p>
               )}
               {pending.length === 0 && done > 0 ? (
                 <button type="button" className="primary wide" onClick={leave}>
-                  완료
+                  {t("완료", "Готово")}
                 </button>
               ) : (
                 <button
@@ -486,13 +611,23 @@ export function Upload({
                   disabled={!pending.length}
                 >
                   {failed.length === pending.length && failed.length
-                    ? "실패한 " + failed.length + "개 다시 시도"
+                    ? t(
+                        "실패한 " + failed.length + "개 다시 시도",
+                        "Повторить неудачные загрузки · " + failed.length,
+                      )
                     : place
                       ? pending.length
-                        ? pending.length + "장 저장"
-                        : "사진 저장"
-                      : (pending.length ? pending.length + "개 " : "") +
-                        "앨범에 저장"}
+                        ? t(
+                            pending.length + "장 저장",
+                            "Сохранить фото · " + pending.length,
+                          )
+                        : t("사진 저장", "Сохранить фото")
+                      : t(
+                          (pending.length ? pending.length + "개 " : "") +
+                            "앨범에 저장",
+                          "В альбом" +
+                            (pending.length ? " · " + pending.length : ""),
+                        )}
                 </button>
               )}
             </>

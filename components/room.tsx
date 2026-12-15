@@ -2,6 +2,7 @@
 import { createContext, useContext, type RefObject } from "react";
 import type { Space, Plan, Media, Kind, Category, Place } from "../lib/model";
 import type { Viewport } from "../lib/places";
+import type { QuizSession } from "../lib/quiz";
 export type Tab = "home" | "calendar" | "date" | "album" | "us";
 export type Panel =
   | {
@@ -31,6 +32,7 @@ export type PlaceSession = {
 };
 export type Room = {
   placeSession?: RefObject<PlaceSession | null>;
+  quizSession?: RefObject<QuizSession | null>;
   space: Space;
   uid: string;
   today: string;

@@ -15,8 +15,8 @@ export function countdown(day: Day, today = koreaDay()) {
   const d = distance(today, day);
   return d === 0 ? "D-day" : d > 0 ? "D-" + d : "D+" + Math.abs(d);
 }
-export function pretty(day: Day, year = false) {
-  return new Intl.DateTimeFormat("ko-KR", {
+export function pretty(day: Day, year = false, lang: "ko" | "ru" = "ko") {
+  return new Intl.DateTimeFormat(lang === "ru" ? "ru-RU" : "ko-KR", {
     timeZone: "UTC",
     ...(year ? { year: "numeric" as const } : {}),
     month: "long",

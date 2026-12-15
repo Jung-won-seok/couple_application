@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { updateBlocked, versionReader } from "../lib/appUpdate";
 import { Dialog, Icon } from "./ui";
+import { useLocale } from "./Language";
 import styles from "./Pwa.module.css";
 
 const current = process.env.SAITNAL_COMPILED_BUILD;
@@ -20,7 +21,10 @@ async function readBuild(signal: AbortSignal) {
   return (await response.json()).version;
 }
 
-export function useAppUpdate() {
+export function useAppUpdate({
+  t,
+  translate,
+}: Pick<ReturnType<typeof useLocale>, "t" | "translate">) {
   const [target, setTarget] = useState("");
   const [feedback, setFeedback] = useState("");
   const [checking, setChecking] = useState(false);
@@ -165,15 +169,17 @@ export function useAppUpdate() {
   const banner = (target || notice) && (
     <aside
       className={styles.banner}
-      aria-label="사잇날 업데이트"
+      aria-label={t("사잇날 업데이트", "Обновление приложения")}
       aria-live="polite"
     >
-      {target && <strong>새 버전이 준비됐어요</strong>}
-      {notice && <span role="status">{notice}</span>}
+      {target && (
+        <strong>{t("새 버전이 준비됐어요", "Доступна новая версия")}</strong>
+      )}
+      {notice && <span role="status">{translate(notice)}</span>}
       <div>
         {target && (
           <button disabled={checking} className="primary" onClick={apply}>
-            지금 업데이트
+            {t("지금 업데이트", "Обновить")}
           </button>
         )}
         <button
@@ -185,7 +191,7 @@ export function useAppUpdate() {
             setNotice("");
           }}
         >
-          {target ? "나중에" : "확인"}
+          {target ? t("나중에", "Позже") : t("확인", "Понятно")}
         </button>
       </div>
     </aside>
@@ -212,6 +218,7 @@ function AppSettings({
   feedback: string;
   check: () => void;
 }) {
+  const { t, translate } = useLocale();
   const [standalone, setStandalone] = useState<boolean>();
   const [guide, showGuide] = useState(false);
   useEffect(() => {
@@ -227,60 +234,94 @@ function AppSettings({
   }, []);
   const development = process.env.NODE_ENV !== "production";
   return (
-    <section aria-label="앱 설정" className={styles.settings}>
+    <section
+      aria-label={t("앱 설정", "Настройки приложения")}
+      className={styles.settings}
+    >
       {standalone === false && (
         <button onClick={() => showGuide(true)}>
           <Icon name="home" />
-          <strong>홈 화면에 추가하는 방법</strong>
+          <strong>
+            {t("홈 화면에 추가하는 방법", "Как добавить на экран «Домой»")}
+          </strong>
           <Icon name="right" size={17} />
         </button>
       )}
       <button
         onClick={check}
         disabled={checking || development}
-        aria-label="업데이트 확인"
+        aria-label={t("업데이트 확인", "Проверить обновления")}
       >
         <Icon name="spark" />
         <span>
-          <strong>업데이트 확인</strong>
+          <strong>{t("업데이트 확인", "Проверить обновления")}</strong>
           <small role="status">
             {development
-              ? "운영 빌드에서 확인할 수 있어요."
+              ? t(
+                  "운영 빌드에서 확인할 수 있어요.",
+                  "Доступно в основной версии приложения.",
+                )
               : checking
-                ? "확인 중…"
-                : feedback}
+                ? t("확인 중…", "Проверяем…")
+                : translate(feedback)}
           </small>
         </span>
         <Icon name="right" size={17} />
       </button>
       {!standalone && guide && (
         <Dialog
-          title="홈 화면에 추가하는 방법"
+          title={t("홈 화면에 추가하는 방법", "Как добавить на экран «Домой»")}
           onClose={() => showGuide(false)}
         >
           <div className={styles.guide}>
             <img src="/apple-touch-icon.png" width="68" height="68" alt="" />
-            <strong>사잇날을 앱처럼 열어 보세요</strong>
-            <p>두 사람의 아이폰에 각각 추가해 주세요.</p>
+            <strong>
+              {t(
+                "사잇날을 앱처럼 열어 보세요",
+                "Открывай 사잇날 как приложение",
+              )}
+            </strong>
+            <p>
+              {t(
+                "두 사람의 아이폰에 각각 추가해 주세요.",
+                "Добавьте его на каждый iPhone.",
+              )}
+            </p>
             <ol>
               <li>
-                Safari에서 사잇날을 열고 <b>공유</b>를 눌러요.
+                {t(
+                  "Safari에서 사잇날을 열고 ",
+                  "Открой 사잇날 в Safari и нажми ",
+                )}
+                <b>{t("공유", "«Поделиться»")}</b>
+                {t("를 눌러요.", ".")}
               </li>
               <li>
-                <b>홈 화면에 추가</b>를 선택해요.
+                {t("", "Выбери ")}
+                <b>{t("홈 화면에 추가", "«На экран „Домой“»")}</b>
+                {t("를 선택해요.", ".")}
                 <small>
-                  보이지 않으면 목록 맨 아래 ‘동작 편집’에서 추가해요.
+                  {t(
+                    "보이지 않으면 목록 맨 아래 ‘동작 편집’에서 추가해요.",
+                    "Если пункта нет, найди его в разделе «Изменить действия» внизу.",
+                  )}
                 </small>
               </li>
               <li>
-                <b>웹 앱으로 열기</b>가 보이면 켜 주세요.
+                {t("", "Если есть такая опция, включи ")}
+                <b>{t("웹 앱으로 열기", "«Открывать как веб-приложение»")}</b>
+                {t("가 보이면 켜 주세요.", ".")}
               </li>
               <li>
-                이름을 <b>사잇날</b>로 확인하고 <b>추가</b>를 눌러요.
+                {t("이름을 ", "Проверь название ")}
+                <b>사잇날</b>
+                {t("로 확인하고 ", " и нажми ")}
+                <b>{t("추가", "«Добавить»")}</b>
+                {t("를 눌러요.", ".")}
               </li>
             </ol>
             <button className="primary" onClick={() => showGuide(false)}>
-              확인했어요
+              {t("확인했어요", "Понятно")}
             </button>
           </div>
         </Dialog>

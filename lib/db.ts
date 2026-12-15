@@ -10,6 +10,7 @@ let client: SupabaseClient | undefined;
 export function db() {
   if (!url || !key) throw new Error("Supabase 연결 설정을 먼저 완료해 주세요.");
   return (client ??= createClient(url, key, {
+    global: { fetch: (input, init) => fetch(input, { ...init, cache: "no-store" }) },
     auth: { detectSessionInUrl: false },
   }));
 }

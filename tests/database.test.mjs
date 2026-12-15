@@ -2,6 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
+import { checkQuiz } from "./quiz-database.mjs";
+import { checkR2 } from "./r2-database.mjs";
+import { checkAboutCards } from "./aboutCards.database.mjs";
 
 const A = "10000000-0000-4000-8000-000000000001",
   B = "10000000-0000-4000-8000-000000000002",
@@ -602,6 +605,10 @@ test("두 계정의 데이트, 앨범, 접근 정책을 실제 PostgreSQL 엔진
   assert.equal((await q("select * from moments")).length, 0);
 });
 
+test("퀴즈 마이그레이션 · 기존 답변 보존, 양쪽 확정 전 제출 사실 비공개, 예측 검증", async t => {
+  await checkQuiz(await linkedPlaces(t), A, B, C);
+});
+
 async function placeDatabase(t) {
   const env = await albumDatabase(t);
   await env.album();
@@ -1010,6 +1017,10 @@ test("미등록 계정·다른 공간·동영상은 맛집 사진과 데이트 �
   assert.deepEqual(await q("select media_id from place_media"), [{ media_id: photo.id }]);
 });
 
+test("내 소개 카드는 즉시 공유되고 작성자만 변경하며 이전 번역과 충돌을 처리한다", async (t) => {
+  await checkAboutCards(await linkedPlaces(t), A, B, C);
+});
+
 async function homesDatabase(t) {
   const env = await placeDatabase(t);
   const { as, install, migrate, q, room } = env;
@@ -1103,4 +1114,8 @@ test("집 정보의 범위·소속·소유자 검증과 다른 커플·비로그
   await as(A);
   assert.deepEqual(await read(), [first]);
   assert.deepEqual(await versions(), changed);
+});
+
+test("전체 마이그레이션과 언어 설정 격리, R2 검증·기존 앨범·장소 연결·삭제 재시도 권한", async (t) => {
+  await checkR2(await placeDatabase(t), A, B, C);
 });

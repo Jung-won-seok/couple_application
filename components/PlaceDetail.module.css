@@ -264,6 +264,20 @@
   grid-template-columns: 65px minmax(0, 1fr);
   gap: 5px;
 }
+.facts:lang(ru) div {
+  grid-template-columns: minmax(0, 1fr);
+}
+.row:lang(ru),
+.byline:lang(ru),
+.management:lang(ru) {
+  flex-wrap: wrap;
+}
+.author:lang(ru),
+.byline:lang(ru) strong,
+.facts:lang(ru) dd {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
 
 .facts dt {
   font-size: 13px;

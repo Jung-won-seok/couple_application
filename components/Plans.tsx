@@ -12,7 +12,7 @@ import {
   type Stop,
 } from "../lib/model";
 import { check, db } from "../lib/db";
-import { pretty } from "../lib/calendar";
+import { useLocale } from "./Language";
 import { useRoom, type Panel } from "./room";
 import { canNavigate, naverApp, naverWeb } from "../lib/naver";
 import { alreadyAdded, PlacePicker, snapshotStop } from "./PlacePicker";
@@ -20,7 +20,7 @@ import placeStyles from "./PlacePicker.module.css";
 import styles from "./Everyday.module.css";
 import { Dialog, Empty, Field, Icon, Notice, Section, useAction } from "./ui";
 type EditPanel = Extract<Panel, { type: "edit" }>;
-function prepareItinerary(panel: EditPanel, from: string) {
+function prepareItinerary(panel: EditPanel, from: string, lang: "ko" | "ru") {
   const stops = [...(panel.plan?.stops ?? [])];
   const presets = panel.presetPlaces ?? [];
   let first: Place | undefined;
@@ -44,9 +44,11 @@ function prepareItinerary(panel: EditPanel, from: string) {
         : "체험";
   const title =
     first &&
-    (panel.bucket || first.name.length > 95
+    (panel.bucket || first.name.length > (lang === "ru" ? 89 : 95)
       ? first.name
-      : first.name + " 데이트");
+      : lang === "ru"
+        ? "Свидание · " + first.name
+        : first.name + " 데이트");
   return { stops, title, category, skipped, hasNew: Boolean(first) };
 }
 
@@ -61,16 +63,19 @@ function mapDestination(s: Stop) {
 }
 
 function StopPosition({ stop }: { stop: Stop }) {
+  const { t } = useLocale();
   if (stop.address) return <small>{stop.address}</small>;
   if (typeof stop.lat !== "number" || typeof stop.lng !== "number") return null;
   return (
     <small>
-      지도 위치 · {stop.lat.toFixed(5)}, {stop.lng.toFixed(5)}
+      {t("지도 위치", "На карте")} · {stop.lat.toFixed(5)},{" "}
+      {stop.lng.toFixed(5)}
     </small>
   );
 }
 
 function StopLinks({ stop }: { stop: Stop }) {
+  const { t } = useLocale();
   const destination = mapDestination(stop);
   const route = canNavigate(destination);
   const web =
@@ -80,12 +85,19 @@ function StopLinks({ stop }: { stop: Stop }) {
   return (
     <div className={placeStyles.directions}>
       <a href={web} target="_blank" rel="noreferrer">
-        {search ? "네이버 지도 검색 ↗" : "지도 열기 ↗"}
+        {search
+          ? t("네이버 지도 검색 ↗", "Поиск в Naver ↗")
+          : t("지도 열기 ↗", "Открыть карту ↗")}
       </a>
       {route && (
         <details>
-          <summary>길찾기</summary>
-          <small>네이버 지도 앱이 없다면 위의 웹 지도를 이용해 주세요.</small>
+          <summary>{t("길찾기", "Маршрут")}</summary>
+          <small>
+            {t(
+              "네이버 지도 앱이 없다면 위의 웹 지도를 이용해 주세요.",
+              "Если приложения Naver Map нет, открой карту по ссылке выше.",
+            )}
+          </small>
           <div>
             {(["walk", "transit", "car"] as const).map((mode) => (
               <button
@@ -99,7 +111,13 @@ function StopLinks({ stop }: { stop: Stop }) {
                   );
                 }}
               >
-                {{ walk: "도보", transit: "대중교통", car: "자동차" }[mode]}
+                {
+                  {
+                    walk: t("도보", "Пешком"),
+                    transit: t("대중교통", "Транспорт"),
+                    car: t("자동차", "На машине"),
+                  }[mode]
+                }
               </button>
             ))}
           </div>
@@ -110,6 +128,7 @@ function StopLinks({ stop }: { stop: Stop }) {
 }
 
 export function PlanEditor({ panel }: { panel: EditPanel }) {
+  const { lang, t, label, date: pretty } = useLocale();
   const { space, open, refresh, today, notify } = useRoom(),
     p = panel.plan,
     a = useAction();
@@ -118,7 +137,7 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
   const [from, setFrom] = useState(p?.start_day || panel.day || today),
     [to, setTo] = useState(p?.end_day || panel.day || today),
     [annual, setAnnual] = useState(p?.annual ?? false);
-  const [initial] = useState(() => prepareItinerary(panel, from));
+  const [initial] = useState(() => prepareItinerary(panel, from, lang));
   const [stops, setStops] = useState<Stop[]>(initial.stops),
     [category, setCategory] = useState<Category>(
       p?.category ?? panel.category ?? initial.category,
@@ -181,7 +200,12 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
       const repeats = kind === "anniversary" && annual;
       const end = repeats ? from : to;
       if (!noDay && end < from)
-        throw new Error("마지막 날은 시작일과 같거나 그 뒤여야 해요.");
+        throw new Error(
+          t(
+            "마지막 날은 시작일과 같거나 그 뒤여야 해요.",
+            "Конец не может быть раньше начала.",
+          ),
+        );
       const itinerary =
         kind === "date"
           ? stops.map((s) => ({
@@ -196,11 +220,24 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
             }))
           : [];
       for (const s of itinerary) {
-        if (!s.name) throw new Error("방문할 장소 이름을 입력해 주세요.");
+        if (!s.name)
+          throw new Error(
+            t("방문할 장소 이름을 입력해 주세요.", "Укажи название места."),
+          );
         if (s.url && !webUrl(s.url))
-          throw new Error("지도 링크는 http 또는 https 주소로 입력해 주세요.");
+          throw new Error(
+            t(
+              "지도 링크는 http 또는 https 주소로 입력해 주세요.",
+              "Ссылка на карту должна начинаться с http или https.",
+            ),
+          );
         if (s.day && (s.day < from || s.day > end))
-          throw new Error("방문일은 데이트 기간 안에서 선택해 주세요.");
+          throw new Error(
+            t(
+              "방문일은 데이트 기간 안에서 선택해 주세요.",
+              "Выбери день в пределах свидания.",
+            ),
+          );
       }
       const values = {
         title: String(f.get("title")).trim(),
@@ -211,7 +248,8 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
         stops: itinerary,
         memo: String(f.get("memo") || "").trim(),
       };
-      if (!values.title) throw new Error("제목을 입력해 주세요.");
+      if (!values.title)
+        throw new Error(t("제목을 입력해 주세요.", "Добавь название."));
       const result = p
         ? await db()
             .from("plans")
@@ -228,10 +266,17 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
       const saved = check(result);
       if (!saved)
         throw new Error(
-          "상대가 먼저 수정했어요. 창을 닫고 최신 일정을 다시 열어 주세요.",
+          t(
+            "상대가 먼저 수정했어요. 창을 닫고 최신 일정을 다시 열어 주세요.",
+            "Планы уже изменились. Закрой окно и открой событие снова.",
+          ),
         );
       await refresh();
-      notify(noDay ? "버킷리스트에 담았어요." : "캘린더에 저장했어요.");
+      notify(
+        noDay
+          ? t("버킷리스트에 담았어요.", "Добавлено в мечты.")
+          : t("캘린더에 저장했어요.", "Сохранено в календаре."),
+      );
       open({ type: "detail", id: saved.id });
     });
   }
@@ -240,12 +285,12 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
       dirty={dirty}
       title={
         p && !p.start_day && !bucket
-          ? "데이트로 잡기"
+          ? t("데이트로 잡기", "Назначить свидание")
           : p
-            ? "기록 수정"
+            ? t("기록 수정", "Изменить запись")
             : bucket
-              ? "버킷리스트에 담기"
-              : "일정 추가"
+              ? t("버킷리스트에 담기", "Добавить мечту")
+              : t("일정 추가", "Новое событие")
       }
       onClose={() => {
         if (!a.busy) open(p ? { type: "detail", id: p.id } : null);
@@ -253,7 +298,7 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
     >
       <form className="stack" onSubmit={save} onChange={() => setDirty(true)}>
         {!p && !panel.bucket && !initial.hasNew && (
-          <Field label="일정 종류">
+          <Field label={t("일정 종류", "Тип события")}>
             <select
               value={kind}
               onChange={(e) => {
@@ -263,7 +308,7 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
             >
               {Object.entries(kindName).map(([k, v]) => (
                 <option key={k} value={k}>
-                  {v}
+                  {label(v)}
                 </option>
               ))}
             </select>
@@ -271,47 +316,73 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
         )}
         {kind === "personal" && (
           <p className="info">
-            두 사람이 함께 보는 개인 일정이에요. 서로 수정하거나 삭제할 수
-            있어요.
+            {t(
+              "두 사람이 함께 보는 개인 일정이에요. 서로 수정하거나 삭제할 수 있어요.",
+              "Личные планы видны вам обоим. Каждый может их изменить или удалить.",
+            )}
           </p>
         )}
         {kind !== "date" && stops.length > 0 && (
           <p className="info">
-            작성한 동선을 함께 저장하려면 일정 종류에서 데이트를 선택해 주세요.
+            {t(
+              "작성한 동선을 함께 저장하려면 일정 종류에서 데이트를 선택해 주세요.",
+              "Чтобы сохранить маршрут, выбери тип «Свидания».",
+            )}
           </p>
         )}
         {initial.hasNew && (
           <p className="info">
-            {p ? "기존 동선 끝에 장소를 담았어요." : "장소를 동선에 담았어요."}{" "}
+            {p
+              ? t(
+                  "기존 동선 끝에 장소를 담았어요.",
+                  "Место добавлено в конец маршрута.",
+                )
+              : t("장소를 동선에 담았어요.", "Место добавлено в маршрут.")}{" "}
             {bucket
-              ? "순서와 메모를 확인한 뒤 저장해 주세요."
-              : "장소별 방문일과 시간, 메모를 확인한 뒤 저장해 주세요."}
+              ? t(
+                  "순서와 메모를 확인한 뒤 저장해 주세요.",
+                  "Проверь порядок и заметки перед сохранением.",
+                )
+              : t(
+                  "장소별 방문일과 시간, 메모를 확인한 뒤 저장해 주세요.",
+                  "Проверь дату, время и заметки для каждого места.",
+                )}
           </p>
         )}
         {initial.skipped > 0 && (
           <p className="info" role="status">
-            이미 동선에 있는 {initial.skipped}곳은 중복해서 넣지 않았어요.
+            {t(
+              `이미 동선에 있는 ${initial.skipped}곳은 중복해서 넣지 않았어요.`,
+              `Пропущено повторных мест в маршруте — ${initial.skipped}.`,
+            )}
           </p>
         )}
-        <Field label="제목">
+        <Field label={t("제목", "Название")}>
           <input
             name="title"
             maxLength={100}
             required
             defaultValue={p?.title ?? initial.title}
             placeholder={
-              bucket ? "둘이 가고 싶은 곳이나 하고 싶은 일" : "어떤 날인가요?"
+              bucket
+                ? t(
+                    "둘이 가고 싶은 곳이나 하고 싶은 일",
+                    "Куда пойдём или что сделаем?",
+                  )
+                : t("어떤 날인가요?", "Что за событие?")
             }
           />
         </Field>
         {kind === "date" && (
-          <Field label="분류">
+          <Field label={t("분류", "Категория")}>
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value as Category)}
             >
               {categories.map((c) => (
-                <option key={c}>{c}</option>
+                <option key={c} value={c}>
+                  {label(c)}
+                </option>
               ))}
             </select>
           </Field>
@@ -323,13 +394,16 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
               checked={bucket}
               onChange={(e) => setBucket(e.target.checked)}
             />
-            날짜는 나중에 정하고 버킷리스트에 담기
+            {t(
+              "날짜는 나중에 정하고 버킷리스트에 담기",
+              "Добавить в мечты и выбрать дату позже",
+            )}
           </label>
         )}
         {!bucket && (
           <>
             <div className="form-grid">
-              <Field label="시작일">
+              <Field label={t("시작일", "Начало")}>
                 <input
                   required
                   type="date"
@@ -349,7 +423,7 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
                 />
               </Field>
               {!(kind === "anniversary" && annual) && (
-                <Field label="마지막 날">
+                <Field label={t("마지막 날", "Конец")}>
                   <input
                     required
                     type="date"
@@ -367,7 +441,7 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
                   checked={annual}
                   onChange={(e) => setAnnual(e.target.checked)}
                 />
-                매년 반복
+                {t("매년 반복", "Повторять ежегодно")}
               </label>
             )}
           </>
@@ -376,7 +450,8 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
           <div className="stack">
             <div className="section-head">
               <h3>
-                방문 순서 <small>(선택)</small>
+                {t("방문 순서", "Маршрут")}{" "}
+                <small>{t("(선택)", "(по желанию)")}</small>
               </h3>
               <button
                 type="button"
@@ -384,14 +459,15 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
                 disabled={a.busy}
                 onClick={() => setPicking(true)}
               >
-                <Icon name="plus" size={16} /> 장소 추가
+                <Icon name="plus" size={16} />{" "}
+                {t("장소 추가", "Добавить место")}
               </button>
             </div>
             {stops.length > 1 && (
               <ol
                 ref={order}
                 className={placeStyles.order}
-                aria-label="방문 순서 변경"
+                aria-label={t("방문 순서 변경", "Порядок мест")}
               >
                 {stops.map((s, i) => (
                   <li key={i}>
@@ -401,7 +477,9 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
                       className={placeStyles.jump}
                       onClick={() => nameFields.current[i]?.focus()}
                     >
-                      <strong>{s.name || "장소 이름 입력"}</strong>
+                      <strong>
+                        {s.name || t("장소 이름 입력", "Укажи место")}
+                      </strong>
                       {((!bucket && s.day) || s.time) && (
                         <small>
                           {[!bucket && s.day && pretty(s.day), s.time]
@@ -413,7 +491,10 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
                     <button
                       type="button"
                       className={placeStyles.up}
-                      aria-label={`${i + 1}번째 장소 위로`}
+                      aria-label={t(
+                        `${i + 1}번째 장소 위로`,
+                        `Передвинуть место ${i + 1} вверх`,
+                      )}
                       disabled={!i || a.busy}
                       onClick={() => move(i, -1)}
                     >
@@ -422,7 +503,10 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
                     <button
                       type="button"
                       className={placeStyles.down}
-                      aria-label={`${i + 1}번째 장소 아래로`}
+                      aria-label={t(
+                        `${i + 1}번째 장소 아래로`,
+                        `Передвинуть место ${i + 1} вниз`,
+                      )}
                       disabled={i === stops.length - 1 || a.busy}
                       onClick={() => move(i, 1)}
                     >
@@ -434,13 +518,16 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
             )}
             {stops.map((s, i) => (
               <fieldset key={i} className="stop-edit">
-                <legend>{i + 1}번째 장소</legend>
+                <legend>{t(`${i + 1}번째 장소`, `Место ${i + 1}`)}</legend>
                 {s.place_id && (
                   <small>
-                    이 동선에서 수정해도 저장한 맛집 정보는 그대로예요.
+                    {t(
+                      "이 동선에서 수정해도 저장한 맛집 정보는 그대로예요.",
+                      "Изменится только маршрут. Карточка места останется прежней.",
+                    )}
                   </small>
                 )}
-                <Field label="장소 이름">
+                <Field label={t("장소 이름", "Название места")}>
                   <input
                     ref={(el) => {
                       nameFields.current[i] = el;
@@ -454,7 +541,7 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
                 <StopPosition stop={s} />
                 <div className="form-grid">
                   {!bucket && (
-                    <Field label="방문일">
+                    <Field label={t("방문일", "Дата визита")}>
                       <input
                         type="date"
                         min={from}
@@ -464,7 +551,7 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
                       />
                     </Field>
                   )}
-                  <Field label="시간">
+                  <Field label={t("시간", "Время")}>
                     <input
                       type="time"
                       value={s.time}
@@ -472,21 +559,24 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
                     />
                   </Field>
                 </div>
-                <Field label="지도 링크">
+                <Field label={t("지도 링크", "Ссылка на карту")}>
                   <input
                     type="url"
                     autoCapitalize="none"
                     autoCorrect="off"
                     placeholder={
                       s.lat != null
-                        ? "저장하면 지도 링크를 만들어요"
+                        ? t(
+                            "저장하면 지도 링크를 만들어요",
+                            "Ссылка появится после сохранения",
+                          )
                         : "https://"
                     }
                     value={s.url}
                     onChange={(e) => setStop(i, "url", e.target.value)}
                   />
                 </Field>
-                <Field label="장소 메모">
+                <Field label={t("장소 메모", "Заметка о месте")}>
                   <input
                     value={s.memo}
                     maxLength={s.place_id ? 1000 : 300}
@@ -496,7 +586,10 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
                 <div className={"mini-actions " + styles.stopActions}>
                   <button
                     type="button"
-                    aria-label={`${i + 1}번째 장소 삭제`}
+                    aria-label={t(
+                      `${i + 1}번째 장소 삭제`,
+                      `Убрать место ${i + 1}`,
+                    )}
                     aria-expanded={removingStop === i}
                     className="danger"
                     onClick={() => {
@@ -504,15 +597,21 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
                       else setRemovingStop(removingStop === i ? null : i);
                     }}
                   >
-                    장소 삭제
+                    {t("장소 삭제", "Убрать место")}
                   </button>
                 </div>
                 {removingStop === i && (
                   <div className="confirm">
                     <p>
-                      {i + 1}번째 장소를 동선에서 뺄까요?
+                      {t(
+                        `${i + 1}번째 장소를 동선에서 뺄까요?`,
+                        `Убрать место ${i + 1} из маршрута?`,
+                      )}
                       {s.place_id &&
-                        " 저장한 맛집 목록에는 영향을 주지 않아요."}
+                        t(
+                          " 저장한 맛집 목록에는 영향을 주지 않아요.",
+                          " В сохранённых местах оно останется.",
+                        )}
                     </p>
                     <div className={styles.confirmActions}>
                       <button
@@ -520,14 +619,14 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
                         className="secondary"
                         onClick={() => setRemovingStop(null)}
                       >
-                        취소
+                        {t("취소", "Отмена")}
                       </button>
                       <button
                         type="button"
                         className="secondary danger"
                         onClick={() => deleteStop(i)}
                       >
-                        장소 빼기
+                        {t("장소 빼기", "Убрать")}
                       </button>
                     </div>
                   </div>
@@ -541,12 +640,13 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
                 disabled={a.busy}
                 onClick={() => setPicking(true)}
               >
-                <Icon name="plus" size={16} /> 다음 장소 추가
+                <Icon name="plus" size={16} />{" "}
+                {t("다음 장소 추가", "Добавить ещё место")}
               </button>
             )}
           </div>
         )}
-        <Field label="메모">
+        <Field label={t("메모", "Заметка")}>
           <textarea
             rows={2}
             name="memo"
@@ -556,7 +656,11 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
         </Field>
         <Notice text={a.error} />
         <button className="primary sticky-action" disabled={a.busy}>
-          {a.busy ? "저장 중…" : bucket ? "버킷리스트에 저장" : "일정 저장"}
+          {a.busy
+            ? t("저장 중…", "Сохранение…")
+            : bucket
+              ? t("버킷리스트에 저장", "Сохранить мечту")
+              : t("일정 저장", "Сохранить событие")}
         </button>
       </form>
     </Dialog>
@@ -575,6 +679,7 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
   );
 }
 export function PlanDetail({ id }: { id: string }) {
+  const { t, label, date: pretty } = useLocale();
   const { space, uid, open: showPanel, refresh, notify, today } = useRoom();
   const a = useAction(),
     [remove, setRemove] = useState(false),
@@ -582,17 +687,23 @@ export function PlanDetail({ id }: { id: string }) {
   const p = space.plans.find((x) => x.id === id);
   if (!p)
     return (
-      <Dialog title="일정" onClose={() => showPanel(null)}>
-        <p>이 일정은 삭제됐어요.</p>
+      <Dialog title={t("일정", "Событие")} onClose={() => showPanel(null)}>
+        <p>{t("이 일정은 삭제됐어요.", "Событие удалено.")}</p>
       </Dialog>
     );
   const plan = p;
-  const placeIds = new Set(space.placePlanLinks.filter((link) => link.plan_id === id).map((link) => link.place_id));
+  const placeIds = new Set(
+    space.placePlanLinks
+      .filter((link) => link.plan_id === id)
+      .map((link) => link.place_id),
+  );
   const routeIds = new Set(p.stops.map((stop) => stop.place_id));
   const linkedPlaces = space.places.filter(
     (place) => placeIds.has(place.id) && !routeIds.has(place.id),
   );
-  const media = space.media.filter((x) => belongsToPlan(x, id, space.linkedPlans)),
+  const media = space.media.filter((x) =>
+      belongsToPlan(x, id, space.linkedPlans),
+    ),
     moments = space.moments.filter((x) => x.plan_id === id),
     mine = moments.find((x) => x.author_id === uid);
   const dirty = draft !== undefined && draft !== (mine?.body ?? "");
@@ -601,7 +712,12 @@ export function PlanDetail({ id }: { id: string }) {
     if (
       !next ||
       !dirty ||
-      window.confirm("작성 중인 소감을 저장하지 않고 이동할까요?")
+      window.confirm(
+        t(
+          "작성 중인 소감을 저장하지 않고 이동할까요?",
+          "Перейти дальше без сохранения впечатления?",
+        ),
+      )
     )
       showPanel(next);
   }
@@ -609,7 +725,10 @@ export function PlanDetail({ id }: { id: string }) {
     e.preventDefault();
     const body = String(new FormData(e.currentTarget).get("body") || "").trim();
     void a.run(async () => {
-      if (!body) throw new Error("기억에 남은 순간을 입력해 주세요.");
+      if (!body)
+        throw new Error(
+          t("기억에 남은 순간을 입력해 주세요.", "Напиши, что запомнилось."),
+        );
       if (mine)
         check(
           await db()
@@ -627,7 +746,7 @@ export function PlanDetail({ id }: { id: string }) {
         );
       await refresh();
       setDraft(undefined);
-      notify("한 줄 소감을 남겼어요.");
+      notify(t("한 줄 소감을 남겼어요.", "Впечатление сохранено."));
     });
   }
   return (
@@ -640,11 +759,14 @@ export function PlanDetail({ id }: { id: string }) {
     >
       <div className="stack">
         <div className="detail-tags">
-          <span className={"kind " + p.kind}>{kindName[p.kind]}</span>
-          {p.kind === "date" && <span className="mini-pill">{p.category}</span>}
+          <span className={"kind " + p.kind}>{label(kindName[p.kind])}</span>
+          {p.kind === "date" && (
+            <span className="mini-pill">{label(p.category)}</span>
+          )}
           <small>
-            {space.members.find((m) => m.user_id === p.author_id)?.nickname}{" "}
-            작성
+            {t("", "Автор · ")}
+            {space.members.find((m) => m.user_id === p.author_id)?.nickname}
+            {t(" 작성", "")}
           </small>
         </div>
         <p className="detail-date">
@@ -653,16 +775,16 @@ export function PlanDetail({ id }: { id: string }) {
               (p.end_day !== p.start_day
                 ? " – " + pretty(p.end_day!, true)
                 : "")
-            : "아직 날짜를 정하지 않았어요."}
-          {p.annual ? " · 매년 반복" : ""}
+            : t("아직 날짜를 정하지 않았어요.", "Дата пока не выбрана.")}
+          {p.annual ? t(" · 매년 반복", " · Каждый год") : ""}
         </p>
         {p.memo && <p className="preserve">{p.memo}</p>}
         {linkedPlaces.length > 0 && (
-          <Section title="연결된 맛집">
+          <Section title={t("연결된 맛집", "Связанные места")}>
             <ul className={styles.linkedPlaces}>
               {linkedPlaces.map((place) => (
                 <li key={place.id}>
-                  <span className="mini-pill">{place.category}</span>
+                  <span className="mini-pill">{label(place.category)}</span>
                   <div>
                     <strong>{place.name}</strong>
                     {place.address && <small>{place.address}</small>}
@@ -680,7 +802,7 @@ export function PlanDetail({ id }: { id: string }) {
                 <div>
                   <strong>{s.name}</strong>
                   {s.place_id && placeIds.has(s.place_id) && (
-                    <small>연결된 맛집</small>
+                    <small>{t("연결된 맛집", "Связанное место")}</small>
                   )}
                   <small>
                     {[s.day ? pretty(s.day) : "", s.time]
@@ -701,7 +823,7 @@ export function PlanDetail({ id }: { id: string }) {
               className="primary"
               onClick={() => open({ type: "edit", plan: p, day: today })}
             >
-              데이트로 잡기
+              {t("데이트로 잡기", "Назначить свидание")}
             </button>
           )}
           <button
@@ -710,20 +832,34 @@ export function PlanDetail({ id }: { id: string }) {
               open({ type: "edit", plan: p, bucket: !p.start_day })
             }
           >
-            수정
+            {t("수정", "Изменить")}
           </button>
           <button className="link danger" onClick={() => setRemove(!remove)}>
-            삭제
+            {t("삭제", "Удалить")}
           </button>
         </div>
         {remove && (
           <div className="confirm">
             <p>
-              {p.start_day ? "이 일정" : "이 버킷리스트 항목"}을 두 사람의
-              목록에서 삭제할까요?
+              {p.start_day
+                ? t(
+                    "이 일정을 두 사람의 목록에서 삭제할까요?",
+                    "Удалить событие у вас обоих?",
+                  )
+                : t(
+                    "이 버킷리스트 항목을 두 사람의 목록에서 삭제할까요?",
+                    "Удалить желание у вас обоих?",
+                  )}
               {moments.length > 0 &&
-                ` 한 줄 소감 ${moments.length}개도 삭제돼요.`}
-              {media.length > 0 && " 사진과 영상은 앨범에 남아요."}
+                t(
+                  ` 한 줄 소감 ${moments.length}개도 삭제돼요.`,
+                  ` Впечатления тоже будут удалены (${moments.length}).`,
+                )}
+              {media.length > 0 &&
+                t(
+                  " 사진과 영상은 앨범에 남아요.",
+                  " Фото и видео останутся в альбоме.",
+                )}
             </p>
             <div className={styles.confirmActions}>
               <button
@@ -731,7 +867,7 @@ export function PlanDetail({ id }: { id: string }) {
                 disabled={a.busy}
                 onClick={() => setRemove(false)}
               >
-                취소
+                {t("취소", "Отмена")}
               </button>
               <button
                 className="secondary danger"
@@ -749,11 +885,15 @@ export function PlanDetail({ id }: { id: string }) {
                     );
                     await refresh();
                     showPanel(null);
-                    notify("일정을 삭제했어요.");
+                    notify(t("일정을 삭제했어요.", "Событие удалено."));
                   })
                 }
               >
-                {a.busy ? "삭제 중…" : p.start_day ? "일정 삭제" : "항목 삭제"}
+                {a.busy
+                  ? t("삭제 중…", "Удаление…")
+                  : p.start_day
+                    ? t("일정 삭제", "Удалить событие")
+                    : t("항목 삭제", "Удалить")}
               </button>
             </div>
           </div>
@@ -761,18 +901,21 @@ export function PlanDetail({ id }: { id: string }) {
         {p.kind === "date" && p.start_day && (
           <>
             <Section
-              title="데이트 앨범"
+              title={t("데이트 앨범", "Альбом встречи")}
               action={
                 <button
                   className="link"
                   onClick={() => open({ type: "upload", plan })}
                 >
-                  <Icon name="plus" size={16} /> 사진·영상 추가
+                  <Icon name="plus" size={16} />{" "}
+                  {t("사진·영상 추가", "Добавить файлы")}
                 </button>
               }
             >
               {!space.mediaLoaded ? (
-                <p role="status">데이트 앨범을 불러오는 중…</p>
+                <p role="status">
+                  {t("데이트 앨범을 불러오는 중…", "Загружаем альбом…")}
+                </p>
               ) : media.length ? (
                 <div className="recent-grid">
                   {media.map((m) => (
@@ -799,7 +942,7 @@ export function PlanDetail({ id }: { id: string }) {
                           })
                         }
                       >
-                        사진·영상 상세
+                        {t("사진·영상 상세", "Подробнее")}
                       </button>
                     </div>
                   ))}
@@ -807,30 +950,33 @@ export function PlanDetail({ id }: { id: string }) {
               ) : (
                 <Empty
                   icon="camera"
-                  title="이 데이트의 첫 사진을 남겨요"
+                  title={t(
+                    "이 데이트의 첫 사진을 남겨요",
+                    "Добавь первое фото этой встречи",
+                  )}
                   action={
                     <button
                       className="link"
                       onClick={() => open({ type: "upload", plan })}
                     >
-                      사진·영상 올리기
+                      {t("사진·영상 올리기", "Загрузить фото и видео")}
                     </button>
                   }
                 />
               )}
             </Section>
-            <Section title="우리의 한 줄 소감">
+            <Section title={t("우리의 한 줄 소감", "Наши впечатления")}>
               {moments.map((m) => (
                 <div key={m.id} className="moment-row">
                   <small>
                     {space.members.find((x) => x.user_id === m.author_id)
-                      ?.nickname || "우리"}
+                      ?.nickname || t("우리", "Мы")}
                   </small>
                   <span>{m.body}</span>
                 </div>
               ))}
               <form className="stack" onSubmit={saveMoment}>
-                <Field label="나의 한 줄">
+                <Field label={t("나의 한 줄", "Мои впечатления")}>
                   <textarea
                     key={mine?.id ?? "new"}
                     required
@@ -839,16 +985,19 @@ export function PlanDetail({ id }: { id: string }) {
                     disabled={a.busy}
                     value={draft ?? mine?.body ?? ""}
                     onChange={(e) => setDraft(e.target.value)}
-                    placeholder="어떤 순간이 가장 기억에 남았나요?"
+                    placeholder={t(
+                      "어떤 순간이 가장 기억에 남았나요?",
+                      "Что запомнилось больше всего?",
+                    )}
                     rows={2}
                   />
                 </Field>
                 <button className="secondary" disabled={a.busy || !dirty}>
                   {a.busy
-                    ? "처리 중…"
+                    ? t("처리 중…", "Сохранение…")
                     : mine
-                      ? "내 소감 수정"
-                      : "내 소감 남기기"}
+                      ? t("내 소감 수정", "Изменить")
+                      : t("내 소감 남기기", "Поделиться впечатлением")}
                 </button>
               </form>
             </Section>

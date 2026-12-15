@@ -1,5 +1,6 @@
 import { db, bucket, check } from "./db";
 import { drainCleanup } from "./album";
+import { mediaCommand } from "./r2Client";
 import type { Media } from "./model";
 
 export async function toggleFavorite(item: Media) {
@@ -48,6 +49,13 @@ export function flushCleanup(uid: string): Promise<boolean> {
               .select("id"),
           ) ?? []
         ).map((row) => row.id),
+      async (id) => {
+        const result = await mediaCommand(uid)<{ ok: boolean }>({
+          action: "cleanup",
+          id,
+        });
+        if (!result.ok) throw new Error("정리 대기 중");
+      },
     ),
   );
   pending.set(uid, work);

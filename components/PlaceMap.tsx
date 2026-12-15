@@ -1,5 +1,7 @@
 "use client";
 
+import { useLocale } from "./Language";
+import { placeText, placeCount, placeMessage } from "../lib/placeMessages";
 import {
   memo,
   useEffect,
@@ -55,7 +57,8 @@ type Props = MapView & {
   locked?: boolean;
   onLongPress?: (point: MapPoint) => void;
   onLocation?: (point: MapPoint) => void;
-  marker?: "temporary" | "search";
+  marker?: "temporary" | "search" | "home";
+  homePicker?: boolean;
   originalPoint?: MapPoint;
   focusInset?: number;
   newId?: string;
@@ -160,6 +163,8 @@ export const categoryIcons = {
 };
 
 export function PlaceMap(props: Props) {
+  const { lang, t } = useLocale();
+  const tr = placeText(lang);
   const {
     center,
     zoom,
@@ -175,7 +180,10 @@ export function PlaceMap(props: Props) {
     focusInset,
     newId,
   } = props;
-  const { space } = useRoom();
+  const { space, uid } = useRoom();
+  const ownHomeDog =
+    (props.homePicker || marker === "home") &&
+    space.members.find((member) => member.user_id === uid)?.slot === 1;
   const host = useRef<HTMLDivElement>(null);
   const api = useRef<MapApi | null>(null);
   const [status, setStatus] = useState<Status>(
@@ -602,10 +610,12 @@ export function PlaceMap(props: Props) {
       role="region"
       aria-label={
         locked
-          ? "장소 위치 미리보기"
+          ? tr("장소 위치 미리보기")
           : picking
-            ? "위치 선택 지도"
-            : "저장한 장소 지도"
+            ? tr("위치 선택 지도")
+            : marker === "home"
+              ? tr("집 위치 확인 지도")
+              : tr("저장한 장소 지도")
       }
     >
       <div className={styles.map} ref={host} />
@@ -633,24 +643,23 @@ export function PlaceMap(props: Props) {
           <Icon name="date" size={28} />
           <strong>
             {status === "missing"
-              ? "지도 연결이 필요해요"
+              ? tr("지도 연결이 필요해요")
               : status === "auth"
-                ? "네이버 지도 인증에 실패했어요"
+                ? tr("네이버 지도 인증에 실패했어요")
                 : status === "unavailable"
-                  ? "지도를 불러오지 못했어요"
-                  : "지도를 불러오고 있어요…"}
+                  ? tr("지도를 불러오지 못했어요")
+                  : tr("지도를 불러오고 있어요…")}
           </strong>
           {(status === "missing" || status === "auth") && (
             <small>
-              네이버 지도 키와 등록 주소를 확인해 주세요.
+              {tr("네이버 지도 키와 등록 주소를 확인해 주세요.")}
               <br />
-              목록에서 장소를 보거나 직접 입력할 수 있어요.
+              {tr("목록에서 장소를 보거나 직접 입력할 수 있어요.")}
             </small>
           )}
           {status === "unavailable" && (
             <small>
-              인터넷 연결을 확인해 주세요. 목록과 직접 입력은 계속 이용할 수
-              있어요.
+              {tr("인터넷 연결을 확인해 주세요. 목록과 직접 입력은 계속 이용할 수 있어요.")}
             </small>
           )}
           {(status === "unavailable" || status === "auth") && (
@@ -662,7 +671,7 @@ export function PlaceMap(props: Props) {
                 retry((n) => n + 1);
               }}
             >
-              지도 다시 불러오기
+              {tr("지도 다시 불러오기")}
             </button>
           )}
         </div>
@@ -678,7 +687,7 @@ export function PlaceMap(props: Props) {
             >
               <span
                 role="img"
-                aria-label="내 현재 위치"
+                aria-label={tr("내 현재 위치")}
                 className={styles.myLocation}
               />
             </GeoPin>
@@ -696,16 +705,19 @@ export function PlaceMap(props: Props) {
               items.some((p) => isDog !== dog(p));
             const label =
               count > 1
-                ? "가까운 장소 " + count + (expanded ? "곳 확대" : "곳 보기")
+                ? t(
+                    "가까운 장소 " + count + (expanded ? "곳 확대" : "곳 보기"),
+                    (expanded ? "Приблизить " : "Показать ") + placeCount(count) + " рядом",
+                  )
                 : first.name +
                   " · " +
                   owner(first)?.nickname +
                   " · " +
-                  first.category +
+                  tr(first.category) +
                   (first.revisit
-                    ? " · 또 가고 싶어요"
+                    ? " " + tr("· 또 가고 싶어요")
                     : first.visited_on
-                      ? " · 다녀왔어요"
+                      ? " " + tr("· 다녀왔어요")
                       : "");
             function openPin() {
               if (count === 1) choose(first);
@@ -829,9 +841,8 @@ export function PlaceMap(props: Props) {
                   type="button"
                   className={styles.pin}
                   aria-label={
-                    member.nickname +
-                    "의 집" +
-                    (count > 1 ? " · 가까운 핀 " + count + "개" : "")
+                    t(member.nickname + "의 집", "Дом · " + member.nickname) +
+                    (count > 1 ? t(" · 가까운 핀 " + count + "개", " · Меток рядом — " + count) : "")
                   }
                   aria-haspopup="dialog"
                   data-home={member.slot === 1 ? "dog" : "bunny"}
@@ -849,7 +860,20 @@ export function PlaceMap(props: Props) {
               </GeoPin>
             );
           })}
-          {originalPoint && original && (
+          {originalPoint && original && marker === "home" && (
+            <GeoPin
+              api={api.current}
+              at={originalPoint}
+              pixel={original}
+              kind="place"
+              order={4}
+            >
+              <div data-marker="home" role="img" aria-label={tr("선택한 집 위치")}>
+                <HomeIcon dog={ownHomeDog} />
+              </div>
+            </GeoPin>
+          )}
+          {originalPoint && original && marker !== "home" && (
             <GeoPin
               api={api.current}
               at={originalPoint}
@@ -864,22 +888,31 @@ export function PlaceMap(props: Props) {
                 role="img"
                 aria-label={
                   marker === "temporary"
-                    ? "임시 위치"
+                    ? tr("임시 위치")
                     : marker === "search"
-                      ? "검색한 위치"
-                      : "기존 위치"
+                      ? tr("검색한 위치")
+                      : tr("기존 위치")
                 }
               >
                 <Icon name="date" size={marker ? 39 : 32} />
               </div>
             </GeoPin>
           )}
-          {picking && !marker && (
+          {picking && !marker && props.homePicker && (
+            <div
+              className={styles.homeCenter}
+              role="img"
+              aria-label={tr("선택할 위치")}
+            >
+              <HomeIcon dog={ownHomeDog} />
+            </div>
+          )}
+          {picking && !marker && !props.homePicker && (
             <div
               className={styles.center}
               data-moving={moving || !!draft}
               role="img"
-              aria-label="선택할 위치"
+              aria-label={tr("선택할 위치")}
             >
               <Icon name="date" size={39} />
             </div>
@@ -888,7 +921,7 @@ export function PlaceMap(props: Props) {
             <div className={styles.zoom}>
               <button
                 type="button"
-                aria-label="지도 확대"
+                aria-label={tr("지도 확대")}
                 disabled={zoom >= MAX_ZOOM}
                 onClick={() => changeZoom(1)}
               >
@@ -896,7 +929,7 @@ export function PlaceMap(props: Props) {
               </button>
               <button
                 type="button"
-                aria-label="지도 축소"
+                aria-label={tr("지도 축소")}
                 disabled={zoom <= MIN_ZOOM}
                 onClick={() => changeZoom(-1)}
               >
@@ -914,7 +947,7 @@ export function PlaceMap(props: Props) {
           {locate && !locked && (
             <button
               type="button"
-              aria-label="현재 위치로 이동"
+              aria-label={tr("현재 위치로 이동")}
               className={styles.locate}
               disabled={finding}
               onClick={findMe}
@@ -936,16 +969,16 @@ export function PlaceMap(props: Props) {
           )}
           {(notice || finding) && (
             <span className={styles.notice} role="status">
-              {finding ? "현재 위치 확인 중…" : notice}
+              {finding ? tr("현재 위치 확인 중…") : placeMessage(lang, notice)}
             </span>
           )}
           {grouped.length > 0 && (
-            <section className={styles.group} aria-label="가까운 장소 선택">
+            <section className={styles.group} aria-label={tr("가까운 장소 선택")}>
               <div>
-                <strong>가까운 장소 {grouped.length}곳</strong>
+                <strong>{t("가까운 장소 " + grouped.length + "곳", "Рядом — " + placeCount(grouped.length))}</strong>
                 <button
                   type="button"
-                  aria-label="장소 묶음 닫기"
+                  aria-label={tr("장소 묶음 닫기")}
                   onClick={() => showGroup([])}
                 >
                   <Icon name="close" size={17} />
@@ -960,7 +993,7 @@ export function PlaceMap(props: Props) {
                 >
                   <Face dog={dog(place)} />
                   <strong>{place.name}</strong>
-                  <small>{place.category}</small>
+                  <small>{tr(place.category)}</small>
                   <Icon name="right" size={14} />
                 </button>
               ))}
@@ -982,6 +1015,7 @@ type DemoProps = {
 
 // Synthetic local scenery with no providers, addresses, or invented POIs.
 function DemoMap({ view, preview, move, onTap, onDragStart }: DemoProps) {
+  const tr = placeText(useLocale().lang);
   const id = useId().replace(/:/g, "");
   const points = useRef(new Map<number, Pixel>());
   const initial = useRef({ x: 0, y: 0, spread: 0, view });
@@ -1165,7 +1199,7 @@ function DemoMap({ view, preview, move, onTap, onDragStart }: DemoProps) {
         </defs>
         <rect width="100%" height="100%" fill={"url(#" + id + "city)"} />
       </svg>
-      <span>개발용 모의 지도</span>
+      <span>{tr("개발용 모의 지도")}</span>
     </div>
   );
 }

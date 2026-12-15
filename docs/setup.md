@@ -20,6 +20,12 @@
 | 7 | [20261215043000_pair_start_day.sql](../supabase/migrations/20261215043000_pair_start_day.sql) | 새 공간을 만들 때만 시작일을 2026년 11월 22일로 설정 |
 | 8 | [20261215050000_place_links.sql](../supabase/migrations/20261215050000_place_links.sql) | 맛집과 데이트·앨범 사진 연결, 대표 사진, 변경 번호 |
 | 9 | [20261215070000_homes.sql](../supabase/migrations/20261215070000_homes.sql) | [두 사람의 집 위치와 접근 권한](homes.md), 변경 번호 |
+| 10 | [20261215100000_language.sql](../supabase/migrations/20261215100000_language.sql) | 멤버별 언어 설정과 본인 수정 권한 |
+| 11 | [20261215110000_r2_media.sql](../supabase/migrations/20261215110000_r2_media.sql) | 비공개 R2 원본·썸네일 검증과 삭제 대기열, 기존 파일 유지 |
+| 12 | [20261215120000_quiz.sql](../supabase/migrations/20261215120000_quiz.sql) | 선택 예측과 문제별 입력 검증, 기존 답변 보존 |
+| 13 | [20261215130000_about_cards.sql](../supabase/migrations/20261215130000_about_cards.sql) | 커플 전용 공유 카드와 수정 충돌 처리 |
+
+10~13번은 [검증 및 적용 순서](storage-options.md)를 먼저 확인하고, 별도 테스트 프로젝트에서 검증합니다. R2 연결은 선택입니다. [서버 설정 안내](r2-server.md)에 따라 비공개 버킷과 서버 변수를 모두 준비한 후 검증용 빌드에서만 전환합니다. 시작일 교정이나 계정 재생성은 이 작업에 필요하지 않습니다.
 
 7번 마이그레이션은 기존 커플의 시작일이나 직접 등록한 기념일을 변경하지 않습니다. 기존 공간의 시작일 교정은 [별도 관리 SQL](../supabase/correct_pair_start_day.sql)로 분리했습니다. 운영 변경 승인 후 해당 공간의 ID와 시작일을 먼저 확인하고, 한 트랜잭션에서 `SET LOCAL saitnal.confirmed_couple_id`에 확인한 ID를 지정해 실행합니다. 두 계정과 좌석이 일치하고 시작일이 `2026-11-23`인 경우에만 `2026-11-22`로 바꿉니다. 커플 ID는 파일에 기록하지 않습니다.
 

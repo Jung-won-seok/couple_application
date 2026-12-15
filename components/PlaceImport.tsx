@@ -1,5 +1,7 @@
 "use client";
 
+import { useLocale } from "./Language";
+import { placeText, placeMessage } from "../lib/placeMessages";
 import {
   useEffect,
   useLayoutEffect,
@@ -58,6 +60,7 @@ function ImportPreview({
   confirm: (point: Point) => void;
   manual: () => void;
 }) {
+  const tr = placeText(useLocale().lang);
   const [state, dispatch] = useReducer(changePreview, item, startPreview);
   const [ready, setReady] = useState(false);
   const [settled, setSettled] = useState(false);
@@ -80,7 +83,7 @@ function ImportPreview({
     <section
       ref={section}
       className={css.preview}
-      aria-label="가져올 장소 위치 선택"
+      aria-label={tr("가져올 장소 위치 선택")}
       tabIndex={-1}
       hidden={!active}
     >
@@ -122,16 +125,16 @@ function ImportPreview({
             }
           >
             <Icon name="date" size={16} />
-            {point ? "선택한 위치 보기" : "검색 위치 보기"}
+            {point ? tr("선택한 위치 보기") : tr("검색 위치 보기")}
           </button>
         )}
       </div>
       <p role="status" className={css.guide}>
         {adjusting
-          ? "흐린 핀은 검색 위치예요. 지도를 움직여 가운데 핀을 맞춰 주세요."
+          ? tr("흐린 핀은 검색 위치예요. 지도를 움직여 가운데 핀을 맞춰 주세요.")
           : point
-            ? "분홍 핀이 직접 고른 위치예요. 지도에서 다시 고를 수 있어요."
-            : "초록 핀은 검색 위치예요. 지도에서 원하는 곳을 누르거나 위치를 조정해 주세요."}
+            ? tr("분홍 핀이 직접 고른 위치예요. 지도에서 다시 고를 수 있어요.")
+            : tr("초록 핀은 검색 위치예요. 지도에서 원하는 곳을 누르거나 위치를 조정해 주세요.")}
       </p>
       <div className={css.confirm}>
         <button
@@ -140,7 +143,7 @@ function ImportPreview({
           disabled={!available || !point}
           onClick={() => available && point && confirm(point)}
         >
-          <Icon name="check" size={18} /> 이 위치로 선택
+          <Icon name="check" size={18} /> {tr("이 위치로 선택")}
         </button>
         {ready ? (
           <button
@@ -149,11 +152,11 @@ function ImportPreview({
             disabled={!available}
             onClick={() => dispatch({ type: adjusting ? "cancel" : "adjust" })}
           >
-            {adjusting ? "조정 취소" : "위치 조정"}
+            {adjusting ? tr("조정 취소") : tr("위치 조정")}
           </button>
         ) : (
           <button type="button" className="link" onClick={manual}>
-            지도에서 직접 등록
+            {tr("지도에서 직접 등록")}
           </button>
         )}
       </div>
@@ -167,6 +170,8 @@ export function PlaceImport({
   onContinue,
   onCancel,
 }: Props) {
+  const { lang, t } = useLocale();
+  const tr = placeText(lang);
   const { space } = useRoom();
   const input = useRef<HTMLTextAreaElement>(null);
   const section = useRef<HTMLDivElement>(null);
@@ -255,20 +260,19 @@ export function PlaceImport({
       {!review || !source ? (
         <>
           <p className={css.intro}>
-            네이버지도에서 복사한 공유 링크를 붙여넣어 주세요. 이름과 주소도
-            함께 넣으면 더 쉽게 찾을 수 있어요.
+            {tr("네이버지도에서 복사한 공유 링크를 붙여넣어 주세요. 이름과 주소도 함께 넣으면 더 쉽게 찾을 수 있어요.")}
           </p>
           <div className={css.entry}>
             <textarea
               ref={input}
-              aria-label="네이버지도 공유 링크 또는 텍스트"
+              aria-label={tr("네이버지도 공유 링크 또는 텍스트")}
               aria-invalid={invalid}
               autoCapitalize="off"
               autoComplete="off"
               autoCorrect="off"
               spellCheck={false}
               rows={4}
-              placeholder={"[네이버 지도]\n장소명과 주소\nhttps://naver.me/…"}
+              placeholder={tr("[네이버 지도]\n장소명과 주소\nhttps://naver.me/…")}
               value={raw}
               onChange={(e) => change(e.target.value)}
             />
@@ -287,7 +291,7 @@ export function PlaceImport({
                 >
                   <path d="M8 5H5v16h14V5h-3M8 3h8v4H8zM9 12h6m-6 4h4" />
                 </svg>
-                {reading ? "읽는 중…" : "붙여넣기"}
+                {reading ? tr("읽는 중…") : tr("붙여넣기")}
               </button>
               {raw && (
                 <button
@@ -297,54 +301,54 @@ export function PlaceImport({
                     input.current?.focus();
                   }}
                 >
-                  <Icon name="close" size={15} /> 입력 지우기
+                  <Icon name="close" size={15} /> {tr("입력 지우기")}
                 </button>
               )}
             </div>
           </div>
           <Notice
             text={
-              error ||
-              (invalid ? "지원하는 네이버지도 링크 한 개만 넣어 주세요." : "")
+              placeMessage(lang, error) ||
+              (invalid ? tr("지원하는 네이버지도 링크 한 개만 넣어 주세요.") : "")
             }
           />
           {source && (
             <div className={css.hint} role="status">
               {source.point ? (
                 <>
-                  <Icon name="date" size={18} /> 링크에 핀 위치가 있어요.
+                  <Icon name="date" size={18} /> {tr("링크에 핀 위치가 있어요.")}
                 </>
               ) : source.query ? (
                 <span>
-                  장소를 확인하면 <strong>‘{source.query}’</strong>만 네이버에서
-                  검색해요.
+                  {t("장소를 확인하면 ", "При проверке в NAVER уйдёт только запрос ")}
+                  <strong>{t("‘" + source.query + "’", "«" + source.query + "»")}</strong>
+                  {t("만 네이버에서 검색해요.", ".")}
                 </span>
               ) : (
                 <span>
-                  이 링크에서 위치를 확인할 수 없어요. 다음 화면에서 검색하거나
-                  핀을 찍어 주세요.
+                  {tr("이 링크에서 위치를 확인할 수 없어요. 다음 화면에서 검색하거나 핀을 찍어 주세요.")}
                 </span>
               )}
             </div>
           )}
           {duplicate && onDuplicate && (
             <div className={css.duplicate}>
-              <p>이미 저장한 링크예요.</p>
+              <p>{tr("이미 저장한 링크예요.")}</p>
               <button className="link" onClick={() => onDuplicate(duplicate)}>
-                {duplicate.name} 보기 <Icon name="right" size={14} />
+                {t(duplicate.name + " 보기", "Открыть «" + duplicate.name + "»")} <Icon name="right" size={14} />
               </button>
             </div>
           )}
           <div className={css.actions}>
             <button className="secondary" onClick={onCancel}>
-              취소
+              {tr("취소")}
             </button>
             <button
               className="primary"
               disabled={!source || reading}
               onClick={check}
             >
-              장소 확인하기 <Icon name="arrow" size={16} />
+              {tr("장소 확인하기")} <Icon name="arrow" size={16} />
             </button>
           </div>
         </>
@@ -363,7 +367,7 @@ export function PlaceImport({
               }}
             >
               <Icon name="left" size={16} />
-              {preview ? "다른 장소 선택" : "다른 링크 입력"}
+              {preview ? tr("다른 장소 선택") : tr("다른 링크 입력")}
             </button>
             {source.url && (
               <a
@@ -372,7 +376,7 @@ export function PlaceImport({
                 rel="noreferrer"
                 target="_blank"
               >
-                원본 링크 ↗
+                {tr("원본 링크 ↗")}
               </a>
             )}
           </div>
@@ -389,10 +393,10 @@ export function PlaceImport({
               <p className={css.intro}>
                 {source.name && <strong>{source.name} · </strong>}
                 {loading
-                  ? "장소 정보를 확인하고 있어요."
+                  ? tr("장소 정보를 확인하고 있어요.")
                   : results.length
-                    ? "원하는 지점을 고른 뒤 지도에서 위치를 확인해 주세요."
-                    : "링크만으로 정확한 위치를 알 수 없어요. 장소를 검색하거나 직접 핀을 찍어 주세요."}
+                    ? tr("원하는 지점을 고른 뒤 지도에서 위치를 확인해 주세요.")
+                    : tr("링크만으로 정확한 위치를 알 수 없어요. 장소를 검색하거나 직접 핀을 찍어 주세요.")}
               </p>
               <form
                 className={css.query}
@@ -405,10 +409,10 @@ export function PlaceImport({
                 }}
               >
                 <input
-                  aria-label="장소 검색어"
+                  aria-label={tr("장소 검색어")}
                   type="search"
                   aria-invalid={invalidQuery}
-                  placeholder="지역과 장소명"
+                  placeholder={tr("지역과 장소명")}
                   autoComplete="off"
                   enterKeyHint="search"
                   maxLength={80}
@@ -429,7 +433,7 @@ export function PlaceImport({
                       reset();
                     }}
                   >
-                    검색 취소
+                    {tr("검색 취소")}
                   </button>
                 ) : (
                   <button
@@ -442,18 +446,18 @@ export function PlaceImport({
                       (status !== "idle" && status !== "failure")
                     }
                   >
-                    {status === "failure" ? "다시 검색" : "네이버 검색"}
+                    {status === "failure" ? tr("다시 검색") : tr("네이버 검색")}
                   </button>
                 )}
               </form>
               {invalidQuery && (
-                <Notice text="링크 대신 장소 이름과 지역을 입력해 주세요." />
+                <Notice text={tr("링크 대신 장소 이름과 지역을 입력해 주세요.")} />
               )}
               {loading ? (
                 <div
                   className={css.loading}
                   role="status"
-                  aria-label="네이버 검색 중"
+                  aria-label={tr("네이버 검색 중")}
                 />
               ) : (
                 status !== "idle" && (
@@ -472,10 +476,10 @@ export function PlaceImport({
                   className="secondary"
                   onClick={() => proceed(undefined, true)}
                 >
-                  <Icon name="date" size={17} /> 지도에서 직접 지정
+                  <Icon name="date" size={17} /> {tr("지도에서 직접 지정")}
                 </button>
                 <button className="link" onClick={() => proceed()}>
-                  목록에만 등록
+                  {tr("목록에만 등록")}
                 </button>
               </div>
             </>
