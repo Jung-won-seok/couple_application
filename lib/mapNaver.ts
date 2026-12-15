@@ -13,13 +13,17 @@ type MapInstance = {
   getCenter(): Coord;
   getZoom(): number;
   updateBy(center: Coord, zoom: number): void;
-  getProjection(): { fromCoordToOffset(point: Coord): Pixel };
+  getProjection(): {
+    fromCoordToOffset(point: Coord): Pixel;
+    fromOffsetToCoord(offset: Pixel): Coord;
+  };
   autoResize(): void;
   destroy(): void;
 };
 type SDK = {
   Map: new (el: HTMLElement, options: Record<string, unknown>) => MapInstance;
   LatLng: new (lat: number, lng: number) => Coord;
+  Point: new (x: number, y: number) => Pixel;
   Event: {
     addListener(
       map: MapInstance,
@@ -113,6 +117,8 @@ type Hooks = {
   draw: () => void;
   idle: (view: MapView) => void;
   click: (point: MapPoint) => void;
+  moving?: (moving: boolean) => void;
+  active?: () => boolean;
 };
 
 export function mountNaver(
@@ -126,6 +132,7 @@ export function mountNaver(
   let sdk: SDK | undefined, map: MapInstance | undefined;
   let ready = false,
     stopped = false;
+  let moving = false;
   let target = initial;
   let timer: number | undefined;
   const listeners: unknown[] = [];
@@ -133,6 +140,11 @@ export function mountNaver(
   const point = (at: Coord) => ({ lat: at.lat(), lng: at.lng() });
   function read() {
     return { center: point(map!.getCenter()), zoom: map!.getZoom() };
+  }
+  function beginMotion() {
+    if (!ready || moving) return;
+    moving = true;
+    hooks.moving?.(true);
   }
   function set(view: MapView) {
     target = view;
@@ -162,72 +174,110 @@ export function mountNaver(
     win.navermap_authFailure = onAuthFailure;
   }
   failures.add(denied);
+  function attach(api: SDK) {
+    map = new api.Map(host, {
+      center: toCoord(target.center),
+      zoom: target.zoom,
+      minZoom: MIN_ZOOM,
+      maxZoom: MAX_ZOOM,
+      zoomControl: false,
+      scaleControl: false,
+      mapTypeControl: false,
+      keyboardShortcuts: false,
+      scrollWheel: false,
+      disableDoubleClickZoom: true,
+      draggable: !locked,
+      pinchZoom: !locked,
+      disableDoubleTapZoom: locked,
+      disableTwoFingerTapZoom: locked,
+    });
+    if (stopped) {
+      map.destroy();
+      map = undefined;
+      return;
+    }
+    const instance = map;
+    function listen(
+      event: string,
+      handler: (event: { coord?: Coord }) => void,
+    ) {
+      listeners.push(api.Event.addListener(instance, event, handler));
+    }
+    timer = window.setTimeout(() => fail("loading"), 12000);
+    listen("init", () => {
+      if (stopped) return;
+      window.clearTimeout(timer);
+      ready = true;
+      set(target);
+      hooks.ready();
+    });
+    listen("bounds_changed", hooks.draw);
+    // dragend only means the finger lifted. Momentum and pinch zoom may
+    // still move the map. Publish the final center before enabling confirm.
+    listen("dragstart", beginMotion);
+    listen("center_changed", beginMotion);
+    listen("zoom_changed", beginMotion);
+    listen("idle", () => {
+      if (ready && map) {
+        const view = read();
+        if (!validPoint(view.center) || !Number.isFinite(view.zoom)) return;
+        hooks.idle(view);
+        if (moving && !stopped) {
+          moving = false;
+          hooks.moving?.(false);
+        }
+      }
+    });
+    listen("click", (event) => {
+      if (ready && !locked && event.coord) {
+        const clicked = point(event.coord);
+        if (validPoint(clicked)) hooks.click(clicked);
+      }
+    });
+  }
+  // A list, tab switch or sheet can hide the host while maps.js is in
+  // flight. Wait for the next visible resize instead of mounting at 0×0.
+  function resize() {
+    if (
+      stopped ||
+      !sdk ||
+      !host.clientWidth ||
+      !host.clientHeight ||
+      document.hidden ||
+      hooks.active?.() === false
+    )
+      return;
+    try {
+      if (!map) attach(sdk);
+      else if (ready) map.autoResize();
+    } catch {
+      fail("loading");
+    }
+  }
   void loadSDK(key)
     .then((api) => {
       if (stopped) return;
       sdk = api;
-      map = new api.Map(host, {
-        center: toCoord(target.center),
-        zoom: target.zoom,
-        minZoom: MIN_ZOOM,
-        maxZoom: MAX_ZOOM,
-        zoomControl: false,
-        scaleControl: false,
-        mapTypeControl: false,
-        keyboardShortcuts: false,
-        scrollWheel: false,
-        disableDoubleClickZoom: true,
-        draggable: !locked,
-        pinchZoom: !locked,
-        disableDoubleTapZoom: locked,
-        disableTwoFingerTapZoom: locked,
-      });
-      if (stopped) {
-        map.destroy();
-        map = undefined;
-        return;
-      }
-      const instance = map;
-      function listen(
-        event: string,
-        handler: (event: { coord?: Coord }) => void,
-      ) {
-        listeners.push(api.Event.addListener(instance, event, handler));
-      }
-      timer = window.setTimeout(() => fail("loading"), 12000);
-      listen("init", () => {
-        if (stopped) return;
-        window.clearTimeout(timer);
-        ready = true;
-        set(target);
-        hooks.ready();
-      });
-      listen("bounds_changed", hooks.draw);
-      listen("idle", () => {
-        if (ready && map) {
-          const view = read();
-          if (validPoint(view.center) && Number.isFinite(view.zoom))
-            hooks.idle(view);
-        }
-      });
-      listen("click", (event) => {
-        if (ready && !locked && event.coord) {
-          const clicked = point(event.coord);
-          if (validPoint(clicked)) hooks.click(clicked);
-        }
-      });
+      resize();
     })
     .catch(() => fail("loading"));
 
   return {
     set,
     stop,
-    resize: () => {
-      if (ready && host.clientWidth && host.clientHeight) map?.autoResize();
-    },
+    resize,
     project: (p: MapPoint): Pixel =>
       ready && map
         ? map.getProjection().fromCoordToOffset(toCoord(p))
         : { x: NaN, y: NaN },
+    unproject: ({ x, y }: Pixel): MapPoint | null => {
+      if (!ready || !sdk || !map || !Number.isFinite(x) || !Number.isFinite(y))
+        return null;
+      const position = map
+        .getProjection()
+        .fromOffsetToCoord(new sdk.Point(x, y));
+      const coord = point(position);
+      return validPoint(coord) ? coord : null;
+    },
   };
 }

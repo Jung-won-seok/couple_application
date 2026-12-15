@@ -1,0 +1,125 @@
+.body,
+.choices {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.heading,
+.route li,
+.choices button,
+.date {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.heading {
+  justify-content: space-between;
+}
+
+.heading button {
+  min-height: 44px;
+  flex-shrink: 0;
+}
+
+.choices button,
+.date,
+.route {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  text-align: left;
+}
+
+.choices {
+  gap: 8px;
+  max-height: 48dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.choices button,
+.date {
+  min-height: 62px;
+  padding: 10px 12px;
+}
+
+.choices button[aria-pressed="true"],
+.route {
+  background: linear-gradient(115deg, #eef8ff, #f6f2ff);
+  border-color: #dadbf7;
+}
+
+.choices button[aria-pressed="true"] > svg {
+  color: var(--blue);
+}
+
+.choices b,
+.route b {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  background: var(--blue);
+  color: white;
+  border-radius: 50%;
+  font-size: 14px;
+}
+
+.choices button[aria-pressed="false"] b {
+  background: var(--lav);
+  color: var(--blue);
+}
+
+.route {
+  list-style: none;
+  margin: 0;
+  padding: 0 10px;
+}
+
+.route li {
+  min-height: 66px;
+  gap: 4px;
+}
+
+.route li + li {
+  border-top: 1px solid var(--line);
+}
+
+.route button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  color: var(--blue-dark);
+}
+
+.route button svg {
+  transform: rotate(90deg);
+}
+
+.name {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 4px;
+}
+
+.name strong,
+.name small {
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.date > span:last-child {
+  flex-shrink: 0;
+  background: var(--lav);
+  color: var(--blue-dark);
+  font-size: 13px;
+  font-weight: 650;
+  border-radius: 12px;
+  padding: 6px 8px;
+}

@@ -1,4 +1,40 @@
 import type { Place, PlaceCategory, PlaceReview } from "./model";
+import type { PlaceInput } from "./placeActions";
+
+// Latitude and longitude, and visit day and revisit flag, are indivisible.
+// A stale form must never replace a partner's changes to untouched fields.
+const fieldGroups = [
+  ["장소명", "name"],
+  ["카테고리", "category"],
+  ["주소", "address"],
+  ["핀 위치", "lat", "lng"],
+  ["공유 링크", "naver_url"],
+  ["대표 메뉴", "menu"],
+  ["가격대", "price"],
+  ["메모", "memo"],
+  ["방문 기록", "visited_on", "revisit"],
+] as const;
+export function comparePlaceDraft(
+  base: PlaceInput,
+  draft: PlaceInput,
+  latest: PlaceInput,
+) {
+  const mine = { ...latest };
+  const theirs = { ...latest };
+  const conflicts: string[] = [];
+  for (const [label, ...fields] of fieldGroups) {
+    if (fields.every((k) => draft[k] === base[k])) continue;
+    const clash =
+      fields.some((k) => latest[k] !== base[k]) &&
+      fields.some((k) => latest[k] !== draft[k]);
+    if (clash) conflicts.push(label);
+    for (const k of fields) {
+      Object.assign(mine, { [k]: draft[k] });
+      if (!clash) Object.assign(theirs, { [k]: draft[k] });
+    }
+  }
+  return { mine, theirs, conflicts };
+}
 
 export type Point = { lat: number; lng: number };
 export type Viewport = { center: Point; zoom: number };
@@ -16,12 +52,69 @@ export type Filters = {
   category: PlaceCategory | "전체";
   visit: (typeof visitGroups)[number];
   author: string;
+  region?: string;
 };
 export const emptyFilters: Filters = {
   category: "전체",
   visit: "전체",
   author: "",
+  region: "",
 };
+// Region labels come only from the address people entered. No reverse geocoding.
+export function placeRegion(p: Pick<Place, "address">) {
+  const first = p.address.trim().split(/\s+/)[0];
+  if (!first) return "주소 미등록";
+  return first.replace(/(특별자치시|특별자치도|광역시|특별시)$/, "");
+}
+export const placeSorts = [
+  "최근 저장순",
+  "이름순",
+  "별점 높은 순",
+  "최근 방문순",
+  "가까운 순",
+] as const;
+export type PlaceSort = (typeof placeSorts)[number];
+
+export function distanceMetres(p: Place, here?: Point) {
+  if (!here || !located(p)) return Infinity;
+  const rad = Math.PI / 180;
+  const a =
+    Math.sin(((p.lat - here.lat) * rad) / 2) ** 2 +
+    Math.cos(p.lat * rad) *
+      Math.cos(here.lat * rad) *
+      Math.sin(((p.lng - here.lng) * rad) / 2) ** 2;
+  return 12742000 * Math.asin(Math.sqrt(Math.min(1, a)));
+}
+export function sortPlaces(
+  places: Place[],
+  sort: PlaceSort,
+  ratings: Map<string, string>,
+  here?: Point,
+) {
+  const recent = (a: Place, b: Place) =>
+    Date.parse(b.created_at) - Date.parse(a.created_at);
+  return [...places].sort((a, b) => {
+    switch (sort) {
+      case "이름순":
+        return a.name.localeCompare(b.name, "ko") || recent(a, b);
+      case "별점 높은 순":
+        return (
+          Number(ratings.get(b.id) ?? 0) - Number(ratings.get(a.id) ?? 0) ||
+          recent(a, b)
+        );
+      case "최근 방문순":
+        return (
+          (b.visited_on ?? "").localeCompare(a.visited_on ?? "") || recent(a, b)
+        );
+      case "가까운 순":
+        return (
+          distanceMetres(a, here) - distanceMetres(b, here) || recent(a, b)
+        );
+      default:
+        return recent(a, b);
+    }
+  });
+}
 export const normalize = (value: string) =>
   value
     .normalize("NFKC")
@@ -29,7 +122,14 @@ export const normalize = (value: string) =>
     .replace(/[\p{Z}\s\p{P}]/gu, "");
 export function matchPlace(p: Place, query: string) {
   const text = normalize(
-    [p.name, p.category, p.address, p.memo, p.menu].join(" "),
+    [
+      p.name,
+      p.category,
+      p.address,
+      p.memo,
+      p.menu,
+      p.address && placeRegion(p),
+    ].join(" "),
   );
   return query
     .trim()
@@ -40,6 +140,7 @@ export function filterPlaces(places: Place[], query: string, filters: Filters) {
   return places.filter(
     (p) =>
       (!filters.author || p.author_id === filters.author) &&
+      (!filters.region || placeRegion(p) === filters.region) &&
       (filters.category === "전체" || filters.category === p.category) &&
       (filters.visit === "전체" ||
         (filters.visit === "가고 싶어요"

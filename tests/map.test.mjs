@@ -4,7 +4,10 @@ import {
   clusterPins,
   demoOffset,
   demoPixel,
+  expandCluster,
+  focusOffset,
   level,
+  observeMapHold,
   sameView,
   validPoint,
 } from "../lib/mapGeometry.ts";
@@ -62,6 +65,66 @@ test("같은 위치와 격자 경계의 인접 핀을 묶고 선택 장소를 �
   );
 });
 
+test("묶음 안의 서로 다른 좌표는 분리해 확대하고 같은 건물과 최대 줌은 목록으로 연다", () => {
+  const a = { ...center, id: "a" };
+  const b = { ...center, id: "b" };
+  assert.equal(expandCluster([a, b], 13), null);
+  assert.equal(expandCluster([a, { ...b, lat: b.lat + 0.00008 }], 13), null);
+  assert.equal(expandCluster([a, { ...b, lat: null }], 13), null);
+  const c = { ...b, lng: b.lng + 0.002 };
+  assert.equal(expandCluster([a, c], 21), null);
+  const view = expandCluster([a, c], 13);
+  assert.ok(view.zoom > 13 && view.zoom <= 21);
+  assert.equal(view.center.lng, (a.lng + c.lng) / 2);
+  const dx = demoPixel(c, view.zoom).x - demoPixel(a, view.zoom).x;
+  assert.ok(dx > 46 && dx < 150);
+});
+
+test("하단 카드에서 실제 지도와 겹친 부분만큼 보정하며 전체 화면에서는 이동하지 않는다", () => {
+  const rect = { bottom: 750, height: 600 };
+  assert.equal(focusOffset(rect, 850, 80), 0);
+  assert.equal(focusOffset(rect, 850, 240), 70);
+  assert.equal(focusOffset(rect, 850, 700), null);
+});
+
+test("500ms 길게 누르기는 손떨림만 허용하고 이동·확대·손 떼기·화면 이탈 시 취소한다", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const doc = new EventTarget();
+  const point = { clientX: 100, clientY: 140, pointerId: 1 };
+  let taps = 0;
+  function hold() {
+    return observeMapHold(doc, point, () => taps++);
+  }
+  function send(type, updates) {
+    doc.dispatchEvent(Object.assign(new Event(type), point, updates));
+  }
+  hold();
+  send("pointermove", { clientX: 102 });
+  t.mock.timers.tick(499);
+  assert.equal(taps, 0);
+  t.mock.timers.tick(1);
+  assert.equal(taps, 1);
+  for (const type of [
+    "pointerup",
+    "pointercancel",
+    "pointerdown",
+    "scroll",
+    "lostpointercapture",
+    "visibilitychange",
+  ]) {
+    hold();
+    send(type);
+  }
+  hold();
+  send("pointermove", { clientY: 145 });
+  hold();
+  send("pointermove", { pointerId: 2 });
+  const cancel = hold();
+  cancel();
+  t.mock.timers.tick(1000);
+  assert.equal(taps, 1);
+});
+
 test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 크기 변경 및 이벤트 해제를 분리한다", async (t) => {
   const scripts = [],
     maps = [];
@@ -110,7 +173,10 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
       this.resizes++;
     }
     getProjection() {
-      return { fromCoordToOffset: (p) => ({ x: p.lng(), y: p.lat() }) };
+      return {
+        fromCoordToOffset: (p) => ({ x: p.lng(), y: p.lat() }),
+        fromOffsetToCoord: (p) => new Coord(p.y, p.x),
+      };
     }
     destroy() {
       this.removed = true;
@@ -119,6 +185,12 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
   const sdk = {
     Map: MapInstance,
     LatLng: Coord,
+    Point: class {
+      constructor(x, y) {
+        this.x = x;
+        this.y = y;
+      }
+    },
     Event: {
       addListener(map, name, fn) {
         map.handlers.set(name, fn);
@@ -130,8 +202,14 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
     },
   };
   const host = { clientWidth: 0, clientHeight: 0 };
+  let active = false;
+  const moving = [];
   const events = [];
   const hooks = {
+    active: () => active,
+    moving(value) {
+      moving.push(value);
+    },
     ready() {
       events.push("ready");
     },
@@ -140,6 +218,11 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
     },
     draw() {},
     idle(view) {
+      assert.equal(
+        moving.at(-1),
+        true,
+        "새 중심 좌표를 전한 뒤 확정을 허용한다",
+      );
       events.push(view);
     },
     click(point) {
@@ -167,15 +250,34 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
   win.naver = { maps: sdk };
   win.saitnalMapReady();
   await Promise.resolve();
+  assert.equal(maps.length, 0, "크기가 0인 지도는 아직 생성하지 않는다");
+  host.clientWidth = 320;
+  host.clientHeight = 300;
+  first.resize();
+  assert.equal(maps.length, 0, "숨긴 지도는 크기가 있어도 대기한다");
+  active = true;
+  globalThis.document.hidden = true;
+  first.resize();
+  assert.equal(maps.length, 0, "백그라운드에서는 렌더링하지 않는다");
+  globalThis.document.hidden = false;
+  first.resize();
+  second.resize();
+  first.resize();
   assert.equal(maps.length, 2);
   const [one, two] = maps;
+  const pixel = { x: 127, y: 36 };
+  assert.equal(first.unproject(pixel), null);
   one.handlers.get("init")();
   two.handlers.get("init")();
+  assert.deepEqual(first.unproject(pixel), { lat: 36, lng: 127 });
+  assert.equal(first.unproject({ x: NaN, y: 36 }), null);
+  assert.equal(first.unproject({ x: 127, y: 90 }), null);
   assert.equal(one.current.draggable, true);
   assert.equal(two.current.draggable, false);
   assert.equal(two.current.pinchZoom, false);
   two.handlers.get("click")({ coord: new Coord(35, 129) });
   assert.deepEqual(events, ["ready", "ready"]);
+  host.clientHeight = 0;
   first.resize();
   assert.equal(one.resizes, 0);
   host.clientWidth = 320;
@@ -185,11 +287,32 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
   assert.equal(two.resizes, 0);
   const daegu = { center: { lat: 35.87, lng: 128.6 }, zoom: 15 };
   first.set(daegu);
+  one.handlers.get("dragstart")();
+  one.handlers.get("dragend")?.();
+  assert.deepEqual(
+    moving,
+    [true],
+    "손을 떼도 관성 이동 중에는 확정하지 않는다",
+  );
+  one.handlers.get("center_changed")();
+  one.handlers.get("zoom_changed")();
+  assert.deepEqual(moving, [true], "이동 중에는 중복 알림을 보내지 않는다");
   one.handlers.get("idle")();
+  assert.deepEqual(moving, [true, false]);
   one.handlers.get("click")({ coord: new Coord(37, 127) });
   assert.deepEqual(events, ["ready", "ready", daegu, { lat: 37, lng: 127 }]);
+  one.handlers.get("zoom_changed")();
+  one.handlers.get("idle")();
+  one.handlers.get("center_changed")();
+  one.handlers.get("idle")();
+  assert.deepEqual(
+    moving,
+    [true, false, true, false, true, false],
+    "드래그 없는 줌이나 중심 이동도 idle을 기다린다",
+  );
   assert.deepEqual(first.project(daegu.center), { x: 128.6, y: 35.87 });
   first.stop();
+  assert.equal(first.unproject(pixel), null);
   assert.equal(one.handlers.size, 0);
   assert.equal(one.removed, true);
   assert.ok(two.handlers.size > 0);

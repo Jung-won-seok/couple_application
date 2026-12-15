@@ -25,6 +25,13 @@
 .map img {
   max-width: none;
 }
+.map,
+.demo {
+  -webkit-touch-callout: none;
+}
+.root[data-locked="false"] .map {
+  touch-action: none;
+}
 .demo {
   touch-action: none;
   user-select: none;
@@ -72,6 +79,30 @@
 }
 .fallback button {
   margin-top: 5px;
+  min-height: 44px;
+}
+.fallback small {
+  color: #595973;
+  line-height: 1.5;
+  text-wrap: balance;
+}
+.fallback[data-status="loading"]::after {
+  content: "";
+  width: min(200px, 80%);
+  height: 6px;
+  border-radius: 5px;
+  background: linear-gradient(90deg, #d9e2fb 25%, #b8a8f0 50%, #d9e2fb 75%) 100%
+    0 / 250% 100%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fallback[data-status="loading"]::after {
+    animation: loading 1.3s ease-in-out infinite;
+  }
+}
+@keyframes loading {
+  to {
+    background-position: 0 0;
+  }
 }
 .pin {
   position: absolute;
@@ -84,6 +115,7 @@
   padding: 0;
   --color: #397ecd;
   --pale: #8dd1ff;
+  touch-action: manipulation;
 }
 .pin[data-owner="bunny"] {
   --color: #9563da;
@@ -106,7 +138,6 @@
   box-shadow:
     2px 3px 6px #353d673d,
     inset 1px 1px 1px #ffffff80;
-  transition: scale 0.18s ease;
 }
 .drop svg {
   position: absolute;
@@ -121,24 +152,58 @@
 .pin[data-selected="true"] {
   z-index: 2;
 }
+.pin:focus-visible {
+  outline: 3px solid #352c6f;
+  outline-offset: 3px;
+  border-radius: 48%;
+  z-index: 3;
+}
 .pin[data-selected="true"] .drop {
-  scale: 1.11;
+  scale: 1.15;
   outline: 2px solid var(--color);
 }
 .pin:active .drop {
   scale: 0.91;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .pin {
-    animation: arrive 260ms cubic-bezier(0.2, 0.8, 0.3, 1.15);
+  .drop {
+    transition: scale 0.18s ease;
+  }
+  .pin[data-new="true"] {
+    animation: arrive 360ms cubic-bezier(0.2, 0.8, 0.3, 1.15);
     transform-origin: 50% 94%;
+  }
+  .pin[data-selected="true"] .visit {
+    animation: check 210ms cubic-bezier(0.2, 0.8, 0.3, 1.4);
+  }
+  .group {
+    animation: slide 160ms ease-out;
+  }
+}
+@keyframes slide {
+  from {
+    opacity: 0;
+    translate: 0 12px;
+  }
+}
+@keyframes check {
+  from {
+    opacity: 0;
+    scale: 0.3;
   }
 }
 @keyframes arrive {
   from {
     opacity: 0;
     scale: 0.75;
-    translate: 0 -6px;
+    translate: 0 -31px;
+  }
+  68% {
+    opacity: 1;
+    translate: 0 2px;
+  }
+  84% {
+    translate: 0 -4px;
   }
   to {
     opacity: 1;
@@ -212,7 +277,12 @@
   box-shadow: 0 3px 7px #2e285142;
   pointer-events: none;
 }
+.name[data-above="true"] {
+  top: auto;
+  bottom: calc(100% + 5px);
+}
 .center {
+  --pin-color: #6251d3;
   position: absolute;
   top: 50%;
   left: 50%;
@@ -221,8 +291,20 @@
   filter: drop-shadow(0 3px 3px #362a8366);
   pointer-events: none;
 }
+.center[data-marker="previous"] {
+  --pin-color: #484c65;
+  z-index: 2;
+  opacity: 0.66;
+}
+.center[data-marker="search"] {
+  --pin-color: #008260;
+}
+.center[data-marker="temporary"] {
+  --pin-color: #d44274;
+}
 .center svg {
-  fill: #6251d3;
+  display: block;
+  fill: var(--pin-color);
   fill-rule: evenodd;
   stroke: white;
   stroke-width: 1.5px;
@@ -236,8 +318,16 @@
   height: 9px;
   border: 2px solid white;
   border-radius: 50%;
-  background: #5540cb;
+  background: var(--pin-color);
   transform: translate(-50%, -50%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .center svg {
+    transition: translate 160ms cubic-bezier(0.24, 0.85, 0.32, 1.35);
+  }
+  .center[data-moving="true"] svg {
+    translate: 0 -10px;
+  }
 }
 .zoom,
 .locate,
@@ -252,7 +342,7 @@
     0 0 0 1px #39395414;
 }
 .zoom {
-  top: 12px;
+  top: var(--map-control-top, 12px);
 }
 .zoom button,
 .locate,
@@ -272,13 +362,13 @@
   box-shadow: 0 -1px #efedf3;
 }
 .locate {
-  bottom: 48px;
+  bottom: var(--map-control-bottom, 48px);
   color: #3e64b4;
 }
 .notice {
   position: absolute;
   z-index: 5;
-  bottom: 45px;
+  bottom: var(--map-control-bottom, 45px);
   left: 12px;
   max-width: calc(100% - 78px);
   border-radius: 12px;
@@ -289,9 +379,9 @@
   pointer-events: none;
 }
 .group {
-  bottom: 40px;
+  bottom: var(--map-group-bottom, 40px);
   left: 12px;
-  max-height: calc(100% - 54px);
+  max-height: calc(100% - var(--map-group-bottom, 40px) - 14px);
   overflow-y: auto;
   overscroll-behavior: contain;
 }

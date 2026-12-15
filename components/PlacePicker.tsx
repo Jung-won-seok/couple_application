@@ -67,6 +67,7 @@ export function PlacePicker({ stops, onAdd, onClose }: PickerProps) {
   const [view, setView] = useState(() => fitPlaces(places));
   const [picking, setPicking] = useState(false);
   const [ready, setReady] = useState(false);
+  const [settled, setSettled] = useState(false);
   const [notice, setNotice] = useState("");
   const map = useRef<HTMLDivElement>(null);
   const chips = useRef<HTMLDivElement>(null);
@@ -109,6 +110,7 @@ export function PlacePicker({ stops, onAdd, onClose }: PickerProps) {
   function changeView(map: boolean) {
     if (map === onMap) return;
     setReady(false);
+    setSettled(false);
     setPicking(false);
     setNotice("");
     setOnMap(map);
@@ -204,6 +206,7 @@ export function PlacePicker({ stops, onAdd, onClose }: PickerProps) {
                 picking={picking}
                 onPick={(center) => setView((v) => ({ ...v, center }))}
                 onReady={setReady}
+                onSettledChange={setSettled}
                 locate
               />
             </div>
@@ -315,7 +318,7 @@ export function PlacePicker({ stops, onAdd, onClose }: PickerProps) {
             <button
               className="primary"
               type="button"
-              disabled={!ready}
+              disabled={!ready || !settled}
               onClick={() => add(inputStop(view.center))}
             >
               {selected.length

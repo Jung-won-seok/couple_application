@@ -8,6 +8,10 @@ import {
   nearbyDuplicate,
   located,
   ratingsFor,
+  placeRegion,
+  sortPlaces,
+  distanceMetres,
+  comparePlaceDraft,
 } from "../lib/places.ts";
 
 const sample = {
@@ -44,6 +48,82 @@ const noPin = {
   visited_on: "2026-12-12",
 };
 const list = [sample, again, noPin];
+
+test("a stale edit preserves disjoint changes and resolves coupled fields together", () => {
+  const draft = {
+    ...sample,
+    lat: 36,
+    menu: "딸기",
+    memo: "두 자리",
+    visited_on: "2026-12-12",
+  };
+  const latest = {
+    ...sample,
+    lng: 127,
+    menu: "커피",
+    price: "6천원",
+    visited_on: "2026-12-13",
+    revisit: true,
+  };
+  const { mine, theirs, conflicts } = comparePlaceDraft(sample, draft, latest);
+  assert.deepEqual(conflicts, ["핀 위치", "대표 메뉴", "방문 기록"]);
+  assert.deepEqual(mine, { ...draft, price: "6천원" });
+  assert.deepEqual(theirs, { ...latest, memo: "두 자리" });
+  assert.deepEqual(comparePlaceDraft(sample, draft, draft).conflicts, []);
+});
+
+test("user-entered regions normalize city names and combine with owner, visit, menu and category", () => {
+  const local = { ...again, address: " 대구광역시 중구" };
+  assert.equal(placeRegion(local), "대구");
+  assert.equal(
+    placeRegion({ ...sample, address: "세종특별자치시 나성동" }),
+    "세종",
+  );
+  assert.equal(placeRegion(noPin), "주소 미등록");
+  const filters = {
+    ...emptyFilters,
+    region: "대구",
+    author: "2",
+    category: "카페",
+    visit: "또 가고 싶어요",
+  };
+  assert.deepEqual(filterPlaces([sample, local, noPin], "스콘", filters), [
+    local,
+  ]);
+  assert.deepEqual(
+    filterPlaces([sample, local], "스콘", { ...filters, region: "대전" }),
+    [],
+  );
+  assert.deepEqual(
+    filterPlaces(list, "", { ...emptyFilters, region: "주소 미등록" }),
+    [noPin],
+  );
+});
+
+test("all five list orders are stable without mutating the pair's stored order", () => {
+  const entries = Object.freeze(
+    list.map((p, i) => ({ ...p, created_at: "2026-12-1" + i + "T00:00:00Z" })),
+  );
+  const ratings = new Map([
+    ["1", "5.0"],
+    ["3", "3.0"],
+  ]);
+  const order = (sort, point) =>
+    sortPlaces(entries, sort, ratings, point).map((p) => p.id);
+  assert.deepEqual(order("최근 저장순"), ["3", "2", "1"]);
+  assert.deepEqual(order("이름순"), ["3", "2", "1"]);
+  assert.deepEqual(order("별점 높은 순"), ["1", "3", "2"]);
+  assert.deepEqual(order("최근 방문순"), ["2", "3", "1"]);
+  assert.deepEqual(order("가까운 순", cities.대구), ["2", "1", "3"]);
+  assert.deepEqual(order("가까운 순", cities.대전), ["1", "2", "3"]);
+  assert.equal(distanceMetres(again, cities.대구), 0);
+  assert.ok(distanceMetres(again, cities.대전) > 100000);
+  assert.equal(distanceMetres(noPin, cities.대전), Infinity);
+  assert.deepEqual(
+    entries.map((p) => p.id),
+    ["1", "2", "3"],
+  );
+});
 
 test("list and map share normalized text, owner, visit and category filters", () => {
   const search = (q, filters = {}) =>

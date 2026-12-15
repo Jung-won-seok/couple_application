@@ -19,7 +19,7 @@ import placeStyles from "./PlacePicker.module.css";
 import styles from "./Everyday.module.css";
 import { Dialog, Empty, Field, Icon, Notice, Section, useAction } from "./ui";
 type EditPanel = Extract<Panel, { type: "edit" }>;
-function prepareItinerary(panel: EditPanel) {
+function prepareItinerary(panel: EditPanel, from: string) {
   const stops = [...(panel.plan?.stops ?? [])];
   const presets = panel.presetPlaces ?? [];
   let first: Place | undefined;
@@ -29,7 +29,10 @@ function prepareItinerary(panel: EditPanel) {
       skipped++;
       continue;
     }
-    stops.push(snapshotStop(place, first ? "" : panel.presetTime));
+    stops.push({
+      ...snapshotStop(place, first ? "" : panel.presetTime),
+      day: panel.bucket ? "" : from,
+    });
     first ??= place;
   }
   const category: Category =
@@ -114,7 +117,7 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
   const [from, setFrom] = useState(p?.start_day || panel.day || today),
     [to, setTo] = useState(p?.end_day || panel.day || today),
     [annual, setAnnual] = useState(p?.annual ?? false);
-  const [initial] = useState(() => prepareItinerary(panel));
+  const [initial] = useState(() => prepareItinerary(panel, from));
   const [stops, setStops] = useState<Stop[]>(initial.stops),
     [category, setCategory] = useState<Category>(
       p?.category ?? panel.category ?? initial.category,
@@ -127,7 +130,13 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
   function addStops(next: Stop[]) {
     const last = stops.length + next.length - 1;
     const needsName = !next[next.length - 1].name;
-    setStops((prev) => [...prev, ...next]);
+    setStops((prev) => [
+      ...prev,
+      ...next.map((stop) => ({
+        ...stop,
+        day: bucket ? "" : stop.day || from,
+      })),
+    ]);
     setDirty(true);
     setRemovingStop(null);
     setPicking(false);
@@ -273,7 +282,9 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
         {initial.hasNew && (
           <p className="info">
             {p ? "기존 동선 끝에 장소를 담았어요." : "장소를 동선에 담았어요."}{" "}
-            아래에서 순서와 시간을 확인한 뒤 저장해 주세요.
+            {bucket
+              ? "순서와 메모를 확인한 뒤 저장해 주세요."
+              : "장소별 방문일과 시간, 메모를 확인한 뒤 저장해 주세요."}
           </p>
         )}
         {initial.skipped > 0 && (
@@ -390,7 +401,13 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
                       onClick={() => nameFields.current[i]?.focus()}
                     >
                       <strong>{s.name || "장소 이름 입력"}</strong>
-                      {s.time && <small>{s.time}</small>}
+                      {((!bucket && s.day) || s.time) && (
+                        <small>
+                          {[!bucket && s.day && pretty(s.day), s.time]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </small>
+                      )}
                     </button>
                     <button
                       type="button"

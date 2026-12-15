@@ -1,27 +1,43 @@
 "use client";
-import { useState } from "react";
+
+import { useEffect, useRef, useState } from "react";
 import { placeCategories, type Place } from "../lib/model";
-import { savePlace, type PlaceInput } from "../lib/placeActions";
+import { movePlace, savePlace, type PlaceInput } from "../lib/placeActions";
 import { naverLink, parsePin } from "../lib/naver";
 import {
+  comparePlaceDraft,
   nearbyDuplicate,
   located,
   cities,
   type Viewport,
   type Point,
 } from "../lib/places";
+import { validPoint } from "../lib/mapGeometry";
 import { useRoom } from "./room";
 import { Dialog, Field, Icon, Notice, useAction } from "./ui";
-import { PlaceMap } from "./PlaceMap";
-import css from "./Places.module.css";
+import { categoryIcons, PlaceMap } from "./PlaceMap";
+import css from "./PlaceEditor.module.css";
 
-function initial(p?: Place): PlaceInput {
+export type EditorMode = "direct" | "link" | "pin" | "move";
+
+type Props = {
+  view: Viewport;
+  original?: Place;
+  mode?: EditorMode;
+  /** A pin explicitly chosen by the user, never a search result. */
+  point?: Point;
+  onDuplicate?: (place: Place) => void;
+  saved: (place: Place) => void;
+  close: () => void;
+};
+
+function initial(p?: Place, point?: Point): PlaceInput {
   return {
     name: p?.name ?? "",
     address: p?.address ?? "",
     category: p?.category ?? "맛집",
-    lat: p?.lat ?? null,
-    lng: p?.lng ?? null,
+    lat: p?.lat ?? point?.lat ?? null,
+    lng: p?.lng ?? point?.lng ?? null,
     naver_url: p?.naver_url ?? "",
     menu: p?.menu ?? "",
     price: p?.price ?? "",
@@ -31,20 +47,39 @@ function initial(p?: Place): PlaceInput {
   };
 }
 
-function ManualPoint({ select }: { select: (point: Point) => void }) {
-  const [lat, a] = useState(""),
-    [lng, b] = useState("");
+function atPin({ lat, lng }: Point): Viewport {
+  return { center: { lat, lng }, zoom: 17 };
+}
+
+function shifted(a: Point, b: Point) {
+  return Math.abs(a.lat - b.lat) + Math.abs(a.lng - b.lng) > 0.000001;
+}
+
+function ManualPoint({
+  busy,
+  select,
+}: {
+  busy: boolean;
+  select: (point: Point) => void;
+}) {
+  const [lat, setLat] = useState("");
+  const [lng, setLng] = useState("");
   const point = { lat: Number(lat), lng: Number(lng) };
+  const complete = !!lat.trim() && !!lng.trim();
+  const valid =
+    complete &&
+    [lat, lng].every((value) => /^-?\d{1,3}(?:\.\d+)?$/.test(value.trim())) &&
+    validPoint(point);
   return (
     <details className={css.manual}>
-      <summary>위도와 경도 직접 입력</summary>
+      <summary>고급 옵션 · 위도와 경도 직접 입력</summary>
       <div className={css.coordinates}>
         <Field label="위도">
           <input
             inputMode="decimal"
             placeholder="36.35042"
             value={lat}
-            onChange={(e) => a(e.target.value)}
+            onChange={(e) => setLat(e.target.value)}
           />
         </Field>
         <Field label="경도">
@@ -52,14 +87,16 @@ function ManualPoint({ select }: { select: (point: Point) => void }) {
             inputMode="decimal"
             placeholder="127.38455"
             value={lng}
-            onChange={(e) => b(e.target.value)}
+            onChange={(e) => setLng(e.target.value)}
           />
         </Field>
       </div>
+      {complete && !valid && (
+        <p role="alert">지도로 표시할 수 있는 좌표를 입력해 주세요.</p>
+      )}
       <button
-        type="button"
         className="link"
-        disabled={!lat.trim() || !lng.trim() || !located(point)}
+        disabled={busy || !valid}
         onClick={() => select(point)}
       >
         입력한 좌표 선택
@@ -67,46 +104,273 @@ function ManualPoint({ select }: { select: (point: Point) => void }) {
     </details>
   );
 }
-type Props = {
+
+function PinPicker({
+  view,
+  previous,
+  moving,
+  skip,
+  busy,
+  error,
+  select,
+  cancel,
+}: {
   view: Viewport;
-  original?: Place;
-  saved: (p: Place) => void;
-  close: () => void;
-};
-export function PlaceEditor({ view, original, saved, close }: Props) {
-  const { space, today, notify, refresh } = useRoom();
-  const [data, set] = useState(() => initial(original));
-  const [id] = useState(() => original?.id ?? crypto.randomUUID());
-  const [map, change] = useState<Viewport>(() =>
-    located(data)
-      ? { center: { lat: data.lat, lng: data.lng }, zoom: 17 }
-      : view,
-  );
-  const [picking, pick] = useState(!located(data));
+  previous?: Point;
+  moving?: string;
+  skip?: () => void;
+  busy: boolean;
+  error: string;
+  select: (point: Point) => void;
+  cancel: () => void;
+}) {
+  const [map, setMap] = useState(view);
   const [ready, setReady] = useState(false);
-  const [moved, move] = useState(false);
-  const [warn, confirm] = useState<Place>();
+  const [settled, setSettled] = useState(false);
+  const [manual, setManual] = useState<Point>();
+  const start = previous ? atPin(previous) : view;
+  const changed = shifted(start.center, map.center);
+  function change(center: Point, zoom: number) {
+    if (shifted(center, map.center)) {
+      setManual(undefined);
+    }
+    setMap({ center, zoom });
+  }
+  function reset() {
+    setMap(start);
+    setManual(undefined);
+  }
+  return (
+    <div className={css.picker}>
+      {moving && <strong className={css.place}>{moving}</strong>}
+      <p className={css.guide}>
+        지도를 누르거나 움직여 가운데 핀을 맞춰 주세요.
+      </p>
+      <div className={css.jumps}>
+        {Object.entries(cities).map(([city, center]) => (
+          <button
+            key={city}
+            disabled={!ready || busy}
+            onClick={() => {
+              setMap({ center, zoom: 13 });
+              setManual(undefined);
+            }}
+          >
+            {city}
+          </button>
+        ))}
+        <button
+          disabled={busy || (!changed && map.zoom === start.zoom && !manual)}
+          onClick={reset}
+        >
+          {previous ? "원래 위치로" : "처음 위치로"}
+        </button>
+      </div>
+      <div className={css.map}>
+        <PlaceMap
+          {...map}
+          places={[]}
+          picking
+          originalPoint={previous}
+          onView={change}
+          onReady={setReady}
+          onSettledChange={setSettled}
+          onSelect={() => {}}
+        />
+      </div>
+      {previous && (
+        <p className={css.hint}>
+          {changed
+            ? "기존 위치는 흐린 핀, 새 위치는 가운데 핀이에요."
+            : "현재 저장된 위치예요."}
+        </p>
+      )}
+      <ManualPoint
+        busy={busy}
+        select={(point) => {
+          if (moving) {
+            setManual(point);
+            setMap(atPin(point));
+          } else select(point);
+        }}
+      />
+      <div className={css.footer}>
+        <Notice text={error} />
+        {!ready && skip && (
+          <button className="link" onClick={skip}>
+            핀 없이 목록에 저장하기
+          </button>
+        )}
+        <div className={css.actions}>
+          <button className="secondary" disabled={busy} onClick={cancel}>
+            취소
+          </button>
+          <button
+            className="primary"
+            disabled={
+              busy ||
+              ((!ready || !settled) && !manual) ||
+              (!!moving && !!previous && !changed)
+            }
+            onClick={() => select(manual ?? map.center)}
+          >
+            <Icon name="date" size={17} />
+            {busy ? "저장 중…" : moving ? "위치 변경 확정" : "이 위치로 선택"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ShareLink({
+  value,
+  update,
+  locate,
+  pinned,
+}: {
+  value: string;
+  update: (value: string) => void;
+  locate: (point: Point) => void;
+  pinned: boolean;
+}) {
+  const link = naverLink(value);
+  const suggested = parsePin(value);
+  const invalid = !!value.trim() && !link;
+  return (
+    <div className={css.share}>
+      <Field label="네이버지도 공유 링크 (선택)">
+        <input
+          type="url"
+          inputMode="url"
+          placeholder="https://naver.me/…"
+          autoCapitalize="off"
+          autoCorrect="off"
+          maxLength={2048}
+          value={value}
+          aria-invalid={invalid}
+          onPaste={(event) => {
+            // Ignore the title and address included by the native share sheet.
+            const urls = event.clipboardData
+              .getData("text/plain")
+              .match(/https?:\/\/[^\s]+/gi);
+            if (urls?.length === 1 && naverLink(urls[0])) {
+              event.preventDefault();
+              update(urls[0]);
+            }
+          }}
+          onChange={(e) => update(e.target.value)}
+        />
+      </Field>
+      {invalid && (
+        <p role="alert" className="error">
+          네이버지도에서 복사한 https 링크를 확인해 주세요.
+        </p>
+      )}
+      {link && !pinned && !suggested && (
+        <p className={css.hint}>
+          링크와 이름만으로 목록에 저장할 수 있어요. 지도에 표시하려면 핀을 찍어
+          주세요.
+        </p>
+      )}
+      {suggested && (
+        <button className="link" onClick={() => locate(suggested)}>
+          링크 위치 확인하기 <Icon name="right" size={16} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function PlaceEditor({
+  view,
+  original,
+  mode = "direct",
+  point,
+  onDuplicate,
+  saved,
+  close,
+}: Props) {
+  const { space, today, refresh } = useRoom();
+  const [base, setBase] = useState(original);
+  const initialData = initial(base, point);
+  const [data, set] = useState(initialData);
+  const [id] = useState(() => base?.id ?? crypto.randomUUID());
+  const moving = mode === "move" ? base : undefined;
+  const [picker, pick] = useState<Viewport | null>(() => {
+    if (moving) return located(moving) ? atPin(moving) : view;
+    return !located(data) && mode === "pin" ? view : null;
+  });
+  const [warn, setWarning] = useState<Place>();
+  const [fromForm, setFromForm] = useState(false);
+  const [extra, setExtra] = useState(false);
+  const formRef = useRef<HTMLDivElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
   const action = useAction();
   const hasReviews = space.placeReviews.some((r) => r.place_id === id);
   const link = naverLink(data.naver_url);
-  const suggested = parsePin(data.naver_url);
   const invalid = !!data.naver_url.trim() && !link;
+  const badDate =
+    data.visited_on !== null && (!data.visited_on || data.visited_on > today);
+  const canSave = !!data.name.trim() && !action.busy && !invalid && !badDate;
+  const pinned = located(data);
+  const dirty = JSON.stringify(initialData) !== JSON.stringify(data);
+  const [resolved, setResolved] = useState(false);
+  const latest =
+    base &&
+    space.places.find((p) => p.id === base.id && p.revision !== base.revision);
+  const comparison =
+    latest && action.error && !resolved && !moving
+      ? comparePlaceDraft(initialData, data, initial(latest))
+      : undefined;
+  function reconcile(next: PlaceInput) {
+    if (!latest) return;
+    setBase(latest);
+    set(next);
+    setWarning(undefined);
+    setResolved(true);
+    setExtra(true);
+  }
+  useEffect(() => {
+    if (action.error && base && !resolved) void refresh();
+  }, [action.error, base, resolved, refresh]);
+
+  useEffect(() => {
+    const form = formRef.current;
+    if (!form) return;
+    const dialog = form.closest("dialog");
+    if (dialog) dialog.scrollTop = 0;
+    if (!picker && !base && !nameRef.current?.value) {
+      const first =
+        mode === "link" && !fromForm
+          ? form.querySelector("input")
+          : nameRef.current;
+      first?.focus({ preventScroll: true });
+    }
+  }, [picker, base, mode, fromForm]);
+
+  function chooseLocation(view: Viewport) {
+    setFromForm(true);
+    pick(view);
+  }
   function update(fields: Partial<PlaceInput>) {
-    set({ ...data, ...fields });
-    confirm(undefined);
+    set((draft) => ({ ...draft, ...fields }));
+    setWarning(undefined);
   }
-  function select(point: Point) {
-    update({ lat: point.lat, lng: point.lng });
-    pick(false);
-    move(false);
+  function select({ lat, lng }: Point) {
+    if (moving) {
+      void action.run(async () => {
+        const place = await movePlace(moving, { lat, lng });
+        await refresh();
+        saved(place);
+      });
+    } else {
+      update({ lat, lng });
+      pick(null);
+    }
   }
-  function focus(center: Point, zoom = 17) {
-    change({ center, zoom });
-    pick(true);
-    move(true);
-  }
-  async function submit() {
-    if (invalid || !data.name.trim() || moved) return;
+  function submit() {
+    if (!canSave || picker) return;
     const values = {
       ...data,
       naver_url: link ?? "",
@@ -118,294 +382,312 @@ export function PlaceEditor({ view, original, saved, close }: Props) {
     };
     const duplicate = nearbyDuplicate(space.places, values, id);
     if (duplicate && duplicate.id !== warn?.id) {
-      confirm(duplicate);
+      setWarning(duplicate);
       return;
     }
-    await action.run(async () => {
-      const p = await savePlace(values, space.couple.id, id, original);
+    setResolved(false);
+    void action.run(async () => {
+      const place = await savePlace(values, space.couple.id, id, base);
       await refresh();
-      notify(original ? "장소를 수정했어요." : "우리 맛집 지도에 저장했어요.");
-      saved(p);
+      saved(place);
     });
   }
+
+  const title = moving
+    ? "핀 위치 변경"
+    : picker
+      ? "지도에서 핀 찍기"
+      : base
+        ? "장소 수정"
+        : mode === "link"
+          ? "공유 링크로 등록"
+          : "맛집 저장";
+  const share = (
+    <ShareLink
+      value={data.naver_url}
+      update={(naver_url) => update({ naver_url })}
+      locate={(p) => chooseLocation(atPin(p))}
+      pinned={pinned}
+    />
+  );
   const status = data.revisit
     ? "또 가고 싶어요"
-    : data.visited_on
+    : data.visited_on !== null
       ? "다녀왔어요"
       : "가고 싶어요";
+  const cancel = () => {
+    if (action.busy) return;
+    if (picker && fromForm) pick(null);
+    else close();
+  };
+  const allowSkip = !moving && !fromForm && !pinned;
+
   return (
     <Dialog
-      title={original ? "장소 수정" : "맛집 저장"}
-      onClose={() => {
-        if (!action.busy) close();
-      }}
-      dirty={JSON.stringify(initial(original)) !== JSON.stringify(data)}
+      title={title}
+      onClose={cancel}
+      dirty={!action.busy && !picker && dirty}
     >
-      <div className={css.form}>
-        <Field label="장소명">
-          <input
-            value={data.name}
-            onChange={(e) => update({ name: e.target.value })}
-            required
-            maxLength={100}
-            placeholder="가게 이름을 적어 주세요"
+      <div ref={formRef} aria-busy={action.busy} inert={action.busy}>
+        {picker ? (
+          <PinPicker
+            view={picker}
+            previous={pinned ? { lat: data.lat, lng: data.lng } : undefined}
+            moving={moving?.name}
+            skip={allowSkip ? () => pick(null) : undefined}
+            busy={action.busy}
+            error={action.error}
+            select={select}
+            cancel={cancel}
           />
-        </Field>
-        <Field label="네이버지도 공유 링크 (선택)">
-          <input
-            type="url"
-            inputMode="url"
-            placeholder="https://naver.me/…"
-            autoCapitalize="off"
-            maxLength={2048}
-            value={data.naver_url}
-            onPaste={(event) => {
-              // The share sheet may include a title and address on separate lines.
-              // Extract only the single validated link, never the surrounding text.
-              const urls = event.clipboardData
-                .getData("text/plain")
-                .match(/https?:\/\/[^\s]+/gi);
-              if (urls?.length === 1 && naverLink(urls[0])) {
-                event.preventDefault();
-                update({ naver_url: urls[0] });
-              }
-            }}
-            onChange={(e) => update({ naver_url: e.target.value })}
-          />
-        </Field>
-        {invalid && (
-          <p role="alert" className="error">
-            네이버지도에서 복사한 https 링크를 확인해 주세요.
-          </p>
-        )}
-        {link && !located(data) && (
-          <p className={css.hint}>
-            {suggested
-              ? "링크에 있는 좌표를 지도에서 확인해 주세요."
-              : "링크를 함께 저장할게요. 지도에 표시하려면 직접 위치를 골라 주세요."}
-          </p>
-        )}
-        {suggested && (
-          <button
-            className="link"
-            disabled={!ready && picking}
-            onClick={() => focus(suggested)}
-          >
-            링크 위치 확인하기
-          </button>
-        )}
-        {picking ? (
-          <section className={css.pick}>
-            <div className={css.title}>
-              <h3>핀 위치</h3>
-              <div className={css.jumps}>
-                {(moved || located(data)) && (
+        ) : (
+          <div className={css.form}>
+            {mode === "link" && share}
+            <Field label="장소명">
+              <input
+                ref={nameRef}
+                value={data.name}
+                onChange={(e) => update({ name: e.target.value })}
+                required
+                maxLength={100}
+                enterKeyHint="done"
+                placeholder="가게 이름을 적어 주세요"
+                onKeyDown={(event) => {
+                  // Korean IME confirmation must not submit or bypass a duplicate warning.
+                  if (
+                    event.key !== "Enter" ||
+                    event.nativeEvent.isComposing ||
+                    event.nativeEvent.keyCode === 229 ||
+                    event.repeat
+                  )
+                    return;
+                  event.preventDefault();
+                  if (!base && !warn) submit();
+                }}
+              />
+            </Field>
+            <div className={css.location} data-pinned={pinned}>
+              <Icon name="date" />
+              <div>
+                <strong>{pinned ? "핀 위치 선택 완료" : "위치 미지정"}</strong>
+                <p>{pinned ? "지도와 목록에 표시돼요" : "목록에만 저장돼요"}</p>
+              </div>
+              <button
+                className="link"
+                onClick={() => chooseLocation(pinned ? atPin(data) : view)}
+              >
+                {pinned ? "위치 변경" : "핀 찍기"}
+              </button>
+              {pinned && (
+                <button
+                  aria-label="핀 제거"
+                  className="icon-btn"
+                  onClick={() => update({ lat: null, lng: null })}
+                >
+                  <Icon name="close" size={17} />
+                </button>
+              )}
+            </div>
+            <div>
+              <h3>카테고리</h3>
+              <div className={css.options}>
+                {placeCategories.map((category) => (
                   <button
-                    onClick={() => {
-                      pick(false);
-                      move(false);
-                    }}
+                    aria-pressed={data.category === category}
+                    key={category}
+                    onClick={() => update({ category })}
                   >
-                    {located(data) ? "변경 취소" : "핀 없이"}
-                  </button>
-                )}
-                {Object.entries(cities).map(([name, center]) => (
-                  <button
-                    key={name}
-                    disabled={!ready}
-                    onClick={() => focus(center, 13)}
-                  >
-                    {name}
+                    <svg
+                      viewBox="0 0 24 24"
+                      width="21"
+                      height="21"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="1.8"
+                      aria-hidden="true"
+                    >
+                      <path d={categoryIcons[category]} />
+                    </svg>
+                    {category}
                   </button>
                 ))}
               </div>
             </div>
-            <div className={css.smallMap}>
-              <PlaceMap
-                {...map}
-                places={[]}
-                picking
-                onView={(center, zoom) => {
-                  change({ center, zoom });
-                  if (
-                    Math.abs(map.center.lat - center.lat) +
-                      Math.abs(map.center.lng - center.lng) >
-                    0.000001
-                  )
-                    move(true);
-                }}
-                onPick={() => move(true)}
-                onReady={setReady}
-                onSelect={() => {}}
-              />
-            </div>
-            {ready && (
-              <>
-                <p className={css.hint}>
-                  지도를 누르거나 움직여 가운데 핀을 맞춰 주세요.
-                </p>
-                {!moved && (
-                  <button
-                    className="secondary wide"
-                    onClick={() => select(map.center)}
+            <details
+              className={css.extra}
+              open={extra}
+              onToggle={(e) => setExtra(e.currentTarget.open)}
+            >
+              <summary>
+                <span>추가 정보</span>
+                <small>주소 · 메뉴 · 메모 · 방문 기록</small>
+                <Icon name="right" size={18} />
+              </summary>
+              <div className={css.fields}>
+                {mode !== "link" && share}
+                <Field label="주소 (선택)">
+                  <input
+                    value={data.address}
+                    maxLength={240}
+                    onChange={(e) => update({ address: e.target.value })}
+                  />
+                </Field>
+                <Field label="대표 메뉴 (선택)">
+                  <input
+                    value={data.menu}
+                    maxLength={120}
+                    onChange={(e) => update({ menu: e.target.value })}
+                  />
+                </Field>
+                <Field label="예상 가격대 (선택)">
+                  <input
+                    value={data.price}
+                    maxLength={60}
+                    placeholder="예) 1인 1~2만 원"
+                    onChange={(e) => update({ price: e.target.value })}
+                  />
+                </Field>
+                <Field label="메모 (선택)">
+                  <textarea
+                    value={data.memo}
+                    rows={3}
+                    maxLength={1000}
+                    onChange={(e) => update({ memo: e.target.value })}
+                    placeholder="함께 먹고 싶은 메뉴나 기억할 것"
+                  />
+                </Field>
+                <Field label="방문 상태">
+                  <select
+                    value={status}
+                    onChange={(e) =>
+                      update({
+                        visited_on:
+                          e.target.value === "가고 싶어요"
+                            ? null
+                            : data.visited_on || today,
+                        revisit: e.target.value === "또 가고 싶어요",
+                      })
+                    }
                   >
-                    <Icon name="date" size={17} />이 위치로 선택
-                  </button>
+                    <option disabled={hasReviews}>가고 싶어요</option>
+                    <option>다녀왔어요</option>
+                    <option>또 가고 싶어요</option>
+                  </select>
+                </Field>
+                {data.visited_on !== null && (
+                  <Field label="방문일">
+                    <input
+                      type="date"
+                      value={data.visited_on}
+                      max={today}
+                      onChange={(e) => update({ visited_on: e.target.value })}
+                    />
+                  </Field>
                 )}
-              </>
-            )}
-            <ManualPoint select={select} />
-          </section>
-        ) : (
-          <div className={css.coords}>
-            <span>
-              <Icon name="date" size={18} />
-              {located(data)
-                ? data.lat.toFixed(5) + ", " + data.lng.toFixed(5)
-                : "위치 미지정"}
-            </span>
-            <button
-              className="link"
-              onClick={() => {
-                if (located(data))
-                  change({
-                    center: { lat: data.lat, lng: data.lng },
-                    zoom: 17,
-                  });
-                pick(true);
-              }}
-            >
-              {located(data) ? "위치 변경" : "핀 찍기"}
-            </button>
-            {located(data) && (
+                {hasReviews && (
+                  <p className={css.hint}>
+                    후기가 남아 있으면 방문 기록을 지울 수 없어요.
+                  </p>
+                )}
+              </div>
+            </details>
+            <div className={css.footer}>
+              {warn && (
+                <div className={css.duplicate} role="alert">
+                  <p>
+                    비슷한 장소가 있어요. <strong>{warn.name}</strong>{" "}
+                    {warn.address}
+                  </p>
+                  {onDuplicate && (
+                    <button
+                      className="link"
+                      onClick={() => {
+                        if (
+                          !dirty ||
+                          window.confirm(
+                            "작성 중인 내용을 버리고 기존 장소를 볼까요?",
+                          )
+                        )
+                          onDuplicate(warn);
+                      }}
+                    >
+                      기존 장소 보기
+                    </button>
+                  )}
+                  <button
+                    className="link"
+                    onClick={() => setWarning(undefined)}
+                  >
+                    다시 확인
+                  </button>
+                </div>
+              )}
+              {badDate && (
+                <p role="alert" className="error">
+                  추가 정보에서 오늘 또는 그 이전의 방문일을 골라 주세요.
+                </p>
+              )}
+              {invalid && mode !== "link" && (
+                <p className="error">
+                  추가 정보에서 공유 링크를 확인해 주세요.
+                </p>
+              )}
+              {!resolved && <Notice text={action.error} />}
+              {comparison && (
+                <div className={css.compare}>
+                  {comparison.conflicts.length ? (
+                    <>
+                      <p>
+                        둘 다 수정한 항목은 {comparison.conflicts.join(" · ")}
+                        예요. 어느 내용을 남길까요?
+                      </p>
+                      <button
+                        className="secondary"
+                        onClick={() => reconcile(comparison.mine)}
+                      >
+                        내 입력 유지
+                      </button>
+                      <button
+                        className="secondary"
+                        onClick={() => reconcile(comparison.theirs)}
+                      >
+                        상대 변경 유지
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      className="secondary wide"
+                      onClick={() => reconcile(comparison.mine)}
+                    >
+                      내 입력과 최신 내용 합치기
+                    </button>
+                  )}
+                  <p>다른 항목은 합쳐져요. 내용을 확인한 다음 저장해 주세요.</p>
+                </div>
+              )}
+              {resolved && (
+                <p className={css.hint} role="status">
+                  최신 내용과 합쳤어요. 확인 후 수정 완료를 눌러 주세요.
+                </p>
+              )}
               <button
-                aria-label="핀 제거"
-                className="icon-btn"
-                onClick={() => update({ lat: null, lng: null })}
+                className="primary wide"
+                disabled={!canSave || !!comparison}
+                onClick={submit}
               >
-                <Icon name="close" size={18} />
+                {action.busy
+                  ? "저장 중…"
+                  : warn
+                    ? "그래도 저장"
+                    : base
+                      ? "수정 완료"
+                      : "저장하기"}
               </button>
-            )}
+            </div>
           </div>
         )}
-        <div>
-          <h3>카테고리</h3>
-          <div className={css.options}>
-            {placeCategories.map((category) => (
-              <button
-                aria-pressed={data.category === category}
-                key={category}
-                onClick={() => update({ category })}
-              >
-                {category}
-              </button>
-            ))}
-          </div>
-        </div>
-        <Field label="주소 (선택)">
-          <input
-            value={data.address}
-            maxLength={240}
-            onChange={(e) => update({ address: e.target.value })}
-          />
-        </Field>
-        <Field label="방문 상태">
-          <select
-            value={status}
-            onChange={(e) =>
-              update({
-                visited_on:
-                  e.target.value === "가고 싶어요"
-                    ? null
-                    : data.visited_on || today,
-                revisit: e.target.value === "또 가고 싶어요",
-              })
-            }
-          >
-            <option disabled={hasReviews}>가고 싶어요</option>
-            <option>다녀왔어요</option>
-            <option>또 가고 싶어요</option>
-          </select>
-        </Field>
-        {data.visited_on !== null && (
-          <Field label="방문일">
-            <input
-              type="date"
-              value={data.visited_on}
-              max={today}
-              onChange={(e) => update({ visited_on: e.target.value })}
-            />
-          </Field>
-        )}
-        {hasReviews && (
-          <p className={css.hint}>
-            후기가 남아 있으면 방문 기록을 지울 수 없어요.
-          </p>
-        )}
-        <Field label="대표 메뉴 (선택)">
-          <input
-            value={data.menu}
-            maxLength={120}
-            onChange={(e) => update({ menu: e.target.value })}
-          />
-        </Field>
-        <Field label="예상 가격대 (선택)">
-          <input
-            value={data.price}
-            maxLength={60}
-            placeholder="예) 1인 1~2만 원"
-            onChange={(e) => update({ price: e.target.value })}
-          />
-        </Field>
-        <Field label="메모 (선택)">
-          <textarea
-            value={data.memo}
-            rows={3}
-            maxLength={1000}
-            onChange={(e) => update({ memo: e.target.value })}
-            placeholder="함께 먹고 싶은 메뉴나 기억할 것"
-          />
-        </Field>
-        <div className={css.save}>
-          {warn && (
-            <p className={css.duplicate} role="alert">
-              비슷한 장소가 있어요. <strong>{warn.name}</strong> {warn.address}{" "}
-              <button className="link" onClick={() => confirm(undefined)}>
-                다시 확인
-              </button>
-            </p>
-          )}
-          <Notice text={action.error} />
-          {moved ? (
-            <button
-              className="primary wide"
-              disabled={!ready}
-              onClick={() => select(map.center)}
-            >
-              <Icon name="date" size={17} />이 위치로 선택
-            </button>
-          ) : (
-            <button
-              className="primary wide"
-              disabled={
-                !data.name.trim() ||
-                action.busy ||
-                invalid ||
-                (data.visited_on !== null &&
-                  (!data.visited_on || data.visited_on > today))
-              }
-              onClick={submit}
-            >
-              {action.busy
-                ? "저장 중…"
-                : warn
-                  ? "그래도 저장"
-                  : original
-                    ? "수정 완료"
-                    : "저장하기"}
-            </button>
-          )}
-        </div>
       </div>
     </Dialog>
   );

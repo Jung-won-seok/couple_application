@@ -61,6 +61,9 @@ export async function savePlace(
   if (!row) throw stale();
   return row;
 }
+export function movePlace(place: Place, point: { lat: number; lng: number }) {
+  return edit(place, { lat: point.lat, lng: point.lng });
+}
 export function updateVisit(
   place: Place,
   visited_on: string | null,

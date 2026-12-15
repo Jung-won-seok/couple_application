@@ -58,6 +58,92 @@ export function demoOffset(view: MapView, dx: number, dy: number): MapPoint {
 export type Cluster<T> = Pixel & { items: T[] };
 type Candidate = { id: string; lat: number | null; lng: number | null };
 
+// An overview zoom may round several locations to the same screen pixel.
+// Estimate their spread in metres before deciding whether to zoom or list.
+export function expandCluster(
+  items: readonly Candidate[],
+  zoom: number,
+): MapView | null {
+  if (zoom >= MAX_ZOOM || items.length < 2) return null;
+  let north = -90,
+    south = 90,
+    east = -180,
+    west = 180;
+  for (const p of items) {
+    if (!validPoint(p)) return null;
+    north = Math.max(north, p.lat);
+    south = Math.min(south, p.lat);
+    east = Math.max(east, p.lng);
+    west = Math.min(west, p.lng);
+  }
+  const center = { lat: (north + south) / 2, lng: (east + west) / 2 };
+  const cosine = Math.cos((center.lat * Math.PI) / 180);
+  const span = Math.max(east - west, (north - south) / cosine);
+  // At one address a second tap at maximum zoom is not useful.
+  if (span * cosine * 111320 < 12) return null;
+  return {
+    center,
+    zoom: level(
+      Math.max(zoom + 1, Math.ceil(Math.log2((360 * 62) / (256 * span)))),
+    ),
+  };
+}
+
+// Put the selected point in the visible part of the map. The sheet is
+// measured from the viewport edge, which need not be the bottom of the map.
+export function focusOffset(
+  rect: { height: number; bottom: number },
+  viewportHeight: number,
+  sheetHeight: number,
+) {
+  const covered = Math.max(0, rect.bottom - viewportHeight + sheetHeight);
+  const visible = rect.height - covered;
+  if (visible < 110) return null;
+  return covered / 2;
+}
+
+// Observe in capture phase without claiming the SDK's pointer capture or
+// blocking native drag, scroll or pinch. The next pointer cancels this hold.
+export function observeMapHold(
+  surface: EventTarget,
+  start: Pick<PointerEvent, "clientX" | "clientY" | "pointerId">,
+  onHold: () => void,
+) {
+  const { clientX, clientY, pointerId } = start;
+  const controller = new AbortController();
+  const options = { capture: true, passive: true, signal: controller.signal };
+  const timeout = setTimeout(() => {
+    cancel();
+    onHold();
+  }, 500);
+  function cancel() {
+    clearTimeout(timeout);
+    controller.abort();
+  }
+  for (const type of [
+    "pointerup",
+    "pointercancel",
+    "pointerdown",
+    "lostpointercapture",
+    "scroll",
+    "visibilitychange",
+  ])
+    surface.addEventListener(type, cancel, options);
+  surface.addEventListener(
+    "pointermove",
+    (event) => {
+      const p = event as PointerEvent;
+      if (
+        p.pointerId !== pointerId ||
+        Math.hypot(p.clientX - clientX, p.clientY - clientY) >= 5
+      )
+        cancel();
+    },
+    options,
+  );
+  return cancel;
+}
+
 // Anchor each cluster to an actual pin. A selected place always leads its
 // cluster, including when several records have exactly the same coordinates.
 export function clusterPins<T extends Candidate>(

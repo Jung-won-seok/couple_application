@@ -1,8 +1,10 @@
 "use client";
 
 import {
+  memo,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -13,9 +15,12 @@ import {
   clusterPins,
   demoOffset,
   demoPixel,
+  expandCluster,
+  focusOffset,
   level,
   MAX_ZOOM,
   MIN_ZOOM,
+  observeMapHold,
   sameView,
   validPoint,
   type MapPoint,
@@ -38,8 +43,16 @@ type Props = MapView & {
   picking?: boolean;
   onPick?: (point: MapPoint) => void;
   onReady?: (ready: boolean) => void;
+  onSettledChange?: (settled: boolean) => void;
   locate?: boolean;
   locked?: boolean;
+  onLongPress?: (point: MapPoint) => void;
+  onVisibleIds?: (ids: string[]) => void;
+  onLocation?: (point: MapPoint) => void;
+  marker?: "temporary" | "search";
+  originalPoint?: MapPoint;
+  focusInset?: number;
+  newId?: string;
 };
 
 const demo =
@@ -48,7 +61,10 @@ const demo =
 const key = process.env.NEXT_PUBLIC_NAVER_MAP_KEY_ID?.trim();
 type Status = "missing" | "auth" | "loading" | "unavailable" | "ready";
 
-const categoryIcons = {
+// Marker positions change every frame during a pan, the mascot SVG does not.
+const PinFace = memo(Face);
+
+export const categoryIcons = {
   맛집: "M4 3v6q3 4 6 0V3M7 3v18M19 3q-5 4-5 10h5m0-10v18",
   카페: "M3 7h14v6a7 7 0 0 1-14 0zM17 8h2a3 3 0 0 1 0 6h-2M7 2v2m5-2v2",
   디저트: "M3 21V11l13-6 5 6v10zM3 11h18M3 16h18M11 7l-1-4",
@@ -66,6 +82,10 @@ export function PlaceMap(props: Props) {
     locate = true,
     picking,
     locked = false,
+    originalPoint,
+    marker,
+    focusInset,
+    newId,
   } = props;
   const { space } = useRoom();
   const host = useRef<HTMLDivElement>(null);
@@ -75,11 +95,17 @@ export function PlaceMap(props: Props) {
   );
   const [attempt, retry] = useState(0);
   const [size, resize] = useState({ width: 0, height: 0 });
+  const [activated, activate] = useState(false);
   const [frame, redraw] = useState(0);
   const [group, showGroup] = useState<string[]>([]);
   const [notice, notify] = useState("");
   const [finding, setFinding] = useState(false);
   const [myLocation, setMyLocation] = useState<MapPoint | null>(null);
+  const [moving, setMoving] = useState(false);
+  const movingNow = useRef(false);
+  const hold = useRef<(() => void) | null>(null);
+  const didHold = useRef(false);
+  const visibleIds = useRef<string[] | null>(null);
   const request = useRef(0);
   const [draft, preview] = useState<MapView | null>(null);
   const view = draft ?? { center, zoom };
@@ -89,19 +115,109 @@ export function PlaceMap(props: Props) {
   const latest = useRef(props);
   latest.current = props;
 
+  function cancelHold() {
+    hold.current?.();
+    hold.current = null;
+  }
+
+  // getCurrentPosition cannot be aborted. Invalidate both success and
+  // error callbacks as soon as the user makes a newer selection.
+  function cancelLocation() {
+    request.current++;
+    setFinding(false);
+  }
+
+  function motion(value: boolean) {
+    if (movingNow.current === value) return;
+    movingNow.current = value;
+    if (value) {
+      cancelHold();
+      cancelLocation();
+    }
+    setMoving(value);
+    if (latest.current.active !== false)
+      latest.current.onSettledChange?.(!value);
+  }
+
+  useLayoutEffect(() => {
+    cancelLocation();
+  }, [active, center.lat, center.lng, zoom, picking, locked, selectedId]);
+
+  useLayoutEffect(() => {
+    latest.current.onSettledChange?.(ready && !movingNow.current);
+    return () => latest.current.onSettledChange?.(false);
+  }, [ready]);
+
+  function startHold(event: PointerEvent<HTMLDivElement>) {
+    cancelHold();
+    cancelLocation();
+    didHold.current = false;
+    if (
+      !ready ||
+      locked ||
+      picking ||
+      !props.onLongPress ||
+      !event.isPrimary ||
+      event.button !== 0 ||
+      !(event.target instanceof Element) ||
+      event.target.closest("button,a,[role=button]") ||
+      !event.target.closest(`.${styles.map},.${styles.demo}`)
+    )
+      return;
+    const { clientX, clientY } = event;
+    hold.current = observeMapHold(document, event, () => {
+      hold.current = null;
+      const p = latest.current;
+      const rect = host.current?.getBoundingClientRect();
+      if (
+        !rect ||
+        document.hidden ||
+        !p.onLongPress ||
+        !rect.width ||
+        !rect.height
+      )
+        return;
+      const x = clientX - rect.left,
+        y = clientY - rect.top;
+      if (x < 0 || y < 0 || x > rect.width || y > rect.height - 26) return;
+      const point = demo
+        ? demoOffset(p, x - rect.width / 2, y - rect.height / 2)
+        : api.current?.unproject({ x, y });
+      if (!point || !validPoint(point)) return;
+      didHold.current = true;
+      showGroup([]);
+      p.onLongPress(point);
+      navigator.vibrate?.(10);
+    });
+  }
+
   useEffect(() => {
     const element = host.current!;
     const measure = () => {
-      resize({ width: element.clientWidth, height: element.clientHeight });
-      if (element.clientWidth && element.clientHeight) api.current?.resize();
+      const width = element.clientWidth,
+        height = element.clientHeight;
+      resize((s) =>
+        s.width === width && s.height === height ? s : { width, height },
+      );
+      if (
+        width &&
+        height &&
+        !document.hidden &&
+        latest.current.active !== false
+      )
+        api.current?.resize();
     };
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     measure();
     const clearPosition = () => {
-      request.current++;
+      cancelHold();
+      cancelLocation();
       setMyLocation(null);
-      setFinding(false);
+      if (demo) {
+        preview(null);
+        motion(false);
+      }
     };
     const resume = () => (document.hidden ? clearPosition() : measure());
     document.addEventListener("visibilitychange", resume);
@@ -112,12 +228,25 @@ export function PlaceMap(props: Props) {
       document.removeEventListener("visibilitychange", resume);
       window.removeEventListener("pageshow", resume);
       window.removeEventListener("pagehide", clearPosition);
+      cancelHold();
       request.current++;
     };
   }, []);
 
   useEffect(() => {
-    if (!key || demo) return;
+    // The list may be the first view. Wait for a visible host, then reuse
+    // this instance when returning to the map rather than loading it again.
+    if (!demo && key && active && size.width && size.height) activate(true);
+  }, [active, size]);
+
+  useEffect(() => {
+    // An overlay may toggle interactivity without a ResizeObserver event.
+    if (active) api.current?.resize();
+  }, [active]);
+
+  useEffect(() => {
+    if (!key || demo || !activated) return;
+    setStatus("loading");
     let raf = 0;
     const draw = () => {
       if (!raf && latest.current.active !== false && !document.hidden)
@@ -131,16 +260,21 @@ export function PlaceMap(props: Props) {
       key,
       latest.current,
       {
+        active: () => latest.current.active !== false,
         ready: () => {
           setStatus("ready");
           draw();
         },
-        failed: (reason) =>
-          setStatus(reason === "auth" ? "auth" : "unavailable"),
+        failed: (reason) => {
+          movingNow.current = false;
+          setMoving(false);
+          setStatus(reason === "auth" ? "auth" : "unavailable");
+        },
         draw,
+        moving: motion,
         idle: (value) => {
           const p = latest.current;
-          if (p.active !== false && !sameView(value, p)) {
+          if (!document.hidden && p.active !== false && !sameView(value, p)) {
             showGroup([]);
             p.onView(value.center, value.zoom);
           }
@@ -148,6 +282,7 @@ export function PlaceMap(props: Props) {
         },
         click: (point) => {
           const p = latest.current;
+          if (didHold.current || p.active === false || document.hidden) return;
           showGroup([]);
           if (p.picking) {
             p.onPick?.(point);
@@ -161,22 +296,23 @@ export function PlaceMap(props: Props) {
     return () => {
       map.stop();
       api.current = null;
+      movingNow.current = false;
       cancelAnimationFrame(raf);
     };
-  }, [attempt, locked]);
+  }, [attempt, locked, activated]);
 
   useEffect(() => {
+    cancelHold();
     if (active)
       api.current?.set({ center: { lat: center.lat, lng: center.lng }, zoom });
     else {
-      request.current++;
+      if (demo) motion(false);
       setMyLocation(null);
-      setFinding(false);
       notify("");
       preview(null);
     }
     showGroup([]);
-  }, [active, center.lat, center.lng, zoom, picking]);
+  }, [active, center.lat, center.lng, zoom, picking, locked]);
 
   useEffect(() => {
     latest.current.onReady?.(ready);
@@ -189,8 +325,8 @@ export function PlaceMap(props: Props) {
     return () => clearTimeout(timer);
   }, [notice]);
 
-  const { pins, here } = useMemo(() => {
-    if (!ready) return { pins: [], here: null };
+  const { pins, here, original } = useMemo(() => {
+    if (!ready) return { pins: [], here: null, original: null };
     const origin = demoPixel(view.center, view.zoom);
     const project = (point: MapPoint) => {
       if (api.current) return api.current.project(point);
@@ -209,6 +345,7 @@ export function PlaceMap(props: Props) {
         selectedId,
       ),
       here: myLocation && project(myLocation),
+      original: originalPoint && project(originalPoint),
     };
   }, [
     ready,
@@ -217,10 +354,55 @@ export function PlaceMap(props: Props) {
     frame,
     selectedId,
     myLocation,
+    originalPoint,
     view.center.lat,
     view.center.lng,
     view.zoom,
   ]);
+
+  useEffect(() => {
+    if (!ready || moving || draft || !latest.current.onVisibleIds) return;
+    const ids = pins.flatMap((group) => group.items.map((p) => p.id)).sort();
+    const previous = visibleIds.current;
+    if (
+      previous &&
+      previous.length === ids.length &&
+      previous.every((id, i) => id === ids[i])
+    )
+      return;
+    visibleIds.current = ids;
+    latest.current.onVisibleIds(ids);
+  }, [pins, ready, moving, draft]);
+
+  const focused = selectedId
+    ? places.find((p) => p.id === selectedId)
+    : undefined;
+  const lat = focused?.lat,
+    lng = focused?.lng;
+  useEffect(() => {
+    if (!ready || picking || focusInset == null || lat == null || lng == null)
+      return;
+    // Only refocus on a new selection or size change. Manual pans must
+    // stay where the user left them while the card is open.
+    const frame = requestAnimationFrame(() => {
+      const rect = host.current?.getBoundingClientRect();
+      if (!rect || document.hidden || !rect.width || !rect.height) return;
+      const offset = focusOffset(rect, window.innerHeight, focusInset);
+      const target = { lat, lng };
+      if (offset == null || !validPoint(target)) return;
+      const p = latest.current;
+      let adjusted = target;
+      if (offset && demo) {
+        adjusted = demoOffset({ center: target, zoom: p.zoom }, 0, offset);
+      } else if (offset && api.current) {
+        const { x, y } = api.current.project(target);
+        adjusted = api.current.unproject({ x, y: y + offset }) ?? target;
+      }
+      if (!sameView({ center: adjusted, zoom: p.zoom }, p))
+        p.onView(adjusted, p.zoom);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [ready, picking, selectedId, lat, lng, focusInset, size]);
 
   const owner = (p: Place) =>
     space.members.find((m) => m.user_id === p.author_id);
@@ -230,7 +412,9 @@ export function PlaceMap(props: Props) {
   const grouped = group.length
     ? places.filter((p) => group.includes(p.id))
     : [];
+  const searchOrigin = marker === "search" && !!original;
   function move(value: MapView) {
+    cancelLocation();
     showGroup([]);
     props.onView(value.center, level(value.zoom));
   }
@@ -267,6 +451,7 @@ export function PlaceMap(props: Props) {
       if (!validPoint(point)) return notify("현재 위치를 확인할 수 없어요.");
       showGroup([]);
       setMyLocation(point);
+      latest.current.onLocation?.(point);
       latest.current.onView(point, 16);
     };
     try {
@@ -284,6 +469,15 @@ export function PlaceMap(props: Props) {
     <div
       className={styles.root}
       data-locked={locked}
+      onPointerDownCapture={startHold}
+      onContextMenu={(event) => {
+        if (
+          props.onLongPress &&
+          event.target instanceof Element &&
+          !event.target.closest("a,button,input")
+        )
+          event.preventDefault();
+      }}
       role="region"
       aria-label={
         locked
@@ -297,9 +491,13 @@ export function PlaceMap(props: Props) {
       {demo && (
         <DemoMap
           view={view}
-          preview={preview}
+          preview={(next) => {
+            motion(!!next);
+            preview(next);
+          }}
           move={move}
           onTap={(point) => {
+            if (didHold.current) return;
             showGroup([]);
             if (picking) {
               props.onPick?.(point);
@@ -309,7 +507,7 @@ export function PlaceMap(props: Props) {
         />
       )}
       {!ready ? (
-        <div className={styles.fallback} role="status">
+        <div className={styles.fallback} role="status" data-status={status}>
           <Icon name="date" size={28} />
           <strong>
             {status === "missing"
@@ -324,10 +522,16 @@ export function PlaceMap(props: Props) {
             <small>
               네이버 지도 키와 등록 주소를 확인해 주세요.
               <br />
-              장소 목록은 계속 볼 수 있어요.
+              목록에서 장소를 보거나 직접 입력할 수 있어요.
             </small>
           )}
           {status === "unavailable" && (
+            <small>
+              인터넷 연결을 확인해 주세요. 목록과 직접 입력은 계속 이용할 수
+              있어요.
+            </small>
+          )}
+          {(status === "unavailable" || status === "auth") && (
             <button
               type="button"
               className="secondary"
@@ -354,10 +558,15 @@ export function PlaceMap(props: Props) {
             const first = items[0];
             const count = items.length;
             const selected = items.some(highlighted);
-            const mixed = count > 1 && items.some((p) => dog(first) !== dog(p));
+            const expanded = count > 1 ? expandCluster(items, zoom) : null;
+            const isDog = dog(first);
+            const mixed =
+              count > 1 &&
+              selectedId !== first.id &&
+              items.some((p) => isDog !== dog(p));
             const label =
               count > 1
-                ? "가까운 장소 " + count + "곳 보기"
+                ? "가까운 장소 " + count + (expanded ? "곳 확대" : "곳 보기")
                 : first.name +
                   " · " +
                   owner(first)?.nickname +
@@ -376,40 +585,44 @@ export function PlaceMap(props: Props) {
                 title={label}
                 aria-pressed={selectedIds && count === 1 ? selected : undefined}
                 className={styles.pin}
-                data-owner={mixed ? "both" : dog(first) ? "dog" : "bunny"}
+                data-owner={mixed ? "both" : isDog ? "dog" : "bunny"}
                 data-selected={selected}
+                data-new={!!newId && items.some((place) => place.id === newId)}
                 style={{ left: x, top: y }}
-                onClick={() =>
-                  count === 1
-                    ? choose(first)
-                    : showGroup(items.map((p) => p.id))
-                }
+                onClick={() => {
+                  if (count === 1) choose(first);
+                  else if (expanded) move(expanded);
+                  else showGroup(items.map((p) => p.id));
+                }}
               >
                 <span className={styles.drop}>
-                  <Face dog={dog(first)} />
-                  {mixed && <Face dog={!dog(first)} />}
+                  <PinFace dog={isDog} />
+                  {mixed && <PinFace dog={!isDog} />}
                 </span>
                 {count > 1 ? (
                   <b className={styles.count}>{count}</b>
                 ) : (
                   <>
-                    <span className={styles.category}>
-                      <svg
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth="2.4"
-                        width="14"
-                        height="14"
-                        aria-hidden="true"
-                      >
-                        <path d={categoryIcons[first.category]} />
-                      </svg>
-                    </span>
+                    {(view.zoom >= 13 || selected) && (
+                      <span className={styles.category}>
+                        <svg
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth="2.4"
+                          width="14"
+                          height="14"
+                          aria-hidden="true"
+                        >
+                          <path d={categoryIcons[first.category]} />
+                        </svg>
+                      </span>
+                    )}
                     {(first.revisit || first.visited_on) && (
                       <span
+                        key={first.revisit ? "star" : "check"}
                         className={styles.visit}
                         data-revisit={first.revisit}
                       >
@@ -419,13 +632,45 @@ export function PlaceMap(props: Props) {
                   </>
                 )}
                 {selectedId === first.id && !picking && (
-                  <span className={styles.name}>{first.name}</span>
+                  <span
+                    className={styles.name}
+                    data-above={y > size.height - 60}
+                  >
+                    {first.name}
+                  </span>
                 )}
               </button>
             );
           })}
-          {picking && (
-            <div className={styles.center} aria-hidden="true">
+          {original &&
+            original.x >= 0 &&
+            original.x <= size.width &&
+            original.y >= 0 &&
+            original.y <= size.height - 26 && (
+              <div
+                className={styles.center}
+                style={{ left: original.x, top: original.y }}
+                data-marker={searchOrigin ? "search" : "previous"}
+                role="img"
+                aria-label={searchOrigin ? "검색한 위치" : "기존 위치"}
+              >
+                <Icon name="date" size={searchOrigin ? 39 : 32} />
+              </div>
+            )}
+          {(picking || marker) && !searchOrigin && (
+            <div
+              className={styles.center}
+              data-marker={marker}
+              data-moving={moving || !!draft}
+              role="img"
+              aria-label={
+                marker === "temporary"
+                  ? "임시 위치"
+                  : marker === "search"
+                    ? "검색한 위치"
+                    : "선택할 위치"
+              }
+            >
               <Icon name="date" size={39} />
             </div>
           )}
@@ -556,7 +801,7 @@ function DemoMap({ view, preview, move, onTap }: DemoProps) {
     const { x, y, spread } = gestures();
     const dx = start.x - x,
       dy = start.y - y;
-    if (!moved.current && Math.hypot(dx, dy) < 4) return;
+    if (!moved.current && Math.hypot(dx, dy) < 5) return;
     moved.current = true;
     last.current = {
       center: demoOffset(start.view, dx, dy),
@@ -572,7 +817,6 @@ function DemoMap({ view, preview, move, onTap }: DemoProps) {
       initial.current = { ...gestures(), view: last.current };
       return;
     }
-    preview(null);
     if (moved.current) move(last.current);
     else if (e.type === "pointerup") {
       const rect = e.currentTarget.getBoundingClientRect();
@@ -584,6 +828,7 @@ function DemoMap({ view, preview, move, onTap }: DemoProps) {
         ),
       );
     }
+    preview(null);
   }
   const scale = Math.max(0.63, Math.min(2, 2 ** ((view.zoom - 13) / 6)));
   const origin = demoPixel(view.center, view.zoom);
