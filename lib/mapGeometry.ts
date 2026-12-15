@@ -55,7 +55,7 @@ export function demoOffset(view: MapView, dx: number, dy: number): MapPoint {
   };
 }
 
-export type Cluster<T> = Pixel & { items: T[] };
+export type Cluster<T> = Pixel & { items: T[]; buffered?: true };
 type Candidate = { id: string; lat: number | null; lng: number | null };
 
 // An overview zoom may round several locations to the same screen pixel.
@@ -152,9 +152,13 @@ export function clusterPins<T extends Candidate>(
   width: number,
   height: number,
   selectedId?: string,
+  padding = 0,
 ): Cluster<T>[] {
   const groups: Cluster<T>[] = [];
-  const grid = new Map<string, Cluster<T>>();
+  // Stage nearby native markers before a pan exposes them. Offscreen points
+  // must never absorb a visible cluster or count towards "이 지역 보기".
+  const visible = new Map<string, Cluster<T>>();
+  const buffer = new Map<string, Cluster<T>>();
   const size = 46;
   const selected = places.find((p) => p.id === selectedId);
   const ordered = selected
@@ -166,12 +170,14 @@ export function clusterPins<T extends Candidate>(
     if (
       !Number.isFinite(x) ||
       !Number.isFinite(y) ||
-      x < 0 ||
-      x > width ||
-      y < 0 ||
-      y > height
+      x < -padding ||
+      x > width + padding ||
+      y < -padding ||
+      y > height + padding
     )
       continue;
+    const offscreen = x < 0 || x > width || y < 0 || y > height;
+    const grid = offscreen ? buffer : visible;
     const col = Math.floor(x / size),
       row = Math.floor(y / size);
     let near: Cluster<T> | undefined;
@@ -190,7 +196,8 @@ export function clusterPins<T extends Candidate>(
     }
     if (near) near.items.push(place);
     else {
-      const group = { x, y, items: [place] };
+      const group: Cluster<T> = { x, y, items: [place] };
+      if (offscreen) group.buffered = true;
       grid.set(col + ":" + row, group);
       groups.push(group);
     }

@@ -3,7 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 import { placeCategories, type Place } from "../lib/model";
 import { movePlace, savePlace, type PlaceInput } from "../lib/placeActions";
-import { naverLink, parsePin } from "../lib/naver";
+import {
+  naverLink,
+  parseNaverShare,
+  parsePin,
+  type NaverImport,
+} from "../lib/naver";
 import {
   comparePlaceDraft,
   nearbyDuplicate,
@@ -16,6 +21,7 @@ import { validPoint } from "../lib/mapGeometry";
 import { useRoom } from "./room";
 import { Dialog, Field, Icon, Notice, useAction } from "./ui";
 import { categoryIcons, PlaceMap } from "./PlaceMap";
+import { linkedPlace, PlaceImport } from "./PlaceImport";
 import css from "./PlaceEditor.module.css";
 
 export type EditorMode = "direct" | "link" | "pin" | "move";
@@ -250,13 +256,13 @@ function ShareLink({
           value={value}
           aria-invalid={invalid}
           onPaste={(event) => {
-            // Ignore the title and address included by the native share sheet.
-            const urls = event.clipboardData
-              .getData("text/plain")
-              .match(/https?:\/\/[^\s]+/gi);
-            if (urls?.length === 1 && naverLink(urls[0])) {
+            // The optional link field must not overwrite an edited pin or name.
+            const share = parseNaverShare(
+              event.clipboardData.getData("text/plain"),
+            );
+            if (share?.url) {
               event.preventDefault();
-              update(urls[0]);
+              update(share.url);
             }
           }}
           onChange={(e) => update(e.target.value)}
@@ -303,6 +309,8 @@ export function PlaceEditor({
   });
   const [warn, setWarning] = useState<Place>();
   const [fromForm, setFromForm] = useState(false);
+  const [importing, setImporting] = useState(mode === "link");
+  const [imported, setImported] = useState<NaverImport>();
   const [extra, setExtra] = useState(false);
   const formRef = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -340,14 +348,10 @@ export function PlaceEditor({
     if (!form) return;
     const dialog = form.closest("dialog");
     if (dialog) dialog.scrollTop = 0;
-    if (!picker && !base && !nameRef.current?.value) {
-      const first =
-        mode === "link" && !fromForm
-          ? form.querySelector("input")
-          : nameRef.current;
-      first?.focus({ preventScroll: true });
+    if (!picker && !base && mode !== "link" && !nameRef.current?.value) {
+      nameRef.current?.focus({ preventScroll: true });
     }
-  }, [picker, base, mode, fromForm]);
+  }, [picker, base, mode, importing]);
 
   function chooseLocation(view: Viewport) {
     setFromForm(true);
@@ -356,6 +360,36 @@ export function PlaceEditor({
   function update(fields: Partial<PlaceInput>) {
     set((draft) => ({ ...draft, ...fields }));
     setWarning(undefined);
+  }
+  function accept(source: NaverImport, adjust: boolean) {
+    const same =
+      imported &&
+      source.url === imported.url &&
+      source.name === imported.name &&
+      source.address === imported.address;
+    if (
+      !same &&
+      imported &&
+      dirty &&
+      !window.confirm("작성 중인 내용을 새 공유 링크로 교체할까요?")
+    )
+      return;
+    const next = same
+      ? data
+      : {
+          ...initial(),
+          name: source.name,
+          address: source.address,
+          naver_url: source.url,
+        };
+    update({
+      ...next,
+      lat: source.point?.lat ?? null,
+      lng: source.point?.lng ?? null,
+    });
+    setImported(source);
+    setImporting(false);
+    if (adjust) chooseLocation(view);
   }
   function select({ lat, lng }: Point) {
     if (moving) {
@@ -380,7 +414,9 @@ export function PlaceEditor({
       menu: data.menu.trim(),
       memo: data.memo.trim(),
     };
-    const duplicate = nearbyDuplicate(space.places, values, id);
+    const duplicate =
+      linkedPlace(space.places, parseNaverShare(values.naver_url), id) ??
+      nearbyDuplicate(space.places, values, id);
     if (duplicate && duplicate.id !== warn?.id) {
       setWarning(duplicate);
       return;
@@ -400,7 +436,9 @@ export function PlaceEditor({
       : base
         ? "장소 수정"
         : mode === "link"
-          ? "공유 링크로 등록"
+          ? importing
+            ? "네이버지도에서 가져오기"
+            : "가져온 장소 확인"
           : "맛집 저장";
   const share = (
     <ShareLink
@@ -429,7 +467,15 @@ export function PlaceEditor({
       dirty={!action.busy && !picker && dirty}
     >
       <div ref={formRef} aria-busy={action.busy} inert={action.busy}>
-        {picker ? (
+        {mode === "link" && (
+          <PlaceImport
+            active={importing}
+            onDuplicate={onDuplicate}
+            onContinue={accept}
+            onCancel={() => (imported ? setImporting(false) : close())}
+          />
+        )}
+        {importing ? null : picker ? (
           <PinPicker
             view={picker}
             previous={pinned ? { lat: data.lat, lng: data.lng } : undefined}
@@ -441,8 +487,38 @@ export function PlaceEditor({
             cancel={cancel}
           />
         ) : (
-          <div className={css.form}>
-            {mode === "link" && share}
+          <div className={css.form} data-import={mode === "link"}>
+            {mode === "link" && (
+              <div className={css.source}>
+                <button className="link" onClick={() => setImporting(true)}>
+                  <Icon name="left" size={16} /> 다른 장소 선택
+                </button>
+                {link && (
+                  <a
+                    href={link}
+                    className="link"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    원본 링크 ↗
+                  </a>
+                )}
+              </div>
+            )}
+            {mode === "link" && pinned && (
+              <div className={css.preview}>
+                <PlaceMap
+                  {...atPin(data)}
+                  locked
+                  locate={false}
+                  marker="search"
+                  originalPoint={{ lat: data.lat, lng: data.lng }}
+                  places={[]}
+                  onView={() => {}}
+                  onSelect={() => {}}
+                />
+              </div>
+            )}
             <Field label="장소명">
               <input
                 ref={nameRef}
@@ -466,6 +542,9 @@ export function PlaceEditor({
                 }}
               />
             </Field>
+            {mode === "link" && !!data.address && (
+              <p className={css.address}>{data.address}</p>
+            )}
             <div className={css.location} data-pinned={pinned}>
               <Icon name="date" />
               <div>
@@ -683,7 +762,11 @@ export function PlaceEditor({
                     ? "그래도 저장"
                     : base
                       ? "수정 완료"
-                      : "저장하기"}
+                      : mode === "link"
+                        ? pinned
+                          ? "우리 맛집 지도에 저장"
+                          : "목록에만 저장"
+                        : "저장하기"}
               </button>
             </div>
           </div>

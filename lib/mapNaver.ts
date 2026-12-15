@@ -9,6 +9,18 @@ import {
 } from "./mapGeometry.ts";
 
 type Coord = { lat(): number; lng(): number };
+type NativeMarker = {
+  setMap(map: MapInstance | null): void;
+  setPosition(position: Coord): void;
+  setZIndex(value: number): void;
+};
+
+export type MarkerLayout = {
+  width: number;
+  height: number;
+  anchorX: number;
+  anchorY: number;
+};
 type MapInstance = {
   getCenter(): Coord;
   getZoom(): number;
@@ -22,11 +34,13 @@ type MapInstance = {
 };
 type SDK = {
   Map: new (el: HTMLElement, options: Record<string, unknown>) => MapInstance;
+  Marker: new (options: Record<string, unknown>) => NativeMarker;
+  Size: new (width: number, height: number) => unknown;
   LatLng: new (lat: number, lng: number) => Coord;
   Point: new (x: number, y: number) => Pixel;
   Event: {
     addListener(
-      map: MapInstance,
+      map: MapInstance | NativeMarker,
       event: string,
       handler: (e: { coord?: Coord }) => void,
     ): unknown;
@@ -91,12 +105,20 @@ function loadSDK(key: string): Promise<SDK> {
         script.remove();
         request(false);
       };
-      win.saitnalMapReady = () => {
+      const finish = () => {
+        if (win.saitnalMapReady !== onReady) return;
         const sdk = win.naver?.maps;
         if (!sdk?.Map) return incomplete();
         done();
         resolve(sdk);
       };
+      // The SDK can invoke the callback before assigning window.naver.
+      // Wait until the script has finished evaluating before retrying.
+      const onReady = () => {
+        if (win.naver?.maps?.Map) finish();
+        else window.setTimeout(finish, 0);
+      };
+      win.saitnalMapReady = onReady;
       script = document.createElement("script");
       script.async = true;
       script.onerror = incomplete;
@@ -133,9 +155,11 @@ export function mountNaver(
   let ready = false,
     stopped = false;
   let moving = false;
+  let zooming = false;
   let target = initial;
   let timer: number | undefined;
   const listeners: unknown[] = [];
+  const detachMarkers = new Set<() => void>();
   const toCoord = ({ lat, lng }: MapPoint) => new sdk!.LatLng(lat, lng);
   const point = (at: Coord) => ({ lat: at.lat(), lng: at.lng() });
   function read() {
@@ -157,6 +181,7 @@ export function mountNaver(
     ready = false;
     window.clearTimeout(timer);
     releaseListener(denied);
+    for (const detach of detachMarkers) detach();
     for (const listener of listeners) sdk?.Event.removeListener(listener);
     map?.destroy();
     map = undefined;
@@ -180,6 +205,8 @@ export function mountNaver(
       zoom: target.zoom,
       minZoom: MIN_ZOOM,
       maxZoom: MAX_ZOOM,
+      // Keep marker panes visible and moving with tiles throughout pinch zoom.
+      overlayZoomEffect: "all",
       zoomControl: false,
       scaleControl: false,
       mapTypeControl: false,
@@ -187,6 +214,7 @@ export function mountNaver(
       scrollWheel: false,
       disableDoubleClickZoom: true,
       draggable: !locked,
+      disableKineticPan: locked,
       pinchZoom: !locked,
       disableDoubleTapZoom: locked,
       disableTwoFingerTapZoom: locked,
@@ -211,16 +239,24 @@ export function mountNaver(
       set(target);
       hooks.ready();
     });
-    listen("bounds_changed", hooks.draw);
+    // Native markers move with the tiles. React only needs to refresh
+    // cluster membership as a new area comes into view.
+    listen("bounds_changed", () => {
+      if (!zooming) hooks.draw();
+    });
     // dragend only means the finger lifted. Momentum and pinch zoom may
     // still move the map. Publish the final center before enabling confirm.
     listen("dragstart", beginMotion);
     listen("center_changed", beginMotion);
-    listen("zoom_changed", beginMotion);
+    listen("zoom_changed", () => {
+      zooming = true;
+      beginMotion();
+    });
     listen("idle", () => {
       if (ready && map) {
         const view = read();
         if (!validPoint(view.center) || !Number.isFinite(view.zoom)) return;
+        zooming = false;
         hooks.idle(view);
         if (moving && !stopped) {
           moving = false;
@@ -262,8 +298,8 @@ export function mountNaver(
     })
     .catch(() => fail("loading"));
 
-  // NAVER offsets are relative to its movable overlay pane. Our pins and
-  // pointer coordinates are relative to the stationary map container.
+  // NAVER offsets are relative to its movable overlay pane. Gestures and
+  // the visible-cluster query use the stationary map container instead.
   // Anchor both directions to the live center, including after pans/resizes.
   function viewport(instance: MapInstance) {
     const projection = instance.getProjection();
@@ -275,16 +311,71 @@ export function mountNaver(
     };
   }
 
+  // The HTMLElement belongs to React. NAVER positions its wrapper, including
+  // during zoom transitions when map.getCenter() only describes the target.
+  function marker(
+    content: HTMLElement,
+    layout: MarkerLayout,
+    at: MapPoint,
+    order: number,
+    click?: () => void,
+  ) {
+    if (!ready || !map || !sdk || !validPoint(at)) return;
+    const api = sdk;
+    const pin = new api.Marker({
+      map,
+      position: toCoord(at),
+      icon: {
+        content,
+        size: new api.Size(layout.width, layout.height),
+        anchor: new api.Point(layout.anchorX, layout.anchorY),
+      },
+      zIndex: order,
+      clickable: !!click,
+      draggable: false,
+    });
+    const listener = click && api.Event.addListener(pin, "click", click);
+    let current = at;
+    function detach() {
+      if (!detachMarkers.delete(detach)) return;
+      if (listener != null) api.Event.removeListener(listener);
+      pin.setMap(null);
+    }
+    detachMarkers.add(detach);
+    return {
+      detach,
+      update(next: MapPoint, zIndex: number) {
+        if (!detachMarkers.has(detach) || !validPoint(next)) return;
+        if (current.lat !== next.lat || current.lng !== next.lng) {
+          pin.setPosition(toCoord(next));
+          current = next;
+        }
+        if (order !== zIndex) {
+          pin.setZIndex(zIndex);
+          order = zIndex;
+        }
+      },
+    };
+  }
+
+  // Snapshot the projection and the DOM size once per cluster pass.
+  function projector() {
+    if (!ready || !map) return () => ({ x: NaN, y: NaN });
+    const { projection, left, top } = viewport(map);
+    return (p: MapPoint): Pixel => {
+      const offset = projection.fromCoordToOffset(toCoord(p));
+      return { x: offset.x - left, y: offset.y - top };
+    };
+  }
+
   return {
     set,
     stop,
     resize,
-    project: (p: MapPoint): Pixel => {
-      if (!ready || !map) return { x: NaN, y: NaN };
-      const { projection, left, top } = viewport(map);
-      const offset = projection.fromCoordToOffset(toCoord(p));
-      return { x: offset.x - left, y: offset.y - top };
-    },
+    marker,
+    currentView: () => ready && map ? read() : undefined,
+    projector,
+    project: (p: MapPoint) => projector()(p),
     unproject: ({ x, y }: Pixel): MapPoint | null => {
       if (!ready || !sdk || !map || !Number.isFinite(x) || !Number.isFinite(y))
         return null;

@@ -65,6 +65,31 @@ test("같은 위치와 격자 경계의 인접 핀을 묶고 선택 장소를 �
   );
 });
 
+test("드래그에 대비한 화면 밖 핀은 화면 안의 핀을 묶거나 가리지 않는다", () => {
+  const points = [
+    { id: "away", lat: 35, lng: -70 },
+    { id: "nearby", lat: 35, lng: -10 },
+    { id: "visible", lat: 35, lng: 8 },
+  ];
+  const pins = clusterPins(
+    points,
+    (p) => ({ x: p.lng, y: p.lat }),
+    300,
+    200,
+    "nearby",
+    50,
+  );
+  assert.equal(pins.length, 2);
+  assert.deepEqual(
+    pins.filter((p) => p.buffered).flatMap((p) => p.items),
+    [points[1]],
+  );
+  assert.deepEqual(
+    pins.filter((p) => !p.buffered).flatMap((p) => p.items),
+    [points[2]],
+  );
+});
+
 test("묶음 안의 서로 다른 좌표는 분리해 확대하고 같은 건물과 최대 줌은 목록으로 연다", () => {
   const a = { ...center, id: "a" };
   const b = { ...center, id: "b" };
@@ -182,15 +207,41 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
           y: 150 - (p.lat() - center.lat) * scale,
         }),
         fromOffsetToCoord: (p) =>
-          new Coord(center.lat - (p.y - 150) / scale, center.lng + (p.x - 160) / scale),
+          new Coord(
+            center.lat - (p.y - 150) / scale,
+            center.lng + (p.x - 160) / scale,
+          ),
       };
     }
     destroy() {
       this.removed = true;
     }
   }
+  const markers = [];
   const sdk = {
     Map: MapInstance,
+    Size: class {
+      constructor(width, height) {
+        Object.assign(this, { width, height });
+      }
+    },
+    Marker: class {
+      handlers = new Map();
+      changes = [];
+      constructor(options) {
+        Object.assign(this, options);
+        markers.push(this);
+      }
+      setPosition(position) {
+        this.changes.push([position.lat(), position.lng()]);
+      }
+      setZIndex(order) {
+        this.changes.push(order);
+      }
+      setMap(map) {
+        this.changes.push(map);
+      }
+    },
     LatLng: Coord,
     Point: class {
       constructor(x, y) {
@@ -212,6 +263,7 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
   let active = false;
   const moving = [];
   const events = [];
+  let draws = 0;
   const hooks = {
     active: () => active,
     moving(value) {
@@ -223,7 +275,9 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
     failed(reason) {
       events.push(reason);
     },
-    draw() {},
+    draw() {
+      draws++;
+    },
     idle(view) {
       assert.equal(
         moving.at(-1),
@@ -254,9 +308,10 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
   assert.equal(scripts[0].onerror, null);
   assert.equal(scripts[1].src, scripts[0].src);
   assert.deepEqual(events, []);
-  win.naver = { maps: sdk };
   win.saitnalMapReady();
-  await Promise.resolve();
+  win.naver = { maps: sdk };
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(scripts.length, 2, "콜백 직후 같은 실행 주기에 SDK가 등록되면 추가 요청 없이 준비된다");
   assert.equal(maps.length, 0, "크기가 0인 지도는 아직 생성하지 않는다");
   host.clientWidth = 320;
   host.clientHeight = 300;
@@ -280,10 +335,35 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
   assert.equal(first.unproject({ x: NaN, y: 36 }), null);
   assert.equal(first.unproject({ x: 127, y: -1e6 }), null);
   assert.equal(one.current.draggable, true);
+  assert.equal(one.current.disableKineticPan, false);
+  assert.equal(one.current.overlayZoomEffect, "all");
+  assert.equal(two.current.disableKineticPan, true);
   assert.equal(two.current.draggable, false);
   assert.equal(two.current.pinchZoom, false);
   two.handlers.get("click")({ coord: new Coord(35, 129) });
   assert.deepEqual(events, ["ready", "ready"]);
+  const layout = { width: 46, height: 48, anchorX: 23, anchorY: 48 };
+  const content = {};
+  let taps = 0;
+  const saved = first.marker(content, layout, center, 1, () => taps++);
+  const savedMarker = markers[0];
+  assert.equal(savedMarker.map, one);
+  assert.deepEqual(
+    [savedMarker.position.lat(), savedMarker.position.lng()],
+    [center.lat, center.lng],
+  );
+  assert.equal(savedMarker.icon.content, content);
+  assert.deepEqual({ ...savedMarker.icon.anchor }, { x: 23, y: 48 });
+  assert.deepEqual({ ...savedMarker.icon.size }, { width: 46, height: 48 });
+  assert.equal(savedMarker.clickable, true);
+  savedMarker.handlers.get("click")();
+  assert.equal(taps, 1);
+  const preview = second.marker({}, layout, center, 2);
+  assert.equal(markers[1].clickable, false);
+  assert.equal(markers[1].handlers.size, 0);
+  preview.detach();
+  preview.detach();
+  assert.deepEqual(markers[1].changes, [null]);
   host.clientHeight = 0;
   first.resize();
   assert.equal(one.resizes, 0);
@@ -294,7 +374,11 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
   assert.equal(two.resizes, 0);
   const daegu = { center: { lat: 35.87, lng: 128.6 }, zoom: 15 };
   first.set({ ...daegu, zoom: 13 });
-  assert.deepEqual(first.unproject(pixel), daegu.center, "대구 이동 후 중앙을 길게 누르기");
+  assert.deepEqual(
+    first.unproject(pixel),
+    daegu.center,
+    "대구 이동 후 중앙을 길게 누르기",
+  );
   assert.deepEqual(first.project(daegu.center), pixel, "저장 핀도 대구에 표시");
   assert.deepEqual(second.unproject(pixel), center, "다른 지도는 대전 유지");
   const held = first.unproject({ x: 100, y: 180 });
@@ -302,6 +386,9 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
   assert.ok(Math.abs(held.lng - 128.59) < 1e-9);
   first.set(daegu);
   one.handlers.get("dragstart")();
+  assert.deepEqual(first.currentView(), daegu, "줌 버튼은 idle 전에도 SDK의 현재 위치를 사용한다");
+  one.handlers.get("bounds_changed")();
+  assert.equal(draws, 1);
   one.handlers.get("dragend")?.();
   assert.deepEqual(
     moving,
@@ -310,6 +397,18 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
   );
   one.handlers.get("center_changed")();
   one.handlers.get("zoom_changed")();
+  one.handlers.get("bounds_changed")();
+  assert.equal(
+    draws,
+    1,
+    "줌 애니메이션 중에는 묶음의 기준 핀을 교체하지 않는다",
+  );
+  saved.update({ ...center }, 1);
+  assert.deepEqual(
+    savedMarker.changes,
+    [],
+    "지도 이동으로 장소의 좌표를 다시 쓰지 않는다",
+  );
   assert.deepEqual(moving, [true], "이동 중에는 중복 알림을 보내지 않는다");
   one.handlers.get("idle")();
   assert.deepEqual(moving, [true, false]);
@@ -333,8 +432,19 @@ test("네이버 SDK는 두 지도에서 한 번만 불러오고 이동, 클릭, 
   assert.ok(Math.abs(afterZoom.lng - (128.6 - 40 / 24000)) < 1e-9);
   const pin = first.project(afterZoom);
   assert.ok(Math.abs(pin.x - 155) < 1e-6 && Math.abs(pin.y - 339) < 1e-6);
+  saved.update(center, 3);
+  saved.update({ lat: NaN, lng: 127 }, 2);
+  saved.update(daegu.center, 3);
+  assert.deepEqual(savedMarker.changes, [3, [35.87, 128.6]]);
+  assert.equal(markers.length, 2, "선택과 위치 수정은 기존 마커를 재사용한다");
   first.stop();
+  saved.detach();
+  saved.update(center, 2);
+  assert.equal(savedMarker.handlers.size, 0);
+  assert.deepEqual(savedMarker.changes, [3, [35.87, 128.6], null]);
+  assert.equal(first.marker({}, layout, center, 1), undefined);
   assert.equal(first.unproject(pixel), null);
+  assert.equal(first.currentView(), undefined);
   assert.equal(one.handlers.size, 0);
   assert.equal(one.removed, true);
   assert.ok(two.handlers.size > 0);

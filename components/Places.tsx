@@ -71,7 +71,7 @@ const methods = [
     "link",
     "link",
     "네이버지도 공유 링크로 등록",
-    "복사해 둔 링크를 붙여 넣어요",
+    "링크나 공유 글을 붙여넣고 위치를 확인해요",
   ],
   ["direct", "pen", "장소 직접 입력", "위치를 몰라도 이름으로 먼저 저장해요"],
 ] as const;
@@ -338,7 +338,7 @@ export function Places({ leave }: { leave: () => void }) {
   const [query, search] = useState("");
   const [filters, setFilters] = useState(emptyFilters);
   const [screen, setScreen] = useState<Screen>(null);
-  const [temporary, stage] = useState<Viewport>();
+  const [temporary, stage] = useState<{ point: Point; before: Viewport }>();
   const [archived, undo] = useState<Place>();
   const [added, mark] = useState<string>();
   const [height, sheet] = useState(0);
@@ -408,6 +408,7 @@ export function Places({ leave }: { leave: () => void }) {
   ].filter(Boolean);
   const filtered = !!(query || tags.length);
   function detail(p: Place) {
+    stage(undefined);
     setScreen({ type: "detail", id: p.id });
   }
   function close() {
@@ -453,11 +454,12 @@ export function Places({ leave }: { leave: () => void }) {
     );
   }
   function createPin(point?: Point) {
+    if (!point && temporary) setView({ center: temporary.point, zoom: view.zoom });
     setScreen({ type: "edit", mode: "pin", point });
     stage(undefined);
   }
   function cancelPin() {
-    if (temporary) setView(temporary);
+    if (temporary) setView(temporary.before);
     stage(undefined);
   }
   function chooseOrder(value: PlaceSort) {
@@ -602,10 +604,11 @@ export function Places({ leave }: { leave: () => void }) {
           focusInset={screen?.type === "detail" ? height : 0}
           newId={added}
           onLongPress={(point) => {
-            stage(view);
+            setScreen(null);
+            stage({ point, before: temporary?.before ?? view });
             setView({ center: point, zoom: view.zoom });
           }}
-          picking={!!temporary}
+          originalPoint={temporary?.point}
           marker={temporary ? "temporary" : undefined}
         />
         {showUI && (
@@ -675,7 +678,7 @@ export function Places({ leave }: { leave: () => void }) {
               위치 조정
             </button>
             <a
-              href={settled ? naverSearch(view.center.lat + "," + view.center.lng) : undefined}
+              href={settled ? naverSearch(temporary.point.lat + "," + temporary.point.lng) : undefined}
               aria-disabled={!settled}
               target="_blank"
               rel="noopener noreferrer"
@@ -683,7 +686,7 @@ export function Places({ leave }: { leave: () => void }) {
               네이버지도에서 열기
             </a>
           </div>
-          <button className="primary" disabled={!settled} onClick={() => createPin(view.center)}>
+          <button className="primary" disabled={!settled} onClick={() => createPin(temporary.point)}>
             이 위치에 장소 저장
           </button>
         </section>

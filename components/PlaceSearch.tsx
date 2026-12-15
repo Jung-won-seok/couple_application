@@ -1,7 +1,11 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { db } from "../lib/db";
+import {
+  searchMessages,
+  usePlaceSearch,
+  type SearchStatus,
+} from "../lib/searchClient";
 import type { SearchResult } from "../lib/localSearch";
 import { validPoint } from "../lib/mapGeometry";
 import type { Place } from "../lib/model";
@@ -23,16 +27,6 @@ type Props = {
   onPin: (point?: Point) => void;
 };
 
-const messages = {
-  keys: "지금은 네이버 검색을 사용할 수 없어요. 네이버지도에서 검색하거나 직접 등록해 주세요.",
-  quota: "네이버 검색 한도에 도달했어요. 지도에 직접 핀을 찍을 수 있어요.",
-  session: "검색하려면 다시 로그인해 주세요.",
-  failure: "검색 결과를 불러오지 못했어요. 연결을 확인하고 다시 시도해 주세요.",
-  loading: "네이버에서 찾고 있어요…",
-  ready: "검색 결과가 없어요. 지역명과 상호명을 함께 입력해 보세요.",
-};
-type Status = "idle" | keyof typeof messages;
-
 function readRecent(key: string): string[] {
   try {
     const list = JSON.parse(localStorage.getItem(key) || "[]");
@@ -46,7 +40,7 @@ function readRecent(key: string): string[] {
   return [];
 }
 
-function Preview({
+export function SearchPreview({
   item,
   active,
   onPin,
@@ -95,8 +89,7 @@ function Preview({
       <div className={css.note}>
         <strong>지도에서 저장할 위치를 눌러 주세요</strong>
         <p>
-          네이버 검색 결과는 자동 저장할 수 없어요. 위치를 고른 뒤 장소 이름을
-          직접 적어 주세요.
+          검색 결과는 저장하지 않아요. 직접 누른 위치만 등록 화면으로 가져와요.
         </p>
       </div>
       {!available && (
@@ -104,6 +97,67 @@ function Preview({
           지도에서 직접 등록
         </button>
       )}
+    </section>
+  );
+}
+
+export function SearchResults({
+  results,
+  status,
+  onChoose,
+}: {
+  results: SearchResult[];
+  status: SearchStatus;
+  onChoose: (item: SearchResult & Point, button: HTMLButtonElement) => void;
+}) {
+  return (
+    <section aria-label="네이버 지역 검색 결과" className={css.results}>
+      <div className={css.row}>
+        <h3>네이버 지역 검색 결과</h3>
+        <a
+          href="https://www.ncloud.com/product/applicationService/NAVERAPIHUB"
+          target="_blank"
+          rel="noreferrer"
+        >
+          NAVER 오픈 API ↗
+        </a>
+      </div>
+      <p role="status" className={css.message}>
+        {status !== "idle" && !results.length && searchMessages[status]}
+      </p>
+      {results.map((item, index) => {
+        const info = (
+          <span>
+            <strong>{item.title}</strong>
+            {item.category && <small>{item.category}</small>}
+            {item.roadAddress && <span>{item.roadAddress}</span>}
+            {item.address && <span>{item.address}</span>}
+            {item.description && <span>{item.description}</span>}
+          </span>
+        );
+        return (
+          <article key={index}>
+            {validPoint(item) ? (
+              <button
+                aria-label={item.title + " 위치 확인"}
+                onClick={(event) => onChoose(item, event.currentTarget)}
+              >
+                {info}
+                <span>
+                  <Icon name="date" size={17} /> 위치 확인
+                </span>
+              </button>
+            ) : (
+              info
+            )}
+            {item.link && (
+              <a href={item.link} target="_blank" rel="noreferrer">
+                원문 보기 ↗
+              </a>
+            )}
+          </article>
+        );
+      })}
     </section>
   );
 }
@@ -128,12 +182,10 @@ function SearchDialog({
   const input = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const previous = useRef<HTMLButtonElement | null>(null);
-  const control = useRef<AbortController | null>(null);
+  const { status, results, search: request, reset } = usePlaceSearch();
   const [recent, setRecent] = useState<string[]>([]);
   const [value, setValue] = useState(initialQuery);
-  const [status, setStatus] = useState<Status>("idle");
   const [naver, setNaver] = useState(false);
-  const [results, setResults] = useState<SearchResult[]>([]);
   const [selection, select] = useState<{
     item: SearchResult & Point;
     active: boolean;
@@ -168,7 +220,6 @@ function SearchDialog({
     dialog.showModal();
     input.current?.focus({ preventScroll: true });
     return () => {
-      control.current?.abort();
       viewport?.removeEventListener("resize", resize);
       dialog.close();
     };
@@ -199,66 +250,20 @@ function SearchDialog({
   function change(next: string) {
     setValue(next);
     if (next.trim() === query) return;
-    control.current?.abort();
-    control.current = null;
-    setStatus("idle");
+    reset();
     select(undefined);
-    setResults([]);
     setNaver(false);
     if (panel.current) panel.current.scrollTop = 0;
   }
 
-  async function search() {
+  function search() {
     if (!query) return;
     input.current?.blur();
     setNaver(true);
     if (panel.current) panel.current.scrollTop = 0;
-    if (control.current || (status !== "idle" && status !== "failure")) return;
+    if (status !== "idle" && status !== "failure") return;
     remember();
-    const controller = new AbortController();
-    control.current = controller;
-    setStatus("loading");
-    const timeout = window.setTimeout(() => {
-      controller.abort();
-      control.current = null;
-      setStatus("failure");
-    }, 12000);
-    const stopTimer = () => window.clearTimeout(timeout);
-    controller.signal.addEventListener("abort", stopTimer, { once: true });
-    try {
-      const {
-        data: { session },
-      } = await db().auth.getSession();
-      if (controller.signal.aborted) return;
-      if (!session) return setStatus("session");
-      const response = await fetch("/api/places/search", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: "Bearer " + session.access_token,
-        },
-        body: JSON.stringify({ query }),
-        cache: "no-store",
-        signal: controller.signal,
-      });
-      if (controller.signal.aborted) return;
-      if (response.status === 503) return setStatus("keys");
-      if (response.status === 429) return setStatus("quota");
-      if (response.status === 401 || response.status === 403)
-        return setStatus("session");
-      if (!response.ok) throw new Error();
-      const data = await response.json();
-      if (!Array.isArray(data.items)) throw new Error();
-      if (!controller.signal.aborted) {
-        setResults(data.items);
-        setStatus("ready");
-      }
-    } catch {
-      if (!controller.signal.aborted) setStatus("failure");
-    } finally {
-      stopTimer();
-      if (control.current === controller) control.current = null;
-    }
+    void request(query);
   }
 
   const back = () =>
@@ -302,7 +307,7 @@ function SearchDialog({
         )}
       </header>
       {/* Reuse a single map across this result list. It sleeps behind the list. */}
-      {selection && <Preview {...selection} onPin={onPin} />}
+      {selection && <SearchPreview {...selection} onPin={onPin} />}
       <div className={css.search} hidden={!!preview}>
         <form
           onSubmit={(event) => {
@@ -460,60 +465,14 @@ function SearchDialog({
                 </button>
                 {web}
               </div>
-              <section
-                aria-label="네이버 지역 검색 결과"
-                className={css.results}
-              >
-                <div className={css.row}>
-                  <h3>네이버 지역 검색 결과</h3>
-                  <a
-                    href="https://www.ncloud.com/product/applicationService/NAVERAPIHUB"
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    NAVER 오픈 API ↗
-                  </a>
-                </div>
-                <p role="status" className={css.message}>
-                  {status !== "idle" && !results.length && messages[status]}
-                </p>
-                {results.map((item, index) => {
-                  const info = (
-                    <span>
-                      <strong>{item.title}</strong>
-                      {item.category && <small>{item.category}</small>}
-                      {item.roadAddress && <span>{item.roadAddress}</span>}
-                      {item.address && <span>{item.address}</span>}
-                      {item.description && <span>{item.description}</span>}
-                    </span>
-                  );
-                  return (
-                    <article key={index}>
-                      {validPoint(item) ? (
-                        <button
-                          aria-label={item.title + " 위치 확인"}
-                          onClick={(event) => {
-                            previous.current = event.currentTarget;
-                            select({ item, active: true });
-                          }}
-                        >
-                          {info}
-                          <span>
-                            <Icon name="date" size={17} /> 위치 확인
-                          </span>
-                        </button>
-                      ) : (
-                        info
-                      )}
-                      {item.link && (
-                        <a href={item.link} target="_blank" rel="noreferrer">
-                          원문 보기 ↗
-                        </a>
-                      )}
-                    </article>
-                  );
-                })}
-              </section>
+              <SearchResults
+                results={results}
+                status={status}
+                onChoose={(item, button) => {
+                  previous.current = button;
+                  select({ item, active: true });
+                }}
+              />
               {status === "failure" && (
                 <button className="primary wide" onClick={search}>
                   다시 검색

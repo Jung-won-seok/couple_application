@@ -6,6 +6,7 @@ import {
   naverLink,
   naverSearch,
   naverWeb,
+  parseNaverShare,
   parsePin,
 } from "../lib/naver.ts";
 
@@ -160,4 +161,145 @@ test("위치가 없거나 앱 범위를 벗어난 경우에 검색으로 전환�
       appname: site,
     });
   }
+});
+
+test("공유 시트의 상호·주소를 구분하고 검색에는 지역과 상호만 제안한다", () => {
+  const result = parseNaverShare(
+    " [네이버 지도]\r\n 성심당 본점 \r\n\r\n대전광역시 중구 대종로480번길 15\r\n" +
+      short + "?utm_source=shared#track ",
+  );
+  assert.deepEqual(result, {
+    url: short,
+    name: "성심당 본점",
+    address: "대전광역시 중구 대종로480번길 15",
+    query: "대전 중구 성심당 본점",
+    short: true,
+    point: null,
+  });
+  const branch = parseNaverShare(
+    "성심당 대전역점\n대전 동구 중앙로 215\n" + short,
+  );
+  assert.equal(branch.query, "대전 동구 성심당 대전역점");
+  assert.equal(parseNaverShare("[네이버지도] 베이커리\n" + short).name, "베이커리");
+  assert.equal(parseNaverShare("여기서 만나자\n" + short).query, "");
+  assert.equal(parseNaverShare("개인 메모\n" + short).name, "");
+  assert.equal(parseNaverShare(short + "?lat=36&lng=127").point, null);
+});
+
+test("공유 링크 뒤의 개인 메모와 링크 형태의 제목은 검색어나 저장 정보로 쓰지 않는다", () => {
+  const note = parseNaverShare("[네이버 지도]\n" + short + "\n저녁 8시 약속");
+  assert.equal(note.name, "");
+  assert.equal(note.query, "");
+  const share = parseNaverShare(
+    "[네이버 지도]\n첫 번째 지점\n대전 중구 가상로 1\n" + short + "\n내일 7시",
+  );
+  assert.equal(share.address, "대전 중구 가상로 1");
+  assert.equal(share.query, "대전 중구 첫 번째 지점");
+  const nested = parseNaverShare("[네이버 지도]\nnaver.me/OtherLink\n" + short);
+  assert.equal(nested.query, "");
+  assert.equal(nested.name, "");
+  assert.equal(parseNaverShare("nmap://search?query=naver.me%2FOtherLink"), null);
+  for (const address of ["대전 중구 가상로 123", "서울특별시 종로구 가상동 1-2"]) {
+    const only = parseNaverShare("[네이버 지도]\n" + address + "\n" + short);
+    assert.equal(only.query, "");
+    assert.equal(only.name, "");
+    assert.equal(only.address, address);
+  }
+});
+
+test("지도 URL의 명시적 핀, 장소 ID, 검색어, 화면 중심을 각각 구분한다", () => {
+  const pin = { lat: 36.35, lng: 127.38 };
+  const share = entry + "?lng=127.38&lat=36.35&tracking=private";
+  const result = parseNaverShare(share);
+  assert.deepEqual(result.point, pin);
+  assert.equal(result.url, entry + "?lat=36.35&lng=127.38");
+  assert.deepEqual(parseNaverShare(encodeURIComponent(share)), result);
+  for (const link of [
+    "https://place.naver.com/cafe/12345",
+    "https://m.place.naver.com/restaurant/12345/home",
+    "https://pcmap.place.naver.com/place/12345/review/visitor",
+    "https://map.naver.com/v5/entry/place/12345",
+    entry,
+  ]) {
+    const item = parseNaverShare(link + "?c=127.38,36.35,15,0,dh");
+    assert.equal(item.placeId, "12345");
+    assert.equal(item.point, null);
+    assert.equal(naverLink(item.url), item.url);
+  }
+  const search = "https://map.naver.com/p/search/대전 성심당/place/12345";
+  const data = parseNaverShare(search);
+  assert.equal(data.query, "대전 성심당");
+  assert.equal(data.name, "");
+  assert.equal(data.placeId, "12345");
+  assert.equal(parseNaverShare(data.url).query, data.query);
+  for (const link of [
+    "https://map.naver.com/p?c=127,36,15,0,dh",
+    "https://map.naver.com/p/search/커피?lat=36&lng=127",
+    "nmap://map?lat=36&lng=127&zoom=17",
+    "nmap://search?query=카페&lat=36&lng=127",
+  ])
+    assert.equal(parseNaverShare(link).point, null);
+});
+
+test("앱 공유는 목적지 좌표와 이름만 가져오고 출발지와 앱 스킴 원문은 남기지 않는다", () => {
+  const result = parseNaverShare(naverApp(place, site));
+  assert.deepEqual(result, {
+    url: "",
+    point: { lat: place.lat, lng: place.lng },
+    name: place.name,
+    address: "",
+    query: place.name,
+  });
+  for (const action of [
+    "route/car", "route/walk", "route/bicycle", "route/public", "navigation",
+  ]) {
+    const candidate = parseNaverShare(
+      "nmap://" + action + "?slat=37&slng=126&sname=집&v1lat=37&v1lng=128" +
+        "&dlat=36.35&dlng=127.38&dname=대전%20카페&appname=private",
+    );
+    assert.deepEqual(candidate, {
+      url: "",
+      name: "대전 카페",
+      address: "",
+      point: { lat: 36.35, lng: 127.38 },
+      query: "대전 카페",
+    });
+  }
+  assert.equal(parseNaverShare("nmap://search?query=대구%20카페").query, "대구 카페");
+});
+
+test("외부·복수·위장 링크와 잘못된 앱 목적지는 거절하고 외부 요청을 하지 않는다", (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", () => {
+    throw new Error("파싱 중 외부 요청 금지");
+  });
+  for (const input of [
+    short, entry, "https://map.naver.com/p/search/대전", "nmap://place?lat=36&lng=127",
+  ])
+    assert.ok(parseNaverShare(input));
+  for (const input of [
+    "",
+    "임의의 메모",
+    entry + "\n" + short,
+    short + " https://other.invalid/",
+    "https://other.invalid/?target=" + short,
+    "https://fake@map.naver.com/p/place/123",
+    "https://naver.me.example.com/abcd",
+    "https://naver.me/abcd?redirect=%2Fevil",
+    "https://naver.me:443/abcd",
+    "http://naver.me/abcd",
+    "https://naver.me/a",
+    "https://naver.me/abcd\u202e",
+    "nmap://place?lat=36&lng=127&callback=foo",
+    "nmap://place?lat=35&lat=36&lng=127",
+    "nmap://route/unknown?dlat=36&dlng=127",
+    "nmap://route/car?slat=36&slng=127",
+    "nmap://navigation?dlat=127&dlng=36",
+    "nmap://place?lat=36&lng=127&name=%zz",
+    "nmap://place/../place?lat=36&lng=127",
+    "nmap://user@place?lat=36&lng=127",
+    "https%3A%2F%2Fnaver.me%2F%ZZ",
+    "a".repeat(4096) + " " + short,
+  ])
+    assert.equal(parseNaverShare(input), null, input.slice(0, 80));
+  assert.equal(fetch.mock.callCount(), 0);
 });

@@ -32,9 +32,9 @@ export function canNavigate(p: Pick<LocationTarget, "lat" | "lng">): p is Pin {
   );
 }
 
-function pinFromQuery(params: URLSearchParams): Pin | null {
-  const lat = params.getAll("lat");
-  const lng = params.getAll("lng");
+function pinFromQuery(params: URLSearchParams, prefix = ""): Pin | null {
+  const lat = params.getAll(prefix + "lat");
+  const lng = params.getAll(prefix + "lng");
   if (lat.length !== 1 || lng.length !== 1) return null;
   if (
     ![lat[0], lng[0]].every(
@@ -56,6 +56,14 @@ function encode(value: string) {
     .replace(/\*/g, "%2A");
 }
 
+function hasRedirect(params: URLSearchParams) {
+  for (const key of params.keys()) {
+    if (/redirect|callback|^url$|^next$|returnurl|targeturl/i.test(key))
+      return true;
+  }
+  return false;
+}
+
 /** Never resolve short links, execute pasted schemes or forward arbitrary query parameters. */
 export function naverLink(value: string): string | null {
   const raw = value.trim();
@@ -68,10 +76,7 @@ export function naverLink(value: string): string | null {
     const url = new URL(raw);
     const { hostname, searchParams } = url;
     const path = url.pathname.replace(/\/$/, "");
-    for (const key of searchParams.keys()) {
-      if (/redirect|callback|^url$|^next$|returnurl|targeturl/i.test(key))
-        return null;
-    }
+    if (hasRedirect(searchParams)) return null;
     if (hostname === "naver.me")
       return /^\/[A-Za-z0-9_-]{4,64}$/.test(path) ? url.origin + path : null;
     if (placeHosts.has(hostname))
@@ -109,6 +114,132 @@ export function naverLink(value: string): string | null {
 export function parsePin(value: string): Pin | null {
   const link = naverLink(value);
   return link ? pinFromQuery(new URL(link).searchParams) : null;
+}
+
+export type NaverImport = {
+  url: string;
+  name: string;
+  address: string;
+  point: Pin | null;
+  query: string;
+  placeId?: string;
+  short?: boolean;
+};
+
+// A share may also contain a message. Only import a recognizable share sheet
+// title/address pair, never send the whole clipboard (or full address) to search.
+const shareTitle = /^\[(?:네이버\s*지도|naver\s*maps?)\]\s*/i;
+const region =
+  /^(서울|부산|인천|대구|대전|광주|울산|세종|경기|강원|[충전경][남북]|(?:충청|전라|경상)[남북]도|제주)(?:특별자치도|특별자치시|특별시|광역시|시|도)?\s+(?:([가-힣]+[시군구])(?=\s|$))?/;
+const forbiddenLabel =
+  /[\x00-\x1f\x7f<>\\\u202a-\u202e\u2066-\u2069\ufffd]|:\/\/|naver\.me\/|(?:javascript|data|mailto):/i;
+
+function safeLabel(value: string, limit: number) {
+  const text = value.trim();
+  return text.length <= limit && !forbiddenLabel.test(text)
+    ? text.replace(/\s+/g, " ")
+    : "";
+}
+
+function shareFields(context: string) {
+  const header = shareTitle.test(context);
+  const lines = context
+    .replace(shareTitle, "")
+    .split(/[\r\n]+/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const address = safeLabel(lines[1] ?? "", 240);
+  const area = region.exec(address);
+  if (lines.length > 2 || (!header && !area))
+    return { name: "", address: "", area: "" };
+  // A dropped pin can have just a street/parcel address instead of a title.
+  // Keep it available locally, but don't submit a house number as the query.
+  const first = safeLabel(lines[0] ?? "", 240);
+  if (region.test(first) && /[로길동리가읍면]\s+(?:산\s*)?\d/.test(first))
+    return { name: "", address: first, area: "" };
+  return {
+    name: safeLabel(lines[0] ?? "", 100),
+    address: area ? address : "",
+    area: area ? [area[1], area[2]].filter(Boolean).join(" ") : "",
+  };
+}
+
+// Parse the documented nmap actions as data only. In particular, never open
+// pasted schemes or keep appname, route origins, via points or callbacks.
+function appShare(raw: string): NaverImport | null {
+  const action =
+    /^nmap:\/\/(place|navigation|route\/(?:public|walk|car|bicycle)|search|map)\?/i
+      .exec(raw)?.[1].toLowerCase();
+  if (!action || /\\|%(?![0-9a-f]{2})/i.test(raw)) return null;
+  const params = new URL(raw).searchParams;
+  if (hasRedirect(params)) return null;
+  const label = (key: string, max: number) => {
+    const values = params.getAll(key);
+    return values.length === 1 ? safeLabel(values[0], max) : "";
+  };
+  const empty = { url: "", name: "", address: "", point: null, query: "" };
+  if (action === "map") return empty; // The center is not a destination.
+  if (action === "search") {
+    const query = label("query", 80);
+    return query ? { ...empty, query } : null;
+  }
+  const prefix = action === "place" ? "" : "d";
+  const point = pinFromQuery(params, prefix);
+  return point ? { ...empty, point, name: label(prefix + "name", 100) } : null;
+}
+
+function webShare(raw: string): NaverImport | null {
+  const url = naverLink(raw);
+  if (!url) return null;
+  const { hostname, pathname, searchParams } = new URL(url);
+  const placeId = hostname === mapHost
+    ? /\/place\/(\d+)$/.exec(pathname)?.[1]
+    : /^\/[a-z]+\/(\d+)/.exec(pathname)?.[1];
+  const search = hostname === mapHost && searchPath.exec(pathname);
+  return {
+    url,
+    name: "",
+    address: "",
+    point: pinFromQuery(searchParams),
+    query: search ? safeLabel(decodeURIComponent(search[2]), 80) : "",
+    ...(placeId && { placeId }),
+    ...(hostname === "naver.me" && { short: true }),
+  };
+}
+
+/** Read a single user-provided NAVER share. No requests, redirects or ID lookups. */
+export function parseNaverShare(value: string): NaverImport | null {
+  if (value.length > 4096) return null;
+  try {
+    const text = value.trim();
+    const raw = /^(?:https|nmap)%3a%2f%2f/i.test(text)
+      ? decodeURIComponent(text)
+      : text;
+    if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(raw))
+      return null;
+    if (raw.match(/:\/\//g)?.length !== 1) return null;
+    // Native shares use separate lines. Preserve spaces in a decoded /search/
+    // path or a place name rather than silently cutting the link short.
+    const match = /(?:^|\s)((?:https|nmap):\/\/[^\r\n]+)/i.exec(raw);
+    if (!match) return null;
+    const link = match[1].trim();
+    if (link.length > 2048) return null;
+    const result = /^nmap:/i.test(link) ? appShare(link) : webShare(link);
+    if (!result) return null;
+    // The share sheet ends at its URL. Anything appended afterwards is a
+    // private message, not the title/address for an external search.
+    const fields = shareFields(raw.slice(0, match.index).trim());
+    const name = fields.name || result.name;
+    const query = name ? [fields.area, name].filter(Boolean).join(" ") : "";
+    return {
+      ...result,
+      name,
+      address: fields.address,
+      query: safeLabel(query, 80) || safeLabel(name, 80) || result.query,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function queryFor(place: LocationTarget) {

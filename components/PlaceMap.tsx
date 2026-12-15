@@ -9,7 +9,9 @@ import {
   useRef,
   useState,
   type PointerEvent,
+  type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import type { Place } from "../lib/model";
 import {
   clusterPins,
@@ -27,7 +29,7 @@ import {
   type MapView,
   type Pixel,
 } from "../lib/mapGeometry";
-import { mountNaver } from "../lib/mapNaver";
+import { mountNaver, type MarkerLayout } from "../lib/mapNaver";
 import { Face } from "./PlaceEntry";
 import { useRoom } from "./room";
 import { Icon } from "./ui";
@@ -64,6 +66,87 @@ type Status = "missing" | "auth" | "loading" | "unavailable" | "ready";
 // Marker positions change every frame during a pan, the mascot SVG does not.
 const PinFace = memo(Face);
 
+type MapApi = ReturnType<typeof mountNaver>;
+const pinBoxes = {
+  place: { width: 46, height: 48, anchorX: 23, anchorY: 48 },
+  location: { width: 18, height: 18, anchorX: 9, anchorY: 9 },
+  point: { width: 39, height: 39, anchorX: 19.5, anchorY: 39 * 0.94 },
+  previous: { width: 32, height: 32, anchorX: 16, anchorY: 32 * 0.94 },
+} satisfies Record<string, MarkerLayout>;
+
+// NAVER owns geographic placement and hit testing. React owns the artwork
+// inside a stable HTML icon. Only the offline demo positions it with CSS.
+function GeoPin({
+  api,
+  at,
+  pixel,
+  kind,
+  order,
+  choose,
+  children,
+}: {
+  api: MapApi | null;
+  at: MapPoint;
+  pixel: Pixel;
+  kind: keyof typeof pinBoxes;
+  order: number;
+  choose?: () => void;
+  children: ReactNode;
+}) {
+  const box = pinBoxes[kind];
+  const [element] = useState(() =>
+    demo ? null : document.createElement("div"),
+  );
+  const action = useRef(choose);
+  const marker = useRef<ReturnType<MapApi["marker"]>>(undefined);
+  const interactive = !!choose;
+  const { lat, lng } = at;
+  useLayoutEffect(() => {
+    action.current = choose;
+  }, [choose]);
+  useLayoutEffect(() => {
+    if (!api || !element) return;
+    element.style.width = box.width + "px";
+    element.style.height = box.height + "px";
+    element.style.position = "relative";
+    element.style.pointerEvents = interactive ? "auto" : "none";
+    return () => {
+      marker.current?.detach();
+      marker.current = undefined;
+    };
+  }, [api, element, box, interactive]);
+  useLayoutEffect(() => {
+    if (!api || !element) return;
+    const point = { lat, lng };
+    if (marker.current) marker.current.update(point, order);
+    else
+      marker.current = api.marker(
+        element,
+        box,
+        point,
+        order,
+        interactive ? () => action.current?.() : undefined,
+      );
+  }, [api, element, box, interactive, lat, lng, order]);
+
+  if (element) return createPortal(children, element);
+  return (
+    <div
+      style={{
+        position: "absolute",
+        width: box.width,
+        height: box.height,
+        left: pixel.x - box.anchorX,
+        top: pixel.y - box.anchorY,
+        zIndex: order,
+        pointerEvents: interactive ? "auto" : "none",
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
 export const categoryIcons = {
   맛집: "M4 3v6q3 4 6 0V3M7 3v18M19 3q-5 4-5 10h5m0-10v18",
   카페: "M3 7h14v6a7 7 0 0 1-14 0zM17 8h2a3 3 0 0 1 0 6h-2M7 2v2m5-2v2",
@@ -89,7 +172,7 @@ export function PlaceMap(props: Props) {
   } = props;
   const { space } = useRoom();
   const host = useRef<HTMLDivElement>(null);
-  const api = useRef<ReturnType<typeof mountNaver> | null>(null);
+  const api = useRef<MapApi | null>(null);
   const [status, setStatus] = useState<Status>(
     demo ? "ready" : key ? "loading" : "missing",
   );
@@ -154,6 +237,7 @@ export function PlaceMap(props: Props) {
     didHold.current = false;
     if (
       !ready ||
+      movingNow.current ||
       locked ||
       picking ||
       !props.onLongPress ||
@@ -248,11 +332,14 @@ export function PlaceMap(props: Props) {
     if (!key || demo || !activated) return;
     setStatus("loading");
     let raf = 0;
+    let lastDraw = 0;
     const draw = () => {
       if (!raf && latest.current.active !== false && !document.hidden)
-        raf = requestAnimationFrame(() => {
+        raf = requestAnimationFrame((time) => {
           raf = 0;
-          redraw((f) => f + 1);
+          lastDraw = time;
+          if (!document.hidden && latest.current.active !== false)
+            redraw((f) => f + 1);
         });
     };
     const map = mountNaver(
@@ -270,11 +357,17 @@ export function PlaceMap(props: Props) {
           setMoving(false);
           setStatus(reason === "auth" ? "auth" : "unavailable");
         },
-        draw,
+        draw: () => {
+          // The SDK moves every attached marker. Only replenish the buffer
+          // occasionally on long pans instead of redrawing all SVGs per frame.
+          if (!movingNow.current || performance.now() - lastDraw >= 100) draw();
+        },
         moving: motion,
         idle: (value) => {
           const p = latest.current;
-          if (!document.hidden && p.active !== false && !sameView(value, p)) {
+          // A gesture may settle in the background. Keep the picker in sync
+          // even if no further SDK event is sent when the app becomes visible.
+          if (p.active !== false && !sameView(value, p)) {
             showGroup([]);
             p.onView(value.center, value.zoom);
           }
@@ -327,9 +420,11 @@ export function PlaceMap(props: Props) {
 
   const { pins, here, original } = useMemo(() => {
     if (!ready) return { pins: [], here: null, original: null };
-    const origin = demoPixel(view.center, view.zoom);
+    const native = api.current?.projector();
+    let origin: Pixel | undefined;
     const project = (point: MapPoint) => {
-      if (api.current) return api.current.project(point);
+      if (native) return native(point);
+      origin ??= demoPixel(view.center, view.zoom);
       const pos = demoPixel(point, view.zoom);
       return {
         x: size.width / 2 + pos.x - origin.x,
@@ -343,6 +438,7 @@ export function PlaceMap(props: Props) {
         size.width,
         size.height - 26,
         selectedId,
+        native ? Math.min(size.width, size.height) / 3 : 0,
       ),
       here: myLocation && project(myLocation),
       original: originalPoint && project(originalPoint),
@@ -362,7 +458,9 @@ export function PlaceMap(props: Props) {
 
   useEffect(() => {
     if (!ready || moving || draft || !latest.current.onVisibleIds) return;
-    const ids = pins.flatMap((group) => group.items.map((p) => p.id)).sort();
+    const ids = pins
+      .flatMap((group) => (group.buffered ? [] : group.items.map((p) => p.id)))
+      .sort();
     const previous = visibleIds.current;
     if (
       previous &&
@@ -412,7 +510,10 @@ export function PlaceMap(props: Props) {
   const grouped = group.length
     ? places.filter((p) => group.includes(p.id))
     : [];
-  const searchOrigin = marker === "search" && !!original;
+  function changeZoom(delta: number) {
+    const live = api.current?.currentView() ?? view;
+    move({ center: live.center, zoom: live.zoom + delta });
+  }
   function move(value: MapView) {
     cancelLocation();
     showGroup([]);
@@ -546,16 +647,24 @@ export function PlaceMap(props: Props) {
         </div>
       ) : (
         <>
-          {here && here.y <= size.height - 26 && (
-            <span
-              role="img"
-              aria-label="내 현재 위치"
-              className={styles.myLocation}
-              style={{ left: here.x, top: here.y }}
-            />
+          {myLocation && here && (
+            <GeoPin
+              api={api.current}
+              at={myLocation}
+              pixel={here}
+              kind="location"
+              order={0}
+            >
+              <span
+                role="img"
+                aria-label="내 현재 위치"
+                className={styles.myLocation}
+              />
+            </GeoPin>
           )}
-          {pins.map(({ x, y, items }) => {
+          {pins.map(({ x, y, items, buffered }) => {
             const first = items[0];
+            if (!validPoint(first)) return null;
             const count = items.length;
             const selected = items.some(highlighted);
             const expanded = count > 1 ? expandCluster(items, zoom) : null;
@@ -577,99 +686,119 @@ export function PlaceMap(props: Props) {
                     : first.visited_on
                       ? " · 다녀왔어요"
                       : "");
+            function openPin() {
+              if (count === 1) choose(first);
+              else if (expanded) move(expanded);
+              else showGroup(items.map((p) => p.id));
+            }
             return (
-              <button
+              <GeoPin
                 key={first.id}
-                type="button"
-                aria-label={label}
-                title={label}
-                aria-pressed={selectedIds && count === 1 ? selected : undefined}
-                className={styles.pin}
-                data-owner={mixed ? "both" : isDog ? "dog" : "bunny"}
-                data-selected={selected}
-                data-new={!!newId && items.some((place) => place.id === newId)}
-                style={{ left: x, top: y }}
-                onClick={() => {
-                  if (count === 1) choose(first);
-                  else if (expanded) move(expanded);
-                  else showGroup(items.map((p) => p.id));
-                }}
+                api={api.current}
+                at={first}
+                pixel={{ x, y }}
+                kind="place"
+                order={selected ? 3 : 1}
+                choose={openPin}
               >
-                <span className={styles.drop}>
-                  <PinFace dog={isDog} />
-                  {mixed && <PinFace dog={!isDog} />}
-                </span>
-                {count > 1 ? (
-                  <b className={styles.count}>{count}</b>
-                ) : (
-                  <>
-                    {(view.zoom >= 13 || selected) && (
-                      <span className={styles.category}>
-                        <svg
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth="2.4"
-                          width="14"
-                          height="14"
-                          aria-hidden="true"
-                        >
-                          <path d={categoryIcons[first.category]} />
-                        </svg>
-                      </span>
-                    )}
-                    {(first.revisit || first.visited_on) && (
-                      <span
-                        key={first.revisit ? "star" : "check"}
-                        className={styles.visit}
-                        data-revisit={first.revisit}
-                      >
-                        {first.revisit ? "★" : <Icon name="check" size={12} />}
-                      </span>
-                    )}
-                  </>
-                )}
-                {selectedId === first.id && !picking && (
-                  <span
-                    className={styles.name}
-                    data-above={y > size.height - 60}
-                  >
-                    {first.name}
+                <button
+                  type="button"
+                  tabIndex={buffered ? -1 : undefined}
+                  aria-hidden={buffered}
+                  aria-label={label}
+                  title={label}
+                  aria-pressed={
+                    selectedIds && count === 1 ? selected : undefined
+                  }
+                  className={styles.pin}
+                  data-owner={mixed ? "both" : isDog ? "dog" : "bunny"}
+                  data-selected={selected}
+                  data-new={
+                    !!newId && items.some((place) => place.id === newId)
+                  }
+                  onClick={(event) => {
+                    // Pointer taps go through Marker.click. A keyboard or
+                    // assistive activation has no corresponding SDK tap.
+                    if (demo || event.detail === 0) openPin();
+                  }}
+                >
+                  <span className={styles.drop}>
+                    <PinFace dog={isDog} />
+                    {mixed && <PinFace dog={!isDog} />}
                   </span>
-                )}
-              </button>
+                  {count > 1 ? (
+                    <b className={styles.count}>{count}</b>
+                  ) : (
+                    <>
+                      {(view.zoom >= 13 || selected) && (
+                        <span className={styles.category}>
+                          <svg
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth="2.4"
+                            width="14"
+                            height="14"
+                            aria-hidden="true"
+                          >
+                            <path d={categoryIcons[first.category]} />
+                          </svg>
+                        </span>
+                      )}
+                      {(first.revisit || first.visited_on) && (
+                        <span
+                          key={first.revisit ? "star" : "check"}
+                          className={styles.visit}
+                          data-revisit={first.revisit}
+                        >
+                          {first.revisit ? (
+                            "★"
+                          ) : (
+                            <Icon name="check" size={12} />
+                          )}
+                        </span>
+                      )}
+                    </>
+                  )}
+                  {selectedId === first.id && !picking && (
+                    <span
+                      className={styles.name}
+                      data-above={y > size.height - 60}
+                    >
+                      {first.name}
+                    </span>
+                  )}
+                </button>
+              </GeoPin>
             );
           })}
-          {original &&
-            original.x >= 0 &&
-            original.x <= size.width &&
-            original.y >= 0 &&
-            original.y <= size.height - 26 && (
+          {originalPoint && original && (
+            <GeoPin
+              api={api.current}
+              at={originalPoint}
+              pixel={original}
+              kind={marker ? "point" : "previous"}
+              order={marker === "temporary" ? 4 : 2}
+            >
               <div
                 className={styles.center}
-                style={{ left: original.x, top: original.y }}
-                data-marker={searchOrigin ? "search" : "previous"}
+                style={{ top: "94%" }}
+                data-marker={marker ?? "previous"}
                 role="img"
-                aria-label={searchOrigin ? "검색한 위치" : "기존 위치"}
+                aria-label={marker === "temporary" ? "임시 위치" : marker === "search" ? "검색한 위치" : "기존 위치"}
               >
-                <Icon name="date" size={searchOrigin ? 39 : 32} />
+                <Icon name="date" size={marker ? 39 : 32} />
               </div>
-            )}
-          {(picking || marker) && !searchOrigin && (
+            </GeoPin>
+          )}
+          {picking && !marker && (
             <div
               className={styles.center}
-              data-marker={marker}
               data-moving={moving || !!draft}
               role="img"
-              aria-label={
-                marker === "temporary"
-                  ? "임시 위치"
-                  : marker === "search"
-                    ? "검색한 위치"
-                    : "선택할 위치"
-              }
+              aria-label="선택할 위치"
             >
               <Icon name="date" size={39} />
             </div>
@@ -680,7 +809,7 @@ export function PlaceMap(props: Props) {
                 type="button"
                 aria-label="지도 확대"
                 disabled={zoom >= MAX_ZOOM}
-                onClick={() => move({ center, zoom: zoom + 1 })}
+                onClick={() => changeZoom(1)}
               >
                 <Icon name="plus" />
               </button>
@@ -688,7 +817,7 @@ export function PlaceMap(props: Props) {
                 type="button"
                 aria-label="지도 축소"
                 disabled={zoom <= MIN_ZOOM}
-                onClick={() => move({ center, zoom: zoom - 1 })}
+                onClick={() => changeZoom(-1)}
               >
                 <svg width="20" height="20" aria-hidden="true">
                   <path
