@@ -5,12 +5,7 @@ import { placeText, placeMessage } from "../lib/placeMessages";
 import { useEffect, useRef, useState } from "react";
 import { placeCategories, type Place } from "../lib/model";
 import { movePlace, savePlace, type PlaceInput } from "../lib/placeActions";
-import {
-  naverLink,
-  parseNaverShare,
-  parsePin,
-  type NaverImport,
-} from "../lib/naver";
+import { naverLink, parseNaverShare, parsePin, type NaverImport } from "../lib/naver";
 import {
   comparePlaceDraft,
   nearbyDuplicate,
@@ -19,6 +14,7 @@ import {
   type Viewport,
   type Point,
 } from "../lib/places";
+import { coordinate } from "../lib/ux";
 import { validPoint } from "../lib/mapGeometry";
 import { useRoom } from "./room";
 import { Dialog, Field, Icon, Notice, useAction } from "./ui";
@@ -63,22 +59,13 @@ function shifted(a: Point, b: Point) {
   return Math.abs(a.lat - b.lat) + Math.abs(a.lng - b.lng) > 0.000001;
 }
 
-function ManualPoint({
-  busy,
-  select,
-}: {
-  busy: boolean;
-  select: (point: Point) => void;
-}) {
+function ManualPoint({ busy, select }: { busy: boolean; select: (point: Point) => void }) {
   const tr = placeText(useLocale().lang);
   const [lat, setLat] = useState("");
   const [lng, setLng] = useState("");
-  const point = { lat: Number(lat), lng: Number(lng) };
+  const point = { lat: coordinate(lat), lng: coordinate(lng) };
   const complete = !!lat.trim() && !!lng.trim();
-  const valid =
-    complete &&
-    [lat, lng].every((value) => /^-?\d{1,3}(?:\.\d+)?$/.test(value.trim())) &&
-    validPoint(point);
+  const valid = complete && validPoint(point);
   return (
     <details className={css.manual}>
       <summary>{tr("고급 옵션 · 위도와 경도 직접 입력")}</summary>
@@ -103,11 +90,7 @@ function ManualPoint({
       {complete && !valid && (
         <p role="alert">{tr("지도로 표시할 수 있는 좌표를 입력해 주세요.")}</p>
       )}
-      <button
-        className="link"
-        disabled={busy || !valid}
-        onClick={() => select(point)}
-      >
+      <button className="link" disabled={busy || !valid} onClick={() => select(point)}>
         {tr("입력한 좌표 선택")}
       </button>
     </details>
@@ -153,9 +136,7 @@ function PinPicker({
   return (
     <div className={css.picker}>
       {moving && <strong className={css.place}>{moving}</strong>}
-      <p className={css.guide}>
-        {tr("지도를 누르거나 움직여 가운데 핀을 맞춰 주세요.")}
-      </p>
+      <p className={css.guide}>{tr("지도를 누르거나 움직여 가운데 핀을 맞춰 주세요.")}</p>
       <div className={css.jumps}>
         {Object.entries(cities).map(([city, center]) => (
           <button
@@ -169,10 +150,7 @@ function PinPicker({
             {tr(city as keyof typeof cities)}
           </button>
         ))}
-        <button
-          disabled={busy || (!changed && map.zoom === start.zoom && !manual)}
-          onClick={reset}
-        >
+        <button disabled={busy || (!changed && map.zoom === start.zoom && !manual)} onClick={reset}>
           {previous ? tr("원래 위치로") : tr("처음 위치로")}
         </button>
       </div>
@@ -218,9 +196,7 @@ function PinPicker({
           <button
             className="primary"
             disabled={
-              busy ||
-              ((!ready || !settled) && !manual) ||
-              (!!moving && !!previous && !changed)
+              busy || ((!ready || !settled) && !manual) || (!!moving && !!previous && !changed)
             }
             onClick={() => select(manual ?? map.center)}
           >
@@ -262,9 +238,7 @@ function ShareLink({
           aria-invalid={invalid}
           onPaste={(event) => {
             // The optional link field must not overwrite an edited pin or name.
-            const share = parseNaverShare(
-              event.clipboardData.getData("text/plain"),
-            );
+            const share = parseNaverShare(event.clipboardData.getData("text/plain"));
             if (share?.url) {
               event.preventDefault();
               update(share.url);
@@ -324,15 +298,12 @@ export function PlaceEditor({
   const hasReviews = space.placeReviews.some((r) => r.place_id === id);
   const link = naverLink(data.naver_url);
   const invalid = !!data.naver_url.trim() && !link;
-  const badDate =
-    data.visited_on !== null && (!data.visited_on || data.visited_on > today);
+  const badDate = data.visited_on !== null && (!data.visited_on || data.visited_on > today);
   const canSave = !!data.name.trim() && !action.busy && !invalid && !badDate;
   const pinned = located(data);
   const dirty = JSON.stringify(initialData) !== JSON.stringify(data);
   const [resolved, setResolved] = useState(false);
-  const latest =
-    base &&
-    space.places.find((p) => p.id === base.id && p.revision !== base.revision);
+  const latest = base && space.places.find((p) => p.id === base.id && p.revision !== base.revision);
   const comparison =
     latest && action.error && !resolved && !moving
       ? comparePlaceDraft(initialData, data, initial(latest))
@@ -373,8 +344,7 @@ export function PlaceEditor({
     const same =
       imported &&
       source.url === imported.url &&
-      (!!source.url ||
-        (source.name === imported.name && source.address === imported.address));
+      (!!source.url || (source.name === imported.name && source.address === imported.address));
     if (
       !same &&
       imported &&
@@ -388,8 +358,7 @@ export function PlaceEditor({
     update({
       ...next,
       name: same && data.name !== imported.name ? data.name : source.name,
-      address:
-        same && data.address !== imported.address ? data.address : source.address,
+      address: same && data.address !== imported.address ? data.address : source.address,
       naver_url: source.url,
       lat: selected?.lat ?? null,
       lng: selected?.lng ?? null,
@@ -468,11 +437,7 @@ export function PlaceEditor({
   const allowSkip = !moving && !fromForm && !pinned;
 
   return (
-    <Dialog
-      title={title}
-      onClose={cancel}
-      dirty={!action.busy && !picker && dirty}
-    >
+    <Dialog title={title} onClose={cancel} dirty={!action.busy && !picker && dirty}>
       <div ref={formRef} aria-busy={action.busy} inert={action.busy}>
         {mode === "link" && (
           <PlaceImport
@@ -501,12 +466,7 @@ export function PlaceEditor({
                   <Icon name="left" size={16} /> {tr("다른 장소 선택")}
                 </button>
                 {link && (
-                  <a
-                    href={link}
-                    className="link"
-                    target="_blank"
-                    rel="noreferrer"
-                  >
+                  <a href={link} className="link" target="_blank" rel="noreferrer">
                     {tr("원본 링크 ↗")}
                   </a>
                 )}
@@ -549,19 +509,14 @@ export function PlaceEditor({
                 }}
               />
             </Field>
-            {mode === "link" && !!data.address && (
-              <p className={css.address}>{data.address}</p>
-            )}
+            {mode === "link" && !!data.address && <p className={css.address}>{data.address}</p>}
             <div className={css.location} data-pinned={pinned}>
               <Icon name="date" />
               <div>
                 <strong>{pinned ? tr("핀 위치 선택 완료") : tr("위치 미지정")}</strong>
                 <p>{pinned ? tr("지도와 목록에 표시돼요") : tr("목록에만 저장돼요")}</p>
               </div>
-              <button
-                className="link"
-                onClick={() => chooseLocation(pinned ? atPin(data) : view)}
-              >
+              <button className="link" onClick={() => chooseLocation(pinned ? atPin(data) : view)}>
                 {pinned ? tr("위치 변경") : tr("핀 찍기")}
               </button>
               {pinned && (
@@ -650,14 +605,14 @@ export function PlaceEditor({
                     onChange={(e) =>
                       update({
                         visited_on:
-                          e.target.value === "가고 싶어요"
-                            ? null
-                            : data.visited_on || today,
+                          e.target.value === "가고 싶어요" ? null : data.visited_on || today,
                         revisit: e.target.value === "또 가고 싶어요",
                       })
                     }
                   >
-                    <option value="가고 싶어요" disabled={hasReviews}>{tr("가고 싶어요")}</option>
+                    <option value="가고 싶어요" disabled={hasReviews}>
+                      {tr("가고 싶어요")}
+                    </option>
                     <option value="다녀왔어요">{tr("다녀왔어요")}</option>
                     <option value="또 가고 싶어요">{tr("또 가고 싶어요")}</option>
                   </select>
@@ -673,9 +628,7 @@ export function PlaceEditor({
                   </Field>
                 )}
                 {hasReviews && (
-                  <p className={css.hint}>
-                    {tr("후기가 남아 있으면 방문 기록을 지울 수 없어요.")}
-                  </p>
+                  <p className={css.hint}>{tr("후기가 남아 있으면 방문 기록을 지울 수 없어요.")}</p>
                 )}
               </div>
             </details>
@@ -683,8 +636,7 @@ export function PlaceEditor({
               {warn && (
                 <div className={css.duplicate} role="alert">
                   <p>
-                    {tr("비슷한 장소가 있어요.")} <strong>{warn.name}</strong>{" "}
-                    {warn.address}
+                    {tr("비슷한 장소가 있어요.")} <strong>{warn.name}</strong> {warn.address}
                   </p>
                   {onDuplicate && (
                     <button
@@ -692,9 +644,7 @@ export function PlaceEditor({
                       onClick={() => {
                         if (
                           !dirty ||
-                          window.confirm(
-                            tr("작성 중인 내용을 버리고 기존 장소를 볼까요?"),
-                          )
+                          window.confirm(tr("작성 중인 내용을 버리고 기존 장소를 볼까요?"))
                         )
                           onDuplicate(warn);
                       }}
@@ -702,10 +652,7 @@ export function PlaceEditor({
                       {tr("기존 장소 보기")}
                     </button>
                   )}
-                  <button
-                    className="link"
-                    onClick={() => setWarning(undefined)}
-                  >
+                  <button className="link" onClick={() => setWarning(undefined)}>
                     {tr("다시 확인")}
                   </button>
                 </div>
@@ -716,9 +663,7 @@ export function PlaceEditor({
                 </p>
               )}
               {invalid && mode !== "link" && (
-                <p className="error">
-                  {tr("추가 정보에서 공유 링크를 확인해 주세요.")}
-                </p>
+                <p className="error">{tr("추가 정보에서 공유 링크를 확인해 주세요.")}</p>
               )}
               {!resolved && <Notice text={action.error} />}
               {comparison && (
@@ -727,28 +672,25 @@ export function PlaceEditor({
                     <>
                       <p>
                         {t(
-                          "둘 다 수정한 항목은 " + comparison.conflicts.join(" · ") + "예요. 어느 내용을 남길까요?",
-                          "Вы оба изменили эти поля — " + comparison.conflicts.map((field) => placeMessage(lang, field)).join(" · ") + ". Что оставить?",
+                          "둘 다 수정한 항목은 " +
+                            comparison.conflicts.join(" · ") +
+                            "예요. 어느 내용을 남길까요?",
+                          "Вы оба изменили эти поля — " +
+                            comparison.conflicts
+                              .map((field) => placeMessage(lang, field))
+                              .join(" · ") +
+                            ". Что оставить?",
                         )}
                       </p>
-                      <button
-                        className="secondary"
-                        onClick={() => reconcile(comparison.mine)}
-                      >
+                      <button className="secondary" onClick={() => reconcile(comparison.mine)}>
                         {tr("내 입력 유지")}
                       </button>
-                      <button
-                        className="secondary"
-                        onClick={() => reconcile(comparison.theirs)}
-                      >
+                      <button className="secondary" onClick={() => reconcile(comparison.theirs)}>
                         {tr("상대 변경 유지")}
                       </button>
                     </>
                   ) : (
-                    <button
-                      className="secondary wide"
-                      onClick={() => reconcile(comparison.mine)}
-                    >
+                    <button className="secondary wide" onClick={() => reconcile(comparison.mine)}>
                       {tr("내 입력과 최신 내용 합치기")}
                     </button>
                   )}
@@ -760,11 +702,7 @@ export function PlaceEditor({
                   {tr("최신 내용과 합쳤어요. 확인 후 수정 완료를 눌러 주세요.")}
                 </p>
               )}
-              <button
-                className="primary wide"
-                disabled={!canSave || !!comparison}
-                onClick={submit}
-              >
+              <button className="primary wide" disabled={!canSave || !!comparison} onClick={submit}>
                 {action.busy
                   ? tr("저장 중…")
                   : warn

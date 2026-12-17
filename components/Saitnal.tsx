@@ -6,12 +6,18 @@ import {
   useRef,
   useState,
 } from "react";
-import { check, configured, db, message, readSpace } from "../lib/db";
+import { check, configured, db, message, readSpace, ReadAccessError } from "../lib/db";
 import { useWelcome } from "./useWelcome";
 import type { Space } from "../lib/model";
 import { Gate, Locked, Settings } from "./Account";
 import { Icon, Brand, type IconName } from "./ui";
-import { RoomContext, type Tab, type Panel, type PlaceSession } from "./room";
+import {
+  RoomContext,
+  type Tab,
+  type Panel,
+  type BrowseState,
+  type PlaceSession,
+} from "./room";
 import type { QuizSession } from "../lib/quiz";
 import { Home, Calendar, Dates } from "./Views";
 import { PlanEditor, PlanDetail } from "./Plans";
@@ -45,10 +51,12 @@ export default function Saitnal() {
     [albumPlanId, setAlbumPlanId] = useState<string | null>(),
     [panel, open] = useState<Panel | null>(null),
     [error, setError] = useState(""),
+    [denied, setDenied] = useState(false),
     [toast, notify] = useState("");
   const welcome = useWelcome(uid, space, tab === "home" && !panel);
   const homeScroll = useRef<number | undefined>(undefined);
   const placeSession = useRef<PlaceSession | null>(null);
+  const browsing = useRef<BrowseState>({});
   const quizSession = useRef<QuizSession | null>(null);
   useLayoutEffect(() => {
     if (tab === "home" && homeScroll.current !== undefined) {
@@ -65,6 +73,7 @@ export default function Saitnal() {
   useEffect(() => {
     const tabChanged = () => {
       const next = currentTab();
+      if (next !== "calendar") setInitialDay(undefined);
       if (next !== "album") setAlbumPlanId(undefined);
       setTab(next);
       open(null);
@@ -79,8 +88,19 @@ export default function Saitnal() {
           const restoring = !sessionKnown;
           sessionKnown = true;
           if (user.current !== next) {
-            // Keep deep links when restoring a session, but greet a new login at home.
-            if (!restoring && next && event === "SIGNED_IN") {
+            // A PIN challenge after an offline reload can resume a public tab.
+            // Explicit sign-out always clears navigation and any pending intent.
+            if (event === "SIGNED_OUT") {
+              setStorageIntent(false);
+              setTab("home");
+              history.replaceState(history.state, "", "#home");
+            }
+            if (
+              !restoring &&
+              next &&
+              event === "SIGNED_IN" &&
+              !["#calendar", "#album"].includes(location.hash)
+            ) {
               setTab("home");
               if (location.hash)
                 history.replaceState(history.state, "", "#home");
@@ -90,6 +110,7 @@ export default function Saitnal() {
             homeScroll.current = undefined;
             placeSession.current = null;
             quizSession.current = null;
+            browsing.current = {};
             clearMediaCache();
             setInitialDay(undefined);
             setAlbumPlanId(undefined);
@@ -110,6 +131,7 @@ export default function Saitnal() {
       window.removeEventListener("hashchange", tabChanged);
     };
   }, []);
+  const failedRead = useRef(false);
   const refresh = useCallback(() => {
     if (!uid || user.current !== uid) return Promise.resolve();
     if (running.current) {
@@ -135,14 +157,20 @@ export default function Saitnal() {
           if (loaded.current?.couple.id !== data?.couple.id) {
             placeSession.current = null;
             quizSession.current = null;
+            browsing.current = {};
+            setInitialDay(undefined);
           }
+          failedRead.current = false;
           loaded.current = data;
           setSpace(data);
           setError("");
         } while (queued.current);
       } catch (e) {
-        if (seq === generation.current && user.current === uid)
+        if (seq === generation.current && user.current === uid) {
+          failedRead.current = true;
+          setDenied(e instanceof ReadAccessError);
           setError(message(e));
+        }
         // A mutation followed by a failed read has already committed. Retry
         // the read via the sync banner, never ask the user to resubmit it.
       }
@@ -208,6 +236,7 @@ export default function Saitnal() {
         );
         if (!active || uid !== user.current) return;
         if (
+          failedRead.current ||
           loaded.current === undefined ||
           (needAlbum.current && !loaded.current?.mediaLoaded) ||
           v?.id !== loaded.current?.couple.id ||
@@ -216,7 +245,10 @@ export default function Saitnal() {
           await refresh();
         else setError("");
       } catch (e) {
-        if (active) setError(message(e));
+        if (active) {
+          setDenied(e instanceof ReadAccessError);
+          setError(message(e));
+        }
       } finally {
         checking = false;
       }
@@ -254,6 +286,62 @@ export default function Saitnal() {
   );
   const { t, translate, label } = language;
   const update = useAppUpdate(language);
+  useLayoutEffect(() => {
+    notify("");
+  }, [tab, language.lang]);
+  const [storageIntent, setStorageIntent] = useState(false);
+  useEffect(() => {
+    if (location.hash === "#storage") {
+      setStorageIntent(true);
+      history.replaceState(history.state, "", "#home");
+    }
+    if (!("serviceWorker" in navigator)) return;
+    const receive = (e: MessageEvent) => {
+      if (e.origin === location.origin && e.data?.type === "open-storage")
+        setStorageIntent(true);
+    };
+    navigator.serviceWorker.addEventListener("message", receive);
+    return () =>
+      navigator.serviceWorker.removeEventListener("message", receive);
+  }, []);
+  useEffect(() => {
+    if (!("serviceWorker" in navigator) || language.busy) return;
+    let live = true;
+    const send = () =>
+      void navigator.serviceWorker.ready
+        .then((reg) => {
+          if (live) reg.active?.postMessage({ displayLanguage: language.lang });
+        })
+        .catch(() => {});
+    send();
+    navigator.serviceWorker.addEventListener("controllerchange", send);
+    return () => {
+      live = false;
+      navigator.serviceWorker.removeEventListener("controllerchange", send);
+    };
+  }, [language.lang, language.busy, uid]);
+  useEffect(() => {
+    if (!storageIntent || !uid || !space) return;
+    if (space.members.find((m) => m.user_id === uid)?.slot !== 1) {
+      setStorageIntent(false);
+      return;
+    }
+    if (panel) return;
+    const attempt = () => {
+      if (document.querySelector("dialog[open]")) return;
+      setStorageIntent(false);
+      open({ type: "settings", storage: true });
+    };
+    const observer = new MutationObserver(attempt);
+    observer.observe(document.body, {
+      attributes: true,
+      attributeFilter: ["open"],
+      childList: true,
+      subtree: true,
+    });
+    attempt();
+    return () => observer.disconnect();
+  }, [storageIntent, uid, space, panel]);
   if (uid === null)
     return (
       <LanguageContext.Provider value={language}>
@@ -292,9 +380,11 @@ export default function Saitnal() {
           uid,
           today: welcome.today,
           refresh,
+          syncError: error ? (denied ? "permission" : "unavailable") : "",
           open,
           go,
           notify,
+          browsing,
           placeSession,
           quizSession,
         }}
@@ -313,7 +403,9 @@ export default function Saitnal() {
               onClick={() => open({ type: "settings" })}
             >
               <Icon name="us" size={17} />
-              {space.members.map((m) => m.nickname).join(" · ")}
+              <span className="pair-names">
+                {space.members.map((m) => m.nickname).join(" · ")}
+              </span>
               <Icon name="settings" size={15} />
               <span className="sr-only">
                 {t("프로필 설정", "Настройки профиля")}
@@ -342,7 +434,7 @@ export default function Saitnal() {
             {tab === "home" ? (
               <Home welcome={welcome} />
             ) : tab === "calendar" ? (
-              <Calendar initialDay={initialDay} />
+              <Calendar key={initialDay ?? "resume"} initialDay={initialDay} />
             ) : tab === "date" ? (
               <Dates key={space.couple.id + uid} />
             ) : tab === "album" ? (
@@ -367,12 +459,17 @@ export default function Saitnal() {
             ))}
           </nav>
         </div>
-        {panel?.type === "settings" && <Settings />}
+        {panel?.type === "settings" && <Settings storage={panel.storage} />}
         {panel?.type === "edit" && (
           <PlanEditor key={panel.plan?.id ?? "new"} panel={panel} />
         )}
         {panel?.type === "detail" && (
-          <PlanDetail key={panel.id} id={panel.id} />
+          <PlanDetail
+            key={panel.id}
+            id={panel.id}
+            saved={panel.saved}
+            occurrence={panel.occurrence}
+          />
         )}
         {panel?.type === "upload" && (
           <Upload
@@ -388,7 +485,7 @@ export default function Saitnal() {
             returnPlanId={panel.returnPlanId}
           />
         )}
-        {toast && (
+        {toast && !panel && (
           <div role="status" className="toast">
             {translate(toast)}
           </div>

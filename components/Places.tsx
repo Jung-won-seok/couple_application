@@ -832,12 +832,12 @@ export function Places({ active }: { active: boolean }) {
                 </button>
               )}
               <button
-                className={css.homes}
+                className={css.homes} aria-label={tr("우리 집")}
                 aria-haspopup="dialog"
                 onClick={() => openHomes()}
               >
                 <Icon name="home" size={16} />
-                {tr("우리 집")}
+                {t("우리 집","Дома")}
               </button>
             </div>
             {full && (

@@ -19,6 +19,7 @@ export type Stop = {
   memo: string;
 };
 export type Plan = {
+  change_token: string;
   id: string;
   couple_id: string;
   kind: Kind;
@@ -34,6 +35,7 @@ export type Plan = {
   author_id: string;
 };
 export type Couple = {
+  shared_ux?:boolean;
   id: string;
   revision: number;
   media_revision: number;
@@ -82,6 +84,7 @@ export type RecentAlbum = {
   videos: number;
 };
 export type Moment = {
+  change_token: string;
   id: string;
   plan_id: string;
   author_id: string;
@@ -182,6 +185,8 @@ export type Space = {
   songs: Song[];
   goals: Goal[];
   entries: Entry[];
+  invites?:{id:string;author_id:string;question:string}[];
+  changes?:{id:string;author_id:string;goal_id:string;previous:number;replacement:number|null;changed_at:string}[];
   answers: Answer[];
 };
 export const questions = [

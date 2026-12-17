@@ -30,18 +30,24 @@ export async function signIn(person: keyof typeof loginIds, password: string) {
   if (!response.ok)
     throw new Error(
       response.status === 401
-        ? "선택한 캐릭터와 비밀번호를 확인해 주세요."
+        ? "선택한 캐릭터와 PIN을 확인해 주세요."
         : "로그인할 수 없어요. 잠시 후에 다시 시도해 주세요.",
     );
   const { access_token, refresh_token } = await response.json();
   const { error } = await db().auth.setSession({ access_token, refresh_token });
   if (error) throw new Error("로그인 시간이 만료됐어요. 다시 시도해 주세요.");
 }
+export class ReadAccessError extends Error {}
 export function check<T>(result: {
   data: T;
-  error: { message: string } | null;
+  error: { message: string; code?: string } | null;
+  status?: number;
 }) {
-  if (result.error) throw new Error(result.error.message);
+  if (result.error) {
+    const denied = result.status === 403 || result.status === 401 || result.error.code === "42501";
+    if (denied) throw new ReadAccessError("이 기록에 접근할 권한이 없어요.");
+    throw new Error(result.error.message);
+  }
   return result.data;
 }
 export async function signOut() {
@@ -185,7 +191,7 @@ export async function readSpace(
     songs,
     goals,
     entries,
-    answers,
+    answers,invites,changes,
     places,
     placeReviews,
     placeMedia,
@@ -201,6 +207,8 @@ export async function readSpace(
     rows<Space["goals"][number]>("goals"),
     rows<Space["entries"][number]>("goal_entries"),
     rows<Space["answers"][number]>("answers"),
+    couple.shared_ux?rows<NonNullable<Space["invites"]>[number]>("quiz_invites"):[],
+    couple.shared_ux?rows<NonNullable<Space["changes"]>[number]>("goal_changes"):[],
     // A local client connected to a pre-map schema can still open the diary.
     couple.places_revision == null
       ? []
@@ -245,7 +253,7 @@ export async function readSpace(
     songs,
     goals,
     entries,
-    answers,
+    answers,invites,changes,
     places,
     placeReviews,
   };

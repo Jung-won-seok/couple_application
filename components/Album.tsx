@@ -12,6 +12,7 @@ import { useRoom } from "./room";
 import { DeleteMedia } from "./DeleteMedia";
 import { MediaTile } from "./MediaTile";
 import { useLegacyPreviews } from "./useLegacyPreviews";
+import { useReadPause } from "./useSignedUrl";
 import { Icon, Empty } from "./ui";
 import styles from "./Album.module.css";
 
@@ -25,13 +26,17 @@ const russian: Record<Filter, string> = {
   즐겨찾기: "Избранное",
 };
 export function Album({ planId }: { planId?: string | null }) {
-  const { space, uid, open, go } = useRoom();
-  const { t, date } = useLocale();
+  const { space, uid, open, go, browsing } = useRoom();
+  const { t, date, translate } = useLocale();
+  const paused = useReadPause();
   const scoped = planId !== undefined;
   const plan = space.plans.find((p) => p.id === planId);
-  const [filter, setFilter] = useState<Filter>("전체");
-  const [order, setOrder] = useState<Order>("최신순");
-  const [limit, setLimit] = useState(pageSize);
+  const [restore] = useState(() =>
+    scoped ? undefined : browsing.current.album,
+  );
+  const [filter, setFilter] = useState<Filter>(restore?.filter ?? "전체");
+  const [order, setOrder] = useState<Order>(restore?.order ?? "최신순");
+  const [limit, setLimit] = useState(restore?.limit ?? pageSize);
   const [selection, setSelection] = useState<Set<string> | null>(null);
   const [confirm, setConfirm] = useState(false);
   const { groups, records, scope } = useMemo(
@@ -47,10 +52,69 @@ export function Album({ planId }: { planId?: string | null }) {
   const chosen = selection ? accessible.filter((m) => selection.has(m.id)) : [];
   const all = !!accessible.length && chosen.length === accessible.length;
   const visible = new Set(shown.map((m) => m.id));
+  const loadedItems = accessible.filter((m) => visible.has(m.id));
+  const selectedPage =
+    loadedItems.length > 0 && loadedItems.every((m) => selection?.has(m.id));
   const heading = selection
     ? t(chosen.length + "개 선택", "Выбрано " + chosen.length)
     : t("커플 앨범", "Наш альбом");
   const root = useRef<HTMLDivElement>(null);
+  const restored = useRef(!restore);
+  useLayoutEffect(() => {
+    if (scoped || !space.mediaLoaded) return;
+    if (!restored.current && restore) {
+      const index = records.findIndex((r) => r.id === restore.id);
+      if (index >= limit) {
+        setLimit(Math.ceil((index + 1) / pageSize) * pageSize);
+        return;
+      }
+      const el = root.current?.querySelector<HTMLElement>(
+        '[data-media="' + restore.id + '"]',
+      );
+      window.scrollTo({
+        top: el
+          ? window.scrollY + el.getBoundingClientRect().top - (restore.top ?? 0)
+          : restore.y,
+        behavior: "instant",
+      });
+      restored.current = true;
+    }
+    let tick = 0;
+    const capture = () => {
+      tick = 0;
+      const tiles = root.current?.querySelectorAll<HTMLElement>("[data-media]");
+      if (!tiles) return;
+      const anchor = Array.from(tiles).find(
+        (t) => t.getBoundingClientRect().top >= 60,
+      );
+      browsing.current.album = {
+        filter,
+        order,
+        limit,
+        id: anchor?.dataset.media,
+        top: anchor?.getBoundingClientRect().top,
+        y: window.scrollY,
+      };
+    };
+    const scroll = () => {
+      if (!tick) tick = requestAnimationFrame(capture);
+    };
+    capture();
+    window.addEventListener("scroll", scroll, { passive: true });
+    return () => {
+      cancelAnimationFrame(tick);
+      window.removeEventListener("scroll", scroll);
+    };
+  }, [
+    browsing,
+    filter,
+    order,
+    limit,
+    scoped,
+    space.mediaLoaded,
+    restore,
+    records,
+  ]);
   const upload = () =>
     open({
       type: "upload",
@@ -205,16 +269,39 @@ export function Album({ planId }: { planId?: string | null }) {
           <div className={styles.select}>
             <button
               className="link"
-              disabled={!accessible.length}
+              disabled={!loadedItems.length && !chosen.length}
               onClick={() =>
-                setSelection(new Set(all ? [] : accessible.map((m) => m.id)))
+                setSelection(
+                  new Set(
+                    selectedPage || all ? [] : loadedItems.map((m) => m.id),
+                  ),
+                )
               }
             >
-              <Icon name="check" size={15} />{" "}
-              {all
+              {selectedPage || all
                 ? t("선택 해제", "Снять выбор")
-                : t("전체 선택", "Выбрать всё")}
+                : t(
+                    "불러온 내 파일 " + loadedItems.length + "개 선택",
+                    "Выбрать мои загруженные файлы (" +
+                      loadedItems.length +
+                      ")",
+                  )}
             </button>
+            {selectedPage && !all && (
+              <button
+                className="secondary"
+                onClick={() =>
+                  setSelection(new Set(accessible.map((m) => m.id)))
+                }
+              >
+                {t(
+                  "이 조건의 내 파일 전체 선택 (" + accessible.length + "개)",
+                  "Выбрать все мои файлы по фильтру (" +
+                    accessible.length +
+                    ")",
+                )}
+              </button>
+            )}
             <span>
               {t(
                 "직접 올린 항목만 삭제할 수 있어요",
@@ -274,6 +361,25 @@ export function Album({ planId }: { planId?: string | null }) {
           </label>
         </div>
       )}
+      {paused && (
+        <p className={styles.status} role="status">
+          {translate(paused)}
+        </p>
+      )}
+      {!selection &&
+        !legacy.busy &&
+        !legacy.failed &&
+        legacy.remaining > 0 &&
+        !paused && (
+          <div className={styles.status}>
+            <button className="link" onClick={legacy.generate}>
+              {t("내 파일 미리보기 만들기", "Создать миниатюры")}
+            </button>
+            <small>
+              {t("원본을 최대 4개 읽어요.", "Будет прочитано до 4 оригиналов.")}
+            </small>
+          </div>
+        )}
       {legacy.busy && (
         <small className={styles.status} role="status">
           {t(
@@ -398,6 +504,7 @@ export function Album({ planId }: { planId?: string | null }) {
       {confirm && (
         <DeleteMedia
           items={chosen}
+          outside={chosen.filter((m) => !visible.has(m.id)).length}
           onCancel={() => setConfirm(false)}
           onDone={reset}
         />

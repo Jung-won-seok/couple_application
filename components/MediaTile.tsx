@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { durationText, previewPath } from "../lib/album";
+import { durationText } from "../lib/album";
 import type { Media } from "../lib/model";
 import { Icon } from "./ui";
 import { useLocale } from "./Language";
@@ -30,8 +30,13 @@ export function MediaTile({
   const [broken, setBroken] = useState("");
   const [loaded, setLoaded] = useState(false);
   const video = item.mime.startsWith("video/");
-  const path = previewPath(item);
-  const { url, failed, retry } = useSignedUrl(visible ? path : null);
+  const path = item.thumbnail_path;
+  const { url, failed, retry } = useSignedUrl(
+    visible ? path : null,
+    false,
+    "original",
+    root,
+  );
   const timer = useRef<number | undefined>(undefined);
   const pressed = useRef(false);
   const start = useRef({ x: 0, y: 0 });
@@ -46,7 +51,7 @@ export function MediaTile({
     }
     const io = new IntersectionObserver(
       ([entry]) => setVisible(entry.isIntersecting),
-      { rootMargin: "320px" },
+      { rootMargin: "0px" },
     );
     io.observe(el);
     return () => {
@@ -136,7 +141,11 @@ export function MediaTile({
       {fallback && (
         <span className={styles.placeholder}>
           <Icon name={video ? "play" : "album"} size={24} />
-          {video ? t("동영상 보기", "Видео") : t("원본 보기", "Оригинал")}
+          {failed
+            ? t("지금은 볼 수 없어요", "Просмотр временно недоступен")
+            : video
+              ? t("동영상 보기", "Видео")
+              : t("원본 보기", "Оригинал")}
         </span>
       )}
       {(video || item.fourcut) && <span className={styles.fade} />}

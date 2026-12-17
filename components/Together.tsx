@@ -1,17 +1,22 @@
 "use client";
 import { useState, type FormEvent, type ReactNode } from "react";
+import { goalProgress } from "../lib/ux";
 import { check, db } from "../lib/db";
-import { webUrl, type Goal } from "../lib/model";
+import { webUrl, type Entry, type Song, type Wish, type Goal } from "../lib/model";
 import { useRoom } from "./room";
 import { Dialog, Empty, Field, Icon, Notice, type IconName, useAction } from "./ui";
 import { PageHead } from "./Views";
 import { useLocale } from "./Language";
 import { AboutCards } from "./AboutCards";
+import { quiz } from "../lib/quiz";
 import { Games } from "./Games";
+import { StorageNotice } from "./StorageSettings";
 import cards from "./AboutCards.module.css";
 import styles from "./Everyday.module.css";
 export function Together({ children }: { children?: ReactNode }) {
-  const { t } = useLocale();
+  const { t, lang } = useLocale();
+  const [initial, setInitial] = useState<string>();
+  const inviteAction = useAction();
   const features: { title: string; icon: IconName; desc: string; panel: ReactNode }[] = [
     {
       title: t("위시리스트", "Желания"),
@@ -23,7 +28,7 @@ export function Together({ children }: { children?: ReactNode }) {
       title: t("커플 게임", "Игры для двоих"),
       icon: "cards",
       desc: t("서로의 선택과 마음 알아보기", "Угадывай и сравнивай ответы"),
-      panel: <Games />,
+      panel: <Games initial={initial} />,
     },
     {
       title: t("함께 듣는 음악", "Наша музыка"),
@@ -44,12 +49,18 @@ export function Together({ children }: { children?: ReactNode }) {
       panel: <AboutCards />,
     },
   ];
-  const { space, open } = useRoom(),
+  const { space, open, uid, refresh } = useRoom(),
     [active, setActive] = useState<number | null>(null);
   if (active !== null)
     return (
       <div data-editing="">
-        <button className="back" onClick={() => setActive(null)}>
+        <button
+          className="back"
+          onClick={() => {
+            setInitial(undefined);
+            setActive(null);
+          }}
+        >
           <Icon name="left" size={15} /> {t("우리 메뉴로", "Назад в «Мы»")}
         </button>
         <PageHead title={features[active].title} />
@@ -71,6 +82,43 @@ export function Together({ children }: { children?: ReactNode }) {
         </span>
         <Icon name="settings" />
       </button>
+      {space.members.some((member) => member.user_id === uid && member.slot === 1) && (
+        <StorageNotice key={uid} uid={uid} />
+      )}
+      {space.invites
+        ?.filter(
+          (i) =>
+            i.author_id !== uid &&
+            !space.answers.some((a) => a.question === i.question) &&
+            quiz.some((q) => q.id === i.question),
+        )
+        .map((i) => (
+          <section className="stack" key={i.id}>
+            <button
+              className="secondary"
+              onClick={() => {
+                setInitial(i.question);
+                setActive(1);
+              }}
+            >
+              {t("이 질문 함께 풀기", "Ответить вместе")} ·{" "}
+              {quiz.find((q) => q.id === i.question)?.question[lang]}
+            </button>
+            <button
+              className="link"
+              disabled={inviteAction.busy}
+              onClick={() =>
+                void inviteAction.run(async () => {
+                  check(await db().from("quiz_invites").delete().eq("id", i.id));
+                  await refresh();
+                })
+              }
+            >
+              {t("초대 숨기기", "Скрыть приглашение")}
+            </button>
+          </section>
+        ))}
+      <Notice text={inviteAction.error} />
       <div className={"feature-grid " + cards.features}>
         {features.map((f, i) => (
           <button key={f.icon} onClick={() => setActive(i)}>
@@ -87,6 +135,77 @@ export function Together({ children }: { children?: ReactNode }) {
     </>
   );
 }
+function AuthorActions({
+  table,
+  id,
+  edit,
+  privateItem = false,
+}: {
+  table: "wishes" | "songs" | "goal_entries";
+  id: string;
+  edit: () => void;
+  privateItem?: boolean;
+}) {
+  const { uid, refresh } = useRoom(),
+    { t } = useLocale(),
+    [ask, setAsk] = useState(false),
+    action = useAction();
+  const label = table === "goal_entries" ? t("기록 취소", "Отменить запись") : t("삭제", "Удалить");
+  return (
+    <div className="author-actions">
+      <button className="link" onClick={edit}>
+        {t("수정", "Изменить")}
+      </button>
+      <button className="link danger" onClick={() => setAsk(true)}>
+        {label}
+      </button>
+      {ask && (
+        <Dialog title={label} onClose={() => !action.busy && setAsk(false)}>
+          <div className="stack">
+            <p>
+              {privateItem
+                ? t("나만 보는 메모를 삭제할까요?", "Удалить личную заметку?")
+                : table === "goal_entries"
+                  ? t(
+                      "공동 합계에서 이 기록을 빼요. 변경 이력은 남아요.",
+                      "Итог уменьшится на эту сумму. История изменений сохранится.",
+                    )
+                  : t(
+                      "두 사람의 목록에서 이 항목을 삭제할까요?",
+                      "Удалить из вашего общего списка?",
+                    )}
+            </p>
+            <Notice text={action.error} />
+            <button className="secondary" onClick={() => setAsk(false)} disabled={action.busy}>
+              {t("돌아가기", "Назад")}
+            </button>
+            <button
+              className="danger"
+              disabled={action.busy}
+              onClick={() =>
+                void action.run(async () => {
+                  check(
+                    await db()
+                      .from(table)
+                      .delete()
+                      .eq("id", id)
+                      .eq("author_id", uid)
+                      .select("id")
+                      .single(),
+                  );
+                  setAsk(false);
+                  await refresh();
+                })
+              }
+            >
+              {label}
+            </button>
+          </div>
+        </Dialog>
+      )}
+    </div>
+  );
+}
 function Wishes() {
   const { t } = useLocale();
   const wishLabels: Record<string, string> = {
@@ -95,6 +214,7 @@ function Wishes() {
     "깜짝 선물": t("깜짝 선물", "Сюрприз"),
   };
   const { space, uid, refresh, notify } = useRoom(),
+    [current, edit] = useState<Wish>(),
     [privateList, setPrivateList] = useState(false),
     [form, setForm] = useState(false);
   const a = useAction();
@@ -108,15 +228,16 @@ function Wishes() {
       const title = String(f.get("title")).trim();
       if (!title)
         throw new Error(t("저장할 내용을 입력해 주세요.", "Напиши, что хочешь сохранить."));
+      const values = { title, kind: privateList ? "깜짝 선물" : f.get("kind") };
+      const table = db().from("wishes");
       check(
-        await db()
-          .from("wishes")
-          .insert({
-            couple_id: space.couple.id,
-            private: privateList,
-            kind: privateList ? "깜짝 선물" : f.get("kind"),
-            title,
-          }),
+        await (
+          current
+            ? table.update(values).eq("author_id", uid).eq("id", current.id)
+            : table.insert({ ...values, couple_id: space.couple.id, private: privateList })
+        )
+          .select("id")
+          .single(),
       );
       await refresh();
       setForm(false);
@@ -140,7 +261,13 @@ function Wishes() {
           {t("비공개 메모", "Личные заметки")}
         </button>
       </div>
-      <button className="secondary" onClick={() => setForm(true)}>
+      <button
+        className="secondary"
+        onClick={() => {
+          edit(undefined);
+          setForm(true);
+        }}
+      >
         <Icon name="plus" />
         {heading}
       </button>
@@ -157,6 +284,17 @@ function Wishes() {
                 : space.members.find((m) => m.user_id === w.author_id)?.nickname}
             </small>
             <strong>{w.title}</strong>
+            {w.author_id === uid && (
+              <AuthorActions
+                privateItem={w.private}
+                table="wishes"
+                id={w.id}
+                edit={() => {
+                  edit(w);
+                  setForm(true);
+                }}
+              />
+            )}
           </div>
         </article>
       ))}
@@ -173,7 +311,7 @@ function Wishes() {
       {form && (
         <Dialog
           confirmDiscard
-          title={heading}
+          title={current ? t("위시 수정", "Изменить запись") : heading}
           onClose={() => {
             if (!a.busy) setForm(false);
           }}
@@ -187,14 +325,14 @@ function Wishes() {
             </p>
             {!privateList && (
               <Field label={t("종류", "Категория")}>
-                <select name="kind">
+                <select name="kind" defaultValue={current?.kind}>
                   <option value="좋아하는 것">{wishLabels["좋아하는 것"]}</option>
                   <option value="받고 싶은 선물">{wishLabels["받고 싶은 선물"]}</option>
                 </select>
               </Field>
             )}
             <Field label={privateList ? t("나만 볼 내용", "Личная заметка") : t("위시", "Желание")}>
-              <input name="title" required maxLength={160} />
+              <input defaultValue={current?.title} name="title" required maxLength={160} />
             </Field>
             <Notice text={a.error} />
             <button className="primary" disabled={a.busy}>
@@ -212,7 +350,8 @@ function Wishes() {
 }
 function Music() {
   const { t } = useLocale();
-  const { space, refresh, notify } = useRoom(),
+  const { space, uid, refresh, notify } = useRoom(),
+    [current, edit] = useState<Song>(),
     [form, setForm] = useState(false),
     a = useAction();
   function save(e: FormEvent<HTMLFormElement>) {
@@ -231,16 +370,16 @@ function Music() {
             "Вставь ссылку на музыку с http или https.",
           ),
         );
+      const values = { title, artist, url, reason: String(f.get("reason")).trim() };
+      const table = db().from("songs");
       check(
-        await db()
-          .from("songs")
-          .insert({
-            couple_id: space.couple.id,
-            title,
-            artist,
-            url,
-            reason: String(f.get("reason")).trim(),
-          }),
+        await (
+          current
+            ? table.update(values).eq("author_id", uid).eq("id", current.id)
+            : table.insert({ ...values, couple_id: space.couple.id })
+        )
+          .select("id")
+          .single(),
       );
       await refresh();
       setForm(false);
@@ -249,7 +388,13 @@ function Music() {
   }
   return (
     <div className="stack">
-      <button className="secondary" onClick={() => setForm(true)}>
+      <button
+        className="secondary"
+        onClick={() => {
+          edit(undefined);
+          setForm(true);
+        }}
+      >
         <Icon name="plus" /> {t("추천곡 추가", "Добавить песню")}
       </button>
       {!space.songs.length && (
@@ -269,9 +414,19 @@ function Music() {
             <strong>{s.title}</strong>
             {s.reason && <p>{s.reason}</p>}
             {webUrl(s.url) && (
-              <a href={webUrl(s.url)!} target="_blank" rel="noreferrer">
-                {t("음악 서비스에서 듣기", "Слушать в приложении")} ↗
+              <a className="music-link" href={webUrl(s.url)!} target="_blank" rel="noreferrer">
+                {t("음악 링크 열기", "Открыть ссылку на песню")} ↗
               </a>
+            )}
+            {s.author_id === uid && (
+              <AuthorActions
+                table="songs"
+                id={s.id}
+                edit={() => {
+                  edit(s);
+                  setForm(true);
+                }}
+              />
             )}
           </div>
         </article>
@@ -279,12 +434,13 @@ function Music() {
       {form && (
         <Dialog
           confirmDiscard
-          title={t("추천곡 추가", "Добавить песню")}
+          title={current ? t("추천곡 수정", "Изменить песню") : t("추천곡 추가", "Добавить песню")}
           onClose={() => {
             if (!a.busy) setForm(false);
           }}
         >
           <form className="stack" onSubmit={save}>
+            <small>{t("두 사람의 플레이리스트에 표시돼요.", "Песню увидите вы оба.")}</small>
             {[
               [t("곡 제목", "Название песни"), "title"],
               [t("아티스트", "Исполнитель"), "artist"],
@@ -294,6 +450,7 @@ function Music() {
               <Field key={n} label={l}>
                 <input
                   name={n}
+                  defaultValue={current?.[n as keyof Song]}
                   required={n !== "reason"}
                   type={n === "url" ? "url" : "text"}
                   placeholder={
@@ -310,7 +467,9 @@ function Music() {
             <button className="primary" disabled={a.busy}>
               {a.busy
                 ? t("저장 중…", "Сохраняем…")
-                : t("플레이리스트에 담기", "Добавить в плейлист")}
+                : current
+                  ? t("수정 저장", "Сохранить")
+                  : t("플레이리스트에 담기", "Добавить в плейлист")}
             </button>
           </form>
         </Dialog>
@@ -320,9 +479,26 @@ function Music() {
 }
 function Goals() {
   const { locale, t } = useLocale();
-  const { space, refresh, notify } = useRoom(),
+  const { space, uid, refresh, notify } = useRoom(),
+    [entry, setEntry] = useState<Entry>(),
+    [value, setValue] = useState(""),
+    [job, setJob] = useState(""),
     a = useAction(),
     [editing, setEditing] = useState<Goal | "new" | null>(null);
+  function start(goal: Goal, e?: Entry) {
+    setEditing(goal);
+    setEntry(e);
+    setValue(e ? String(e.amount) : "");
+    setJob(crypto.randomUUID());
+  }
+  const preview =
+    editing && editing !== "new"
+      ? (space.entries
+          .filter((e) => e.goal_id === editing.id && e.id !== entry?.id)
+          .reduce((n, e) => n + Math.round(e.amount * 100), 0) +
+          Math.round(Number(value) * 100)) /
+        100
+      : 0;
   function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
@@ -344,16 +520,35 @@ function Goals() {
               unit,
             }),
         );
-      } else if (editing)
-        check(
-          await db()
-            .from("goal_entries")
-            .insert({
+      } else if (editing) {
+        const table = db().from("goal_entries"),
+          amount = Number(value);
+        const result = entry
+          ? await table
+              .update({ amount })
+              .eq("id", entry.id)
+              .eq("author_id", uid)
+              .eq("amount", entry.amount)
+              .select("id")
+              .single()
+          : await table.insert({
+              id: job,
               couple_id: space.couple.id,
               goal_id: editing.id,
-              amount: Number(f.get("amount")),
-            }),
-        );
+              amount,
+            });
+        if (!entry && result.error?.code === "23505")
+          check(
+            await db()
+              .from("goal_entries")
+              .select("id")
+              .eq("id", job)
+              .eq("author_id", uid)
+              .eq("amount", amount)
+              .single(),
+          );
+        else check(result);
+      }
       await refresh();
       setEditing(null);
       notify(
@@ -373,13 +568,19 @@ function Goals() {
       )}
       {space.goals.map((g) => {
         const entries = space.entries.filter((e) => e.goal_id === g.id);
-        const sum = entries.reduce((s, e) => s + Math.round(Number(e.amount) * 100), 0) / 100;
-        const percent = Math.round((sum / Number(g.target)) * 100);
+        const { sum, reached, difference, percent } = goalProgress(entries, g.target);
         return (
           <article className="goal-card" key={g.id}>
             <div className="section-head">
-              <h2>{g.title}</h2>
-              <span className="mini-pill">{percent}%</span>
+              {g.title.length > 26 ? (
+                <details className="goal-title">
+                  <summary>{g.title}</summary>
+                  <p>{g.title}</p>
+                </details>
+              ) : (
+                <h2>{g.title}</h2>
+              )}
+              <span className="mini-pill">{percent.toLocaleString(locale)}%</span>
             </div>
             <progress
               aria-label={t(g.title + " 달성률", "Прогресс — " + g.title)}
@@ -387,7 +588,12 @@ function Goals() {
               value={Math.min(sum, Number(g.target))}
             />
             <p>
-              {sum.toLocaleString(locale)} / {Number(g.target).toLocaleString(locale)} {g.unit}
+              {sum.toLocaleString(locale)} / {Number(g.target).toLocaleString(locale)} {g.unit} ·{" "}
+              {reached
+                ? difference
+                  ? t("초과 ", "Сверх цели ") + difference.toLocaleString(locale)
+                  : t("달성", "Цель достигнута")
+                : t("남음 ", "Осталось ") + difference.toLocaleString(locale)}
             </p>
             <small>
               {space.members
@@ -405,7 +611,36 @@ function Goals() {
                 )
                 .join(" · ")}
             </small>
-            <button className="secondary" onClick={() => setEditing(g)}>
+            <details>
+              <summary>
+                {t("기록과 변경 이력", "Записи и изменения")} · {entries.length}
+              </summary>
+              {entries.map((e) => (
+                <div className="entry-row" key={e.id}>
+                  <span>
+                    {space.members.find((m) => m.user_id === e.author_id)?.nickname} ·{" "}
+                    {Number(e.amount).toLocaleString(locale)} {g.unit}
+                  </span>
+                  {e.author_id === uid && (
+                    <AuthorActions table="goal_entries" id={e.id} edit={() => start(g, e)} />
+                  )}
+                </div>
+              ))}
+              {space.changes
+                ?.filter((c) => c.goal_id === g.id)
+                .sort((a, b) => b.changed_at.localeCompare(a.changed_at))
+                .map((c) => (
+                  <p key={c.id}>
+                    {new Date(c.changed_at).toLocaleString(locale, { timeZone: "Asia/Seoul" })} ·{" "}
+                    {space.members.find((m) => m.user_id === c.author_id)?.nickname} ·{" "}
+                    {Number(c.previous).toLocaleString(locale)} →{" "}
+                    {c.replacement == null
+                      ? t("취소", "Отменено")
+                      : Number(c.replacement).toLocaleString(locale)}
+                  </p>
+                ))}
+            </details>
+            <button className="secondary" onClick={() => start(g)}>
               {t("진행 기록 추가", "Записать прогресс")}
             </button>
           </article>
@@ -454,16 +689,32 @@ function Goals() {
                 </Field>
               </>
             ) : (
-              <Field label={t("추가할 수치 (", "Сколько добавить (") + editing.unit + ")"}>
-                <input
-                  type="number"
-                  inputMode="decimal"
-                  min=".01"
-                  step=".01"
-                  name="amount"
-                  required
-                />
-              </Field>
+              <>
+                <p role="status">
+                  {t("저장 후 예상 합계", "После сохранения")} · {preview.toLocaleString(locale)}{" "}
+                  {editing.unit}
+                </p>
+                <Field
+                  label={
+                    (entry
+                      ? t("수정할 수치 (", "Новое значение (")
+                      : t("추가할 수치 (", "Сколько добавить (")) +
+                    editing.unit +
+                    ")"
+                  }
+                >
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min=".01"
+                    step=".01"
+                    name="amount"
+                    value={value}
+                    onChange={(e) => setValue(e.target.value)}
+                    required
+                  />
+                </Field>
+              </>
             )}
             <Notice text={a.error} />
             <button className="primary" disabled={a.busy}>
@@ -471,7 +722,9 @@ function Goals() {
                 ? t("저장 중…", "Сохраняем…")
                 : editing === "new"
                   ? t("목표 만들기", "Создать цель")
-                  : t("진행 기록 추가", "Записать прогресс")}
+                  : entry
+                    ? t("수정 저장", "Сохранить")
+                    : t("진행 기록 추가", "Записать прогресс")}
             </button>
           </form>
         </Dialog>

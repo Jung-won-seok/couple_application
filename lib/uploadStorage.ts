@@ -1,7 +1,8 @@
 import { db } from "./db";
 import { retryCleanupLater } from "./mediaActions";
-import { mediaCommand } from "./r2Client";
-import { isR2, mediaError, transferBlob } from "./r2Transfer";
+import { driveCommand, mediaCommand } from "./r2Client";
+import { isDrive, isR2, mediaError, transferBlob } from "./r2Transfer";
+import { driveJob, finishDrive, resumeDrive } from "./driveTransfer";
 import type { Transport, UploadItem } from "./upload";
 
 const network = "연결이 불안정해요. 네트워크를 확인하고 다시 시도해 주세요.";
@@ -15,10 +16,31 @@ export function albumTransport(uid: string, placeId?: string): Transport {
   // when a thumbnail or database write fails and the user retries.
   const uploaded = new Set<string>();
   const originals = new Map<string, string>();
-  const receipts = new Map<string, { id: string; path: string }>();
+  const receipts = new Map<
+    string,
+    { id: string; path: string; thumbnail_path?: string | null }
+  >();
   return {
     async put(path, body, mime, signal, progress) {
       signal.throwIfAborted();
+      if (isDrive(path)) {
+        const previous = receipts.get(path);
+        if (previous) return previous;
+        const local = path.split("/")[3].split(".")[0];
+        const id = await resumeDrive(uid, local, mime, body, signal);
+        const result = await transferBlob({
+          id,
+          data: body,
+          mime,
+          signal,
+          progress,
+          provider: "drive",
+          command: driveCommand(uid),
+          thumbnail: false,
+        });
+        receipts.set(path, result);
+        return result;
+      }
       if (isR2(path)) {
         const existing = receipts.get(path);
         if (existing) return existing;
@@ -75,8 +97,8 @@ export function albumTransport(uid: string, placeId?: string): Transport {
           xhr.upload.onprogress = ({ loaded, total, lengthComputable }) => {
             if (!lengthComputable || !total) return;
             const current = Math.floor((100 * loaded) / total);
-            if (current !== last) progress(current);
-            last = current;
+            if (current > last) progress(current,Math.min(body.size,Math.floor(body.size*loaded/total)));
+              last = Math.max(current,last);
           };
         }
         xhr.onload = () => {
@@ -177,15 +199,34 @@ function remember(uid: string, item: Pending, after: number | null) {
 }
 
 export function startTransfer(uid: string, item: Pending) {
+  // Hybrid staging may contain the only original. Never apply the generic
+  // 24-hour abandon policy to it. Reselection is coordinated by resumeDrive.
+  if (isDrive(item.path)) return;
   // A crashed/closed tab may not run its unmount callback.
   remember(uid, item, Date.now() + 24 * 3600 * 1000);
 }
 
 export function finishTransfer(uid: string, item: Pending) {
+  if (isDrive(item.path)) return finishDrive(uid, item.id);
   remember(uid, item, null);
 }
 
 export async function abandonTransfer(uid: string, item: Pending) {
+  if (isDrive(item.path)) {
+    const id = driveJob(uid, item.id);
+    if (!id) return;
+    try {
+      const result = await driveCommand(uid)<{ ok: boolean }>({
+        action: "abandon",
+        id,
+        mime: item.mime,
+      });
+      if (result.ok) finishDrive(uid, item.id);
+    } catch {
+      // Leave the job available for reselection until verified server-side.
+    }
+    return;
+  }
   remember(uid, item, 0);
   try {
     if (isR2(item.path)) {

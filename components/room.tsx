@@ -15,7 +15,7 @@ export type Panel =
       presetPlaces?: Place[];
       presetTime?: string;
     }
-  | { type: "detail"; id: string }
+  | { type: "detail"; id: string; occurrence?: string; saved?: boolean }
   | {
       type: "upload";
       plan?: Plan;
@@ -23,19 +23,32 @@ export type Panel =
       onSaved?: (planId: string | null) => void;
     }
   | { type: "media"; media: Media; ids?: string[]; returnPlanId?: string }
-  | { type: "settings" };
+  | { type: "settings"; storage?: boolean };
 // Only in this signed-in session. Home jumps reference the row revision,
 // so removing a house also retires the saved camera target.
 export type PlaceSession = {
   showHomes: boolean;
   camera: Viewport | { homeRevision: string; zoom: number };
 };
+export type BrowseState = {
+  calendar?: { month: string; selected: string; filter: Kind | null };
+  album?: {
+    filter: import("../lib/album").Filter;
+    order: import("../lib/album").Order;
+    limit: number;
+    id?: string;
+    top?: number;
+    y: number;
+  };
+};
 export type Room = {
+  browsing: RefObject<BrowseState>;
   placeSession?: RefObject<PlaceSession | null>;
   quizSession?: RefObject<QuizSession | null>;
   space: Space;
   uid: string;
   today: string;
+  syncError: "" | "permission" | "unavailable";
   refresh: () => Promise<void>;
   open: (p: Panel | null) => void;
   go: (t: Tab, options?: { day?: string; albumPlanId?: string | null }) => void;

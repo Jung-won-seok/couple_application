@@ -20,6 +20,7 @@ export function coverUpload(
     finishTransfer: (uid: string, item: UploadItem) => void;
     abandonTransfer: (uid: string, item: UploadItem) => Promise<void>;
   },
+  provider: "drive" | "r2" = "r2",
 ) {
   const { accepted, excluded } = selectUploads(
     [file],
@@ -27,7 +28,7 @@ export function coverUpload(
     coupleId,
     uid,
     "album",
-    "r2",
+    provider,
   );
   const item = accepted[0];
   if (!item) throw new Error(excluded[0].reason);
@@ -81,10 +82,10 @@ export function coverUpload(
         active = undefined;
       }));
     },
-    async dispose() {
+    async dispose(cancel = true) {
       controller.abort();
       await active?.catch(() => {});
-      if (staged && !committed) {
+      if (staged && !committed && (provider !== "drive" || cancel)) {
         staged = false;
         await lifecycle.abandonTransfer(uid, item);
       }

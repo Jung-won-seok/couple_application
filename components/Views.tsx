@@ -1,13 +1,7 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useLayoutEffect, useState } from "react";
 import { agenda, type Occurrence } from "../lib/agenda";
-import {
-  countdown,
-  distance,
-  monthDays,
-  monthStart,
-  plusDays,
-} from "../lib/calendar";
+import { distance, monthDays, monthStart, plusDays } from "../lib/calendar";
 import {
   categories,
   kindName,
@@ -158,6 +152,18 @@ export function Home({ welcome }: { welcome: ReturnType<typeof useWelcome> }) {
   const { lang, t, locale, date: pretty, label } = useLocale();
   const { space, today, open, go } = useRoom();
   const days = distance(space.couple.start_day, today) + 1;
+  function remaining(date: string) {
+    const n = distance(today, date);
+    return n === 0
+      ? t("오늘", "Сегодня")
+      : t(
+          n.toLocaleString(locale) + "일 남음",
+          "Через " +
+            n.toLocaleString(locale) +
+            " " +
+            ruCount(n, "день", "дня", "дней"),
+        );
+  }
   const upcoming = space.plans
     .filter((p) => p.kind === "date" && p.start_day && p.end_day! >= today)
     .sort((a, b) => a.start_day!.localeCompare(b.start_day!))[0];
@@ -211,7 +217,12 @@ export function Home({ welcome }: { welcome: ReturnType<typeof useWelcome> }) {
             </strong>
             <small>
               {t("", "С ")}
-              {pretty(space.couple.start_day, true)}
+              {new Intl.DateTimeFormat(locale, {
+                year: "numeric",
+                month: "long",
+                day: "numeric",
+                timeZone: "UTC",
+              }).format(new Date(space.couple.start_day + "T00:00:00Z"))}
               {t("부터", "")}
             </small>
           </div>
@@ -228,7 +239,7 @@ export function Home({ welcome }: { welcome: ReturnType<typeof useWelcome> }) {
               <span className="mini-pill">
                 {upcoming.start_day! < today
                   ? t("진행 중", "Уже идёт")
-                  : countdown(upcoming.start_day!, today)}
+                  : remaining(upcoming.start_day!)}
               </span>
               <strong>{upcoming.title}</strong>
               <small>{pretty(upcoming.start_day!)}</small>
@@ -254,14 +265,16 @@ export function Home({ welcome }: { welcome: ReturnType<typeof useWelcome> }) {
             className="summary lilac"
             onClick={() =>
               anniversary?.plan
-                ? open({ type: "detail", id: anniversary.plan.id })
+                ? open({
+                    type: "detail",
+                    id: anniversary.plan.id,
+                    occurrence: anniversary.day,
+                  })
                 : go("calendar", { day: anniversary?.day })
             }
           >
             <span className="mini-pill">
-              {anniversary
-                ? countdown(anniversary.day, today)
-                : label("기념일")}
+              {anniversary ? remaining(anniversary.day) : label("기념일")}
             </span>
             <strong>
               {anniversary
@@ -344,10 +357,24 @@ export function Home({ welcome }: { welcome: ReturnType<typeof useWelcome> }) {
 }
 export function Calendar({ initialDay }: { initialDay?: string }) {
   const { lang, t, locale, date: pretty, label } = useLocale();
-  const { space, today, open } = useRoom();
-  const [selected, setSelected] = useState(initialDay ?? today),
-    [month, setMonth] = useState(monthStart(initialDay ?? today)),
-    [filter, setFilter] = useState<Kind | null>(null);
+  const { space, today, open, browsing } = useRoom();
+  const [prior, remember] = useState(() =>
+    initialDay ? browsing.current.calendar : undefined,
+  );
+  const [selected, setSelected] = useState(
+      initialDay ?? browsing.current.calendar?.selected ?? today,
+    ),
+    [month, setMonth] = useState(
+      initialDay
+        ? monthStart(initialDay)
+        : (browsing.current.calendar?.month ?? monthStart(today)),
+    ),
+    [filter, setFilter] = useState<Kind | null>(
+      initialDay ? null : (browsing.current.calendar?.filter ?? null),
+    );
+  useLayoutEffect(() => {
+    browsing.current.calendar = { selected, month, filter };
+  }, [browsing, selected, month, filter]);
   const days = monthDays(month);
   const all = agenda(
     space.plans,
@@ -395,7 +422,7 @@ export function Calendar({ initialDay }: { initialDay?: string }) {
       <button
         className="list-row"
         key={e.id}
-        onClick={() => open({ type: "detail", id: e.id })}
+        onClick={() => open({ type: "detail", id: e.id, occurrence: e.day })}
       >
         {content}
       </button>
@@ -407,6 +434,19 @@ export function Calendar({ initialDay }: { initialDay?: string }) {
   }
   return (
     <>
+      {prior && (
+        <button
+          className="link"
+          onClick={() => {
+            setSelected(prior.selected);
+            setMonth(prior.month);
+            setFilter(prior.filter);
+            remember(undefined);
+          }}
+        >
+          {t("이전 날짜와 필터로", "К прежней дате и фильтру")}
+        </button>
+      )}
       <PageHead title={t("커플 캘린더", "Календарь")}>
         <button className="primary" onClick={addEvent}>
           <Icon name="plus" size={16} /> {t("일정 추가", "Добавить")}
@@ -419,7 +459,9 @@ export function Calendar({ initialDay }: { initialDay?: string }) {
               timeZone: "UTC",
               year: "numeric",
               month: "long",
-            }).format(new Date(month))}
+            })
+              .format(new Date(month))
+              .replace(/^./u, (ch) => ch.toLocaleUpperCase(locale))}
           </h2>
           <div>
             <button className="link" onClick={() => clickDay(today)}>
@@ -545,8 +587,21 @@ export function Dates() {
   const [mapOpened, setMapOpened] = useState(false);
   const [tab, setTab] = useState("계획"),
     [past, setPast] = useState(false),
-    [cat, setCat] = useState<Category | "전체">("전체");
+    [planCat, setPlanCat] = useState<Category | "전체">("전체"),
+    [bucketCat, setBucketCat] = useState<Category | "전체">("전체");
   const isBucket = tab === "버킷리스트";
+  const cat = isBucket ? bucketCat : planCat,
+    setCat = isBucket ? setBucketCat : setPlanCat;
+  const chips = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = chips.current,
+      current = el?.querySelector<HTMLElement>("[aria-pressed=true]");
+    if (el && current)
+      el.scrollLeft +=
+        current.getBoundingClientRect().left -
+        el.getBoundingClientRect().left -
+        (el.clientWidth - current.offsetWidth) / 2;
+  }, [cat, tab, label]);
   const isPast = !isBucket && past;
   const hasPlaces = space.couple.places_revision != null;
   const mapActive = hasPlaces && tab === "맛집 지도";
@@ -665,7 +720,7 @@ export function Dates() {
                   : t("데이트 추가", "Добавить")}
             </button>
           </div>
-          <div className="chips scroll">
+          <div ref={chips} className="chips scroll">
             {(["전체", ...categories] as const).map((c) => (
               <button
                 aria-pressed={cat === c}
@@ -683,7 +738,9 @@ export function Dates() {
               icon={isBucket ? "flag" : "date"}
               title={
                 cat !== "전체"
-                  ? t("이 분류의 기록이 없어요", "В этой категории пока пусто")
+                  ? label(cat) +
+                    " · " +
+                    t("이 분류의 기록이 없어요", "В этой категории пока пусто")
                   : isBucket
                     ? t(
                         "가고 싶은 곳을 담아 보세요",

@@ -1,14 +1,9 @@
 "use client";
 
+import { showSheet } from "./dialogStack";
 import { useLocale } from "./Language";
 import { placeText, placeMessage } from "../lib/placeMessages";
-import {
-  useEffect,
-  useRef,
-  useState,
-  type FormEvent,
-  type PointerEvent,
-} from "react";
+import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from "react";
 import type { Member, Place, PlaceReview } from "../lib/model";
 import { koreaDay, pretty } from "../lib/calendar";
 import { PlaceConnections } from "./PlaceConnections";
@@ -63,32 +58,34 @@ function Star({ selected = true }: { selected?: boolean }) {
 type Child = { place: Place; onClose: () => void };
 
 type ReviewProps = Child & { review?: PlaceReview };
-function ReviewEditor({
-  place,
-  review,
-  onClose,
-  onSaved,
-}: ReviewProps & { onSaved: () => void }) {
+function ReviewEditor({ place, review, onClose, onSaved }: ReviewProps & { onSaved: () => void }) {
   const { lang, t } = useLocale();
   const tr = placeText(lang);
   const { refresh } = useRoom();
   const [initial] = useState(review);
+  const [visitBase] = useState(place);
   const [rating, setRating] = useState(initial?.rating || 0);
   const action = useAction();
   const stale =
     initial?.id !== review?.id ||
     initial?.revision !== review?.revision ||
-    !place.visited_on;
+    (!visitBase.visited_on && visitBase.revision !== place.revision) ||
+    (!!visitBase.visited_on && !place.visited_on);
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (stale || !rating) return;
     const fields = new FormData(e.currentTarget);
     void action.run(async () => {
-      await saveReview(place, initial, {
-        rating,
-        body: String(fields.get("body") || "").trim(),
-        menu: String(fields.get("menu") || "").trim(),
-      });
+      await saveReview(
+        place,
+        initial,
+        {
+          rating,
+          body: String(fields.get("body") || "").trim(),
+          menu: String(fields.get("menu") || "").trim(),
+        },
+        String(fields.get("visited") || ""),
+      );
       await refresh();
       onSaved();
     });
@@ -103,6 +100,11 @@ function ReviewEditor({
       }}
     >
       <form className="stack" onSubmit={submit}>
+        {!visitBase.visited_on && (
+          <Field label={t("방문일", "Дата посещения")}>
+            <input type="date" name="visited" required defaultValue={koreaDay()} max={koreaDay()} />
+          </Field>
+        )}
         <div className={styles.score} role="group" aria-label={tr("별점")}>
           {[1, 2, 3, 4, 5].map((value) => (
             <button
@@ -140,9 +142,7 @@ function ReviewEditor({
         </Field>
         <Notice
           text={
-            stale
-              ? tr("다른 기기에서 기록이 변경됐어요. 다시 열어 확인해 주세요.")
-              : action.error
+            stale ? tr("다른 기기에서 기록이 변경됐어요. 다시 열어 확인해 주세요.") : action.error
           }
         />
         <button className="primary" disabled={action.busy || !rating || stale}>
@@ -187,7 +187,9 @@ function DeleteConfirmation({
   return (
     <Dialog
       title={
-        review ? tr("내 후기를 삭제할까요?") : t("‘" + place.name + "’ 삭제할까요?", "Удалить «" + place.name + "»?")
+        review
+          ? tr("내 후기를 삭제할까요?")
+          : t("‘" + place.name + "’ 삭제할까요?", "Удалить «" + place.name + "»?")
       }
       onClose={() => {
         if (!action.busy) onClose();
@@ -197,22 +199,16 @@ function DeleteConfirmation({
         <p>
           {review
             ? tr("내 별점과 후기만 삭제돼요. 지운 후기는 되돌릴 수 없어요.")
-            : tr("우리 지도와 목록에서 사라져요. 데이트 기록과 사진은 그대로 남고, 후기도 장소와 함께 복구할 수 있어요.")}
+            : tr(
+                "우리 지도와 목록에서 사라져요. 데이트 기록과 사진은 그대로 남고, 후기도 장소와 함께 복구할 수 있어요.",
+              )}
         </p>
         <Notice text={action.error} />
         <div className={styles.confirm}>
-          <button
-            className="secondary"
-            disabled={action.busy}
-            onClick={onClose}
-          >
+          <button className="secondary" disabled={action.busy} onClick={onClose}>
             {tr("취소")}
           </button>
-          <button
-            className="primary"
-            disabled={action.busy || !mine}
-            onClick={remove}
-          >
+          <button className="primary" disabled={action.busy || !mine} onClick={remove}>
             {tr("삭제하기")}
           </button>
         </div>
@@ -242,8 +238,7 @@ function MoreActions({
           <Icon name="settings" /> {tr("정보 수정")}
         </button>
         <button onClick={onMove || onEdit}>
-          <Icon name="date" />{" "}
-          {place.lat == null ? tr("핀 위치 지정") : tr("핀 위치 수정")}
+          <Icon name="date" /> {place.lat == null ? tr("핀 위치 지정") : tr("핀 위치 수정")}
         </button>
         {onPlan && (
           <button onClick={onPlan}>
@@ -299,11 +294,10 @@ export function PlaceDetail({
   useEffect(() => {
     const el = dialog.current!;
     const top = summary.current!;
-    const previous = document.activeElement;
     const root = document.documentElement;
     // The album viewer may outlive this sheet if a partner archives the place.
     root.classList.add(styles.locked);
-    el.showModal();
+    const release = showSheet(el);
 
     // Recalculate for long names, text scaling, rotation and safe area changes.
     let timer: number;
@@ -323,10 +317,8 @@ export function PlaceDetail({
       window.clearTimeout(timer);
       observer.disconnect();
       heightChanged.current?.(0);
-      el.close();
+      release();
       root.classList.remove(styles.locked);
-      if (previous instanceof HTMLElement && previous.isConnected)
-        previous.focus({ preventScroll: true });
     };
   }, []);
 
@@ -343,10 +335,11 @@ export function PlaceDetail({
       return;
     }
     el.dataset.closing = "true";
-    const exit = el.animate(
-      [{ transform: "translateY(0)" }, { transform: "translateY(100%)" }],
-      { duration: 145, easing: "ease-in", fill: "forwards" },
-    );
+    const exit = el.animate([{ transform: "translateY(0)" }, { transform: "translateY(100%)" }], {
+      duration: 145,
+      easing: "ease-in",
+      fill: "forwards",
+    });
     exit.onfinish = () => {
       if (dialog.current === el && el.isConnected) onClose();
     };
@@ -354,12 +347,7 @@ export function PlaceDetail({
 
   // Only the header captures movement. The content scrolls independently.
   function start(e: PointerEvent<HTMLElement>) {
-    if (
-      !e.isPrimary ||
-      e.button !== 0 ||
-      (e.target as Element).closest("button")
-    )
-      return;
+    if (!e.isPrimary || e.button !== 0 || (e.target as Element).closest("button")) return;
     const el = dialog.current!;
     e.currentTarget.setPointerCapture(e.pointerId);
     drag.current = { id: e.pointerId, y: e.clientY, height: el.offsetHeight };
@@ -446,9 +434,7 @@ export function PlaceDetail({
               {url && <img src={url} alt="" />}
               <div>
                 <h2>{place.name}</h2>
-                {stage === 1 && place.address && (
-                  <p className={styles.address}>{place.address}</p>
-                )}
+                {stage === 1 && place.address && <p className={styles.address}>{place.address}</p>}
               </div>
               {stage > 1 && (
                 <button
@@ -460,12 +446,20 @@ export function PlaceDetail({
               )}
             </div>
           </header>
+          <div className="pin-actions">
+            {onPlan && (
+              <button className="secondary" onClick={onPlan}>
+                {t("동선에 추가", "В маршрут")}
+              </button>
+            )}
+            {!place.visited_on && space.couple.shared_ux && (
+              <button className="secondary" onClick={() => setLayer("review")}>
+                {t("다녀왔어요 · 후기 쓰기", "Уже были? Оставить отзыв")}
+              </button>
+            )}
+          </div>
           {stage === 1 && (
-            <button
-              className={styles.expand}
-              aria-expanded={false}
-              onClick={() => resize(2)}
-            >
+            <button className={styles.expand} aria-expanded={false} onClick={() => resize(2)}>
               {tr("상세 보기")} <Icon name="right" size={16} />
             </button>
           )}
@@ -480,9 +474,7 @@ export function PlaceDetail({
         <div className={styles.content} ref={content} inert={stage === 1}>
           {stage > 1 && (
             <>
-              {space.couple.links_revision != null && (
-                <PlaceGallery place={place} />
-              )}
+              {space.couple.links_revision != null && <PlaceGallery place={place} />}
               <PlaceConnections place={place} />
               {facts.length > 0 && (
                 <dl className={styles.facts}>
@@ -497,7 +489,15 @@ export function PlaceDetail({
               {place.visited_on && (
                 <details className={styles.reviews}>
                   <summary>
-                    {tr("우리의 후기")}{reviews.length ? " · " + reviews.length : ""}
+                    {tr("우리의 후기")}
+                    {reviews.length
+                      ? " · " +
+                        reviews.length +
+                        " · ★ " +
+                        (reviews.reduce((s, r) => s + r.rating, 0) / reviews.length).toLocaleString(
+                          lang === "ru" ? "ru" : "ko",
+                        )
+                      : ""}
                   </summary>
                   {!mine && (
                     <button className="link" onClick={() => setLayer("review")}>
@@ -505,9 +505,7 @@ export function PlaceDetail({
                     </button>
                   )}
                   {space.members.map((member) => {
-                    const review = reviews.find(
-                      (r) => r.author_id === member.user_id,
-                    );
+                    const review = reviews.find((r) => r.author_id === member.user_id);
                     if (!review) return null;
                     const me = uid === member.user_id;
                     return (
@@ -522,17 +520,12 @@ export function PlaceDetail({
                           )}
                           {me && review && (
                             <div>
-                              <button
-                                className="link"
-                                onClick={() => setLayer("review")}
-                              >
+                              <button className="link" onClick={() => setLayer("review")}>
                                 {tr("후기 수정")}
                               </button>
                               <button
                                 className="link danger"
-                                onClick={() =>
-                                  setLayer({ remove: place, review })
-                                }
+                                onClick={() => setLayer({ remove: place, review })}
                               >
                                 {tr("후기 삭제")}
                               </button>
@@ -540,11 +533,11 @@ export function PlaceDetail({
                           )}
                         </div>
                         {review?.menu && (
-                          <small>{tr("추천 메뉴 ·")} {review.menu}</small>
+                          <small>
+                            {tr("추천 메뉴 ·")} {review.menu}
+                          </small>
                         )}
-                        {review?.body && (
-                          <p className="preserve">{review.body}</p>
-                        )}
+                        {review?.body && <p className="preserve">{review.body}</p>}
                       </article>
                     );
                   })}

@@ -1,5 +1,6 @@
 "use client";
 
+import { showSheet } from "./dialogStack";
 import {
   useEffect,
   useLayoutEffect,
@@ -22,10 +23,16 @@ import {
   type Point,
 } from "../lib/mediaGesture";
 import type { Media } from "../lib/model";
+import { isDrive, mediaError } from "../lib/r2Transfer";
+import { driveCommand } from "../lib/r2Client";
 import { DeleteMedia } from "./DeleteMedia";
 import { useRoom } from "./room";
 import { Dialog, Field, Icon, Notice, useAction } from "./ui";
-import { playbackPosition, useSignedUrl } from "./useSignedUrl";
+import {
+  playbackPosition,
+  useSignedUrl,
+  type PlaybackInfo,
+} from "./useSignedUrl";
 import styles from "./MediaDetail.module.css";
 
 const glyph = {
@@ -221,15 +228,21 @@ function Movie({
   item,
   onError,
   paused,
+  source,
 }: {
   url: string;
   item: Media;
   onError: () => void;
   paused: boolean;
+  source?: "playback" | "original";
 }) {
   const ref = useRef<HTMLVideoElement>(null);
   const { t } = useLocale();
-  const resume = useRef(false);
+  const [tapRequired, setTapRequired] = useState(false);
+  const resume = useRef(!!source);
+  const covered = useRef(paused);
+  const counted = useRef(false);
+  const { uid } = useRoom();
   const poster = useSignedUrl(item.thumbnail_path);
   useEffect(() => {
     const player = ref.current!;
@@ -242,8 +255,11 @@ function Movie({
       const position = playbackPosition(item.path);
       if (position > 0 && position < player.duration)
         player.currentTime = position;
-      if (resume.current && !document.hidden)
-        void player.play().catch(() => {});
+      if (resume.current && !document.hidden && !covered.current)
+        void player.play().catch(() => {
+          if (ref.current === player && player.getAttribute("src") === url)
+            setTapRequired(true);
+        });
       resume.current = false;
     };
     const pause = () => player.pause();
@@ -270,18 +286,250 @@ function Movie({
     };
   }, [url, item.path]);
   useEffect(() => {
+    covered.current = paused;
     if (paused) ref.current?.pause();
   }, [paused]);
   return (
-    <video
-      ref={ref}
-      controls
-      playsInline
-      preload="metadata"
-      poster={poster.url ?? undefined}
-      aria-label={item.caption || t("동영상", "Видео")}
-      onError={onError}
-    />
+    <>
+      <video
+        ref={ref}
+        controls
+        playsInline
+        preload="metadata"
+        poster={poster.url ?? undefined}
+        aria-label={item.caption || t("동영상", "Видео")}
+        onError={onError}
+        onPlaying={() => {
+          setTapRequired(false);
+          if (source !== "playback" || counted.current) return;
+          counted.current = true;
+          void driveCommand(uid)({ action: "played", id: item.id }).catch(
+            () => {},
+          );
+        }}
+        onEnded={() => {
+          counted.current = false;
+        }}
+      />
+      {tapRequired && !paused && (
+        <button
+          type="button"
+          className={styles.startPlayback}
+          onClick={() =>
+            void ref.current?.play().catch(() => setTapRequired(true))
+          }
+        >
+          {t("재생", "Воспроизвести")}
+        </button>
+      )}
+    </>
+  );
+}
+
+function DriveMovie({ item, paused }: { item: Media; paused: boolean }) {
+  const { uid } = useRoom();
+  const { t, translate } = useLocale();
+  const [info, setInfo] = useState<PlaybackInfo>();
+  const [attempt, setAttempt] = useState(0);
+  const [waiting, setWaiting] = useState(false);
+  const [message, setMessage] = useState("");
+  const [original, setOriginal] = useState(false);
+  const [broken, setBroken] = useState(false);
+  const play = !!attempt && info?.status === "ready" && !message;
+  const kind = original ? "original" : "playback";
+  const signed = useSignedUrl(play || original ? item.path : null, false, kind);
+  const poster = useSignedUrl(!signed.url ? item.thumbnail_path : null);
+
+  useEffect(() => {
+    if (original) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: number;
+    let checks = 0;
+    let pendingCheck = false;
+    let inFlight = false;
+    const resume = () => {
+      if (
+        !pendingCheck ||
+        inFlight ||
+        document.hidden ||
+        !navigator.onLine ||
+        signal.aborted
+      )
+        return;
+      pendingCheck = false;
+      window.clearTimeout(timer);
+      setWaiting(true);
+      void checkStatus();
+    };
+    setMessage("");
+    setWaiting(true);
+    async function checkStatus() {
+      if (signal.aborted || inFlight) return;
+      inFlight = true;
+      pendingCheck = false;
+      try {
+        const command = driveCommand(uid);
+        const lookup = () =>
+          command<PlaybackInfo>({ action: "lookup", id: item.id }, signal);
+        let state = await lookup();
+        // Opening a detail or swiping past it must never regenerate a cache.
+        // An explicit tap starts at most one enqueue, then only DB lookups.
+        if (state.playback) state = { ...state, status: "ready" };
+        if (
+          attempt &&
+          checks === 0 &&
+          state.connected &&
+          !["ready", "preparing"].includes(state.status)
+        ) {
+          state = await command<PlaybackInfo>(
+            { action: "enqueue", id: item.id },
+            signal,
+          );
+        }
+        if (signal.aborted) return;
+        setMessage("");
+        setInfo(state);
+        if (attempt && state.status === "preparing" && ++checks < 30) {
+          pendingCheck = true;
+          timer = window.setTimeout(
+            () => {
+              if (!document.hidden && navigator.onLine) resume();
+              else setWaiting(false);
+            },
+            Math.min(8000, 1500 + 500 * checks),
+          );
+        } else setWaiting(false);
+      } catch (error) {
+        if (signal.aborted) return;
+        pendingCheck = checks > 0 && !navigator.onLine;
+        setWaiting(false);
+        setMessage(
+          error instanceof Error ? error.message : "파일을 불러오지 못했어요.",
+        );
+      } finally {
+        inFlight = false;
+      }
+    }
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("online", resume);
+    void checkStatus();
+    return () => {
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("online", resume);
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [attempt, item.id, uid, original]);
+
+  if (signed.url && !broken)
+    return (
+      <div className={styles.surface}>
+        <Movie
+          item={item}
+          url={signed.url}
+          source={kind}
+          paused={paused}
+          onError={() => setBroken(true)}
+        />
+      </div>
+    );
+  const status = info?.status;
+  const text = {
+    stored: t("원본 보관 완료", "Оригинал сохранён"),
+    preparing: t("영상 준비 중", "Готовим видео"),
+    ready: t("재생 가능 · 최대 720p", "Готово к просмотру · до 720p"),
+    evicted: t(
+      "재생본 정리됨 · 원본은 보관 중이에요.",
+      "Копия для просмотра удалена. Оригинал сохранён.",
+    ),
+    blocked: t(
+      "사용량 제한 · 한도가 회복되면 다시 시도해 주세요.",
+      "Достигнут лимит. Повтори после восстановления лимита.",
+    ),
+    reconnect: t(
+      "원본 재연결 필요 · 원석이 설정에서 Drive 연결과 원본을 확인해 주세요.",
+      "Нужно восстановить доступ к оригиналу. Вонсок может проверить Диск и файл в настройках.",
+    ),
+    failed: t(
+      "재생본을 만들지 못했어요. 원본 내보내기를 이용할 수 있어요.",
+      "Не удалось подготовить видео. Можно скачать оригинал.",
+    ),
+  };
+  const issue = message || signed.error;
+  const busy =
+    (waiting && !original) ||
+    !!((play || original) && !signed.failed && !broken);
+  function request(useOriginal: boolean) {
+    setBroken(false);
+    setMessage("");
+    if (useOriginal === original && (signed.failed || broken)) signed.retry();
+    setOriginal(useOriginal);
+    if (!useOriginal) setAttempt((v) => v + 1);
+  }
+  return (
+    <>
+      {poster.url && (
+        <div className={styles.surface} aria-hidden="true">
+          <img
+            src={poster.url}
+            alt=""
+            className={styles.poster}
+            draggable={false}
+          />
+        </div>
+      )}
+      <div className={styles.problem + " " + styles.playback}>
+        <strong role="status">
+          {issue
+            ? translate(issue)
+            : broken
+              ? t(
+                  "재생이 중단됐어요. 다시 시도하거나 원본을 내보내 주세요.",
+                  "Воспроизведение прервано. Повтори или скачай оригинал.",
+                )
+              : !status
+                ? t("확인 중…", "Проверяем…")
+                : info?.connected === false
+                  ? status === "ready"
+                    ? t(
+                        "재생 가능 · 원본은 재연결이 필요해요.",
+                        "Можно смотреть копию. Для оригинала нужно подключить Диск.",
+                      )
+                    : text.reconnect
+                  : text[status]}
+        </strong>
+        {busy ? (
+          <span>{t("잠시 기다려 주세요…", "Подожди немного…")}</span>
+        ) : (
+          <button type="button" onClick={() => request(false)}>
+            <Icon name="play" size={16} />
+            {issue ||
+            broken ||
+            status === "blocked" ||
+            status === "reconnect" ||
+            (!info?.connected && status !== "ready")
+              ? t("다시 확인", "Проверить снова")
+              : status === "preparing"
+                ? t("영상 준비 상태 확인", "Проверить готовность видео")
+                : status === "evicted" || status === "failed"
+                  ? t("다시 만들어 재생", "Подготовить заново")
+                  : t("동영상 재생", "Воспроизвести")}
+          </button>
+        )}
+        {info?.connected &&
+          !original &&
+          (!busy || status === "preparing") &&
+          (status !== "ready" || issue || broken) && (
+            <button type="button" onClick={() => request(true)}>
+              {t(
+                "원본으로 재생 · 데이터 사용량 큼",
+                "Смотреть оригинал · большой расход трафика",
+              )}
+            </button>
+          )}
+      </div>
+    </>
   );
 }
 
@@ -444,12 +692,28 @@ function Frame({
   const { space, uid, open, refresh } = useRoom();
   const { t, date, translate } = useLocale();
   const action = useAction();
+  const [expanded, setExpanded] = useState(false);
+  const [clipped, setClipped] = useState(false);
+  const caption = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    const el = caption.current;
+    if (!el || expanded) return;
+    const measure = () => setClipped(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [item.caption, expanded]);
   const [exporting, setExporting] = useState(false);
   const [editing, setEditing] = useState(false);
   const [broken, setBroken] = useState(false);
   const [loaded, setLoaded] = useState(false);
-  const { url, failed, retry } = useSignedUrl(item.path);
+  const [requestedPoster, requestPoster] = useState(false);
   const video = item.mime.startsWith("video/");
+  const hybridVideo = video && isDrive(item.path);
+  const { url, failed, retry, error } = useSignedUrl(
+    hybridVideo ? null : item.path,
+  );
   const removable = canRemove(item, uid, space.couple.cover_path);
   const author = space.members.find((m) => m.user_id === item.author_id);
   const plan = space.plans.find((p) => p.id === item.plan_id);
@@ -478,17 +742,12 @@ function Frame({
                 : t("사진", "Фото")}
           </span>
         </div>
-        <button
-          type="button"
-          aria-label={t("더보기", "Ещё")}
-          aria-haspopup="dialog"
-          onClick={() => setEditing(true)}
-        >
-          <Glyph name="more" />
-        </button>
+        <span aria-hidden="true" />
       </header>
       <div className={styles.stage} {...events}>
-        {failed || broken ? (
+        {hybridVideo ? (
+          <DriveMovie item={item} paused={editing || deleting || exporting} />
+        ) : failed || broken ? (
           <div className={styles.problem} role="alert">
             <Icon name="album" size={30} />
             <strong>
@@ -500,15 +759,17 @@ function Frame({
                 : t("사진을 표시할 수 없어요.", "Не удалось показать фото.")}
             </strong>
             <span>
-              {broken
-                ? t(
-                    "이 기기에서 지원하지 않는 형식일 수 있어요. 원본을 저장해 열어 보세요.",
-                    "Возможно, устройство не поддерживает этот формат. Скачай и открой оригинал.",
-                  )
-                : t(
-                    "네트워크 연결을 확인해 주세요.",
-                    "Проверь подключение к интернету.",
-                  )}
+              {error
+                ? translate(error)
+                : broken
+                  ? t(
+                      "이 기기에서 지원하지 않는 형식일 수 있어요. 원본을 저장해 열어 보세요.",
+                      "Возможно, устройство не поддерживает этот формат. Скачай и открой оригинал.",
+                    )
+                  : t(
+                      "네트워크 연결을 확인해 주세요.",
+                      "Проверь подключение к интернету.",
+                    )}
             </span>
             <button
               type="button"
@@ -565,6 +826,37 @@ function Frame({
         )}
       </div>
       <footer className={styles.bottom}>
+        {isDrive(item.path) && !video && !item.thumbnail_path && (
+          <div className={styles.description} role="status">
+            <button
+              type="button"
+              disabled={action.busy}
+              onClick={() =>
+                void action.run(async () => {
+                  requestPoster(false);
+                  const result = await driveCommand(uid)<PlaybackInfo>({
+                    action: "enqueue",
+                    id: item.id,
+                  });
+                  if (!result.connected)
+                    throw mediaError(503, { error: "reconnect" });
+                  if (result.status === "reconnect")
+                    throw mediaError(409, { error: "original" });
+                  requestPoster(true);
+                  await refresh();
+                })
+              }
+            >
+              <Icon name="album" size={16} />
+              {requestedPoster
+                ? t(
+                    "미리보기를 요청했어요 · 다시 확인",
+                    "Миниатюра запрошена · проверить",
+                  )
+                : t("목록 미리보기 다시 만들기", "Создать миниатюру заново")}
+            </button>
+          </div>
+        )}
         {action.error && (
           <p role="alert" className={styles.error}>
             {translate(action.error)}
@@ -572,7 +864,23 @@ function Frame({
         )}
         {(item.caption || plan) && (
           <div className={styles.description}>
-            {item.caption && <p>{item.caption}</p>}
+            {item.caption && (
+              <>
+                <p ref={caption} data-expanded={expanded}>
+                  {item.caption}
+                </p>
+                {(expanded || clipped) && (
+                  <button
+                    aria-expanded={expanded}
+                    onClick={() => setExpanded((v) => !v)}
+                  >
+                    {expanded
+                      ? t("접기", "Свернуть")
+                      : t("더 읽기", "Читать дальше")}
+                  </button>
+                )}
+              </>
+            )}
             {plan && (
               <button
                 type="button"
@@ -650,7 +958,7 @@ function Frame({
               ? t("삭제", "Удалить")
               : item.author_id === uid
                 ? t("프로필 사용 중", "В профиле")
-                : t("작성자만 삭제", "Для автора")}
+                : t("작성자만 삭제", "Только автор")}
           </button>
         </div>
       </footer>
@@ -706,17 +1014,7 @@ export function MediaDetail({
   }
 
   useLayoutEffect(() => {
-    const viewer = ref.current!;
-    const previous = document.activeElement;
-    const scroll = document.documentElement.style.overflow;
-    document.documentElement.style.overflow = "hidden";
-    viewer.showModal();
-    return () => {
-      viewer.close();
-      document.documentElement.style.overflow = scroll;
-      if (previous instanceof HTMLElement && previous.isConnected)
-        previous.focus({ preventScroll: true });
-    };
+    return showSheet(ref.current!);
   }, []);
 
   useLayoutEffect(() => {

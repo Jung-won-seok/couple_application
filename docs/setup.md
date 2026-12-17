@@ -24,6 +24,12 @@
 | 11 | [20261215110000_r2_media.sql](../supabase/migrations/20261215110000_r2_media.sql) | 비공개 R2 원본·썸네일 검증과 삭제 대기열, 기존 파일 유지 |
 | 12 | [20261215120000_quiz.sql](../supabase/migrations/20261215120000_quiz.sql) | 선택 예측과 문제별 입력 검증, 기존 답변 보존 |
 | 13 | [20261215130000_about_cards.sql](../supabase/migrations/20261215130000_about_cards.sql) | 커플 전용 공유 카드와 수정 충돌 처리 |
+| 14 | [20261216010000_r2_budget.sql](../supabase/migrations/20261216010000_r2_budget.sql) | R2 계정 장부, 예약, 사전 차단과 알림 |
+| 15 | [20261216020000_drive_cache.sql](../supabase/migrations/20261216020000_drive_cache.sql) | 모의 원본 검증, 미리보기, 재생 작업과 정리 |
+| 16 | [20261216030000_r2_lease.sql](../supabase/migrations/20261216030000_r2_lease.sql) | 기존 R2 업로드와 취소의 동시 실행 방지 |
+| 17 | [20261216040000_storage_alerts.sql](../supabase/migrations/20261216040000_storage_alerts.sql) | 원석 전용 알림 발송과 구독 관리 |
+
+14~17번은 [혼합 앨범 운영 가이드](drive-album.md)를 확인하고 로컬 테스트 DB에만 순서대로 적용합니다. 실제 Google 연결은 비활성입니다. 기존 R2 모드의 읽기와 쓰기에도 [중계기](r2-server.md)와 [집계 프로세스](r2-budget.md)가 필요합니다. 별도 승인 전에는 운영 DB나 배포 설정을 변경하지 않습니다.
 
 10~13번은 [검증 및 적용 순서](storage-options.md)를 먼저 확인하고, 별도 테스트 프로젝트에서 검증합니다. R2 연결은 선택입니다. [서버 설정 안내](r2-server.md)에 따라 비공개 버킷과 서버 변수를 모두 준비한 후 검증용 빌드에서만 전환합니다. 시작일 교정이나 계정 재생성은 이 작업에 필요하지 않습니다.
 

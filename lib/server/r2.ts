@@ -2,12 +2,15 @@
 // URLs are persisted. Internal requests sign headers so logs of query strings
 // do not contain credentials.
 import { createHash, createHmac } from "node:crypto";
+import { budget } from "./budget.ts";
 
 export class MediaError extends Error {
   status: number;
-  constructor(status: number) {
+  reason?: string;
+  constructor(status: number, reason?: string) {
     super("Media request failed");
     this.status = status;
+    this.reason = reason;
   }
 }
 
@@ -24,9 +27,9 @@ const encode = (s: string) =>
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 const hmac = (key: string | Buffer, s: string) =>
   createHmac("sha256", key).update(s).digest();
-const ttl = 600;
+type UploadBudget = { id: string; bytes: number };
 
-export function r2Store() {
+export function r2Store(job?: UploadBudget) {
   const account = process.env.R2_ACCOUNT_ID;
   const bucket = process.env.R2_BUCKET;
   const access = process.env.R2_ACCESS_KEY_ID;
@@ -51,7 +54,6 @@ export function r2Store() {
     query: Fields,
     headers: Fields,
     payload: string,
-    presign: boolean,
   ) {
     const now = new Date().toISOString().replace(/[-:]|\.\d{3}/g, "");
     const day = now.slice(0, 8);
@@ -59,24 +61,14 @@ export function r2Store() {
     const credential = access + "/" + scope;
     const path = "/" + bucket + "/" + key.split("/").map(encode).join("/");
     const fields: Fields = { host, ...headers };
-    if (!presign) {
-      fields["x-amz-content-sha256"] = payload;
-      fields["x-amz-date"] = now;
-    }
+    fields["x-amz-content-sha256"] = payload;
+    fields["x-amz-date"] = now;
     const names = Object.keys(fields).sort();
     const signed = names.join(";");
     const canonical = names
       .map((n) => n + ":" + fields[n].trim().replace(/\s+/g, " ") + "\n")
       .join("");
     const params: Fields = { ...query };
-    if (presign)
-      Object.assign(params, {
-        "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
-        "X-Amz-Credential": credential,
-        "X-Amz-Date": now,
-        "X-Amz-Expires": String(ttl),
-        "X-Amz-SignedHeaders": signed,
-      });
     const search = Object.keys(params)
       .sort()
       .map((k) => encode(k) + "=" + encode(params[k]))
@@ -90,61 +82,115 @@ export function r2Store() {
       kSigning,
       ["AWS4-HMAC-SHA256", now, scope, digest].join("\n"),
     ).toString("hex");
-    let url = "https://" + host + path + (search ? "?" + search : "");
-    if (presign) url += "&X-Amz-Signature=" + signature;
-    else
-      fields.authorization =
-        "AWS4-HMAC-SHA256 Credential=" +
-        credential +
-        ", SignedHeaders=" +
-        signed +
-        ", Signature=" +
-        signature;
+    const url = "https://" + host + path + (search ? "?" + search : "");
+    fields.authorization =
+      "AWS4-HMAC-SHA256 Credential=" +
+      credential +
+      ", SignedHeaders=" +
+      signed +
+      ", Signature=" +
+      signature;
     return { url, fields };
   }
 
-  function direct(
-    method: "GET" | "PUT",
-    key: string,
-    query: Fields = {},
-    headers: Fields = {},
-    size?: number,
-  ) {
-    // A Blob sent by XHR has an exact Content-Length set by the browser.
-    // Bind it in the signature without asking JS to set this forbidden header.
-    const signed = size
-      ? { ...headers, "content-length": String(size) }
-      : headers;
-    const { url } = sign(method, key, query, signed, "UNSIGNED-PAYLOAD", true);
-    return { url, expires: Date.now() + ttl * 1000 - 1000, headers };
-  }
-
+  // Charge at the only network boundary. ListParts is Class A even though
+  // it uses GET. Aborting multipart and DELETE are free, verifying absence
+  // via HEAD is not. Replays and network failures are charged individually.
   async function request(
     method: string,
     key: string,
     query: Fields = {},
     headers: Fields = {},
-    body?: string,
+    body?: string | ReadableStream<Uint8Array>,
+    stream?: AbortSignal,
   ) {
+    if (
+      method === "PUT" ||
+      method === "POST" ||
+      (method === "GET" && query.uploadId)
+    ) {
+      requireMedia(job, 409);
+      await budget("assert", { ...job, a: 1 });
+    } else if (method === "HEAD" || method === "GET") {
+      await budget("consume", { ...(job ? { id: job.id } : {}), b: 1 });
+    } else requireMedia(method === "DELETE", 400);
+    // Set Standard explicitly even if a bucket default is misconfigured.
+    if (
+      (method === "PUT" && !query.uploadId) ||
+      (method === "POST" && "uploads" in query)
+    )
+      headers["x-amz-storage-class"] = "STANDARD";
+    const streaming = !!body && typeof body !== "string";
     const { url, fields } = sign(
       method,
       key,
       query,
       headers,
-      hash(body ?? ""),
-      false,
+      streaming ? "UNSIGNED-PAYLOAD" : hash(body ?? ""),
     );
     const res = await fetch(url, {
       method,
       headers: fields,
       body,
+      ...(streaming && { duplex: "half" }),
       cache: "no-store",
       redirect: "error",
-      signal: AbortSignal.timeout(25_000),
-    });
-    if (!res.ok && ![404, 412].includes(res.status))
+      signal: stream ?? AbortSignal.timeout(25_000),
+    } as RequestInit);
+    const storageClass = res.headers.get("x-amz-storage-class");
+    if (storageClass && storageClass !== "STANDARD") {
+      await res.body?.cancel();
+      await budget("failed");
+      throw new MediaError(507, "unknown");
+    }
+    if (!res.ok && ![404, 412, ...(stream ? [416] : [])].includes(res.status)) {
+      await res.body?.cancel();
       throw new MediaError(res.status === 429 ? 429 : 502);
+    }
     return res;
+  }
+
+  function streamRead(
+    key: string,
+    head: boolean,
+    range: string | null,
+    signal: AbortSignal,
+  ) {
+    requireMedia(
+      !range || (/^bytes=(?:\d+-\d*|-\d+)$/.test(range) && range.length <= 64),
+      416,
+    );
+    return request(
+      head ? "HEAD" : "GET",
+      key,
+      {},
+      range ? { range } : {},
+      undefined,
+      signal,
+    );
+  }
+
+  function streamPut(
+    key: string,
+    mime: string,
+    size: number,
+    data: ReadableStream<Uint8Array>,
+    signal: AbortSignal,
+    multipart?: { uploadId: string; partNumber: string },
+  ) {
+    requireMedia(key.startsWith("pending/") && job, 409);
+    return request(
+      "PUT",
+      key,
+      multipart ?? {},
+      {
+        "content-type": mime,
+        "content-length": String(size),
+        ...(!multipart && { "if-none-match": "*" }),
+      },
+      data,
+      AbortSignal.any([signal, AbortSignal.timeout(600_000)]),
+    );
   }
 
   async function exists(key: string) {
@@ -242,8 +288,7 @@ export function r2Store() {
     );
     return etag;
   }
-  // Browser PUTs only target an expiring staging prefix. Reusing an unexpired
-  // URL after cancellation/deletion can never recreate a permanent object.
+  // The relay only stages bytes. This server-side copy follows validation.
   async function publish(key: string, size: number, mime: string) {
     const source = "pending/" + key;
     if (!(await exists(key))) {
@@ -270,7 +315,16 @@ export function r2Store() {
     // This check covers a race, a lost copy response and a retry after a DB error.
     await inspect(key, size, mime);
   }
-  return { direct, exists, create, list, complete, publish, remove };
+  return {
+    streamRead,
+    streamPut,
+    exists,
+    create,
+    list,
+    complete,
+    publish,
+    remove,
+  };
 }
 
 // Parse only scalar fields in the S3 responses above. No XML entity expansion.

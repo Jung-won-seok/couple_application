@@ -13,8 +13,8 @@ export function MediaExport({
   item: Media;
   close: () => void;
 }) {
-  const { t } = useLocale();
-  const { url, failed, retry } = useSignedUrl(item.path, true);
+  const { t, translate } = useLocale();
+  const { url, failed, retry, error } = useSignedUrl(item.path, true);
   const [file, setFile] = useState<File | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -103,6 +103,11 @@ export function MediaExport({
             "Скачай оригинал. В приложении «Файлы» зажми файл и выбери «Переместить». Если Google Диск подключён, его можно выбрать в списке.",
           )}
         </p>
+        {error && (
+          <p role="alert" className="error">
+            {translate(error)}
+          </p>
+        )}
         {url ? (
           <a
             className="secondary wide"
