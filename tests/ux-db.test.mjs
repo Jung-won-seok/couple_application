@@ -1,0 +1,267 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { assetFixture } from "./assets-fixture.mjs";
+
+test("a confirmation made before a partner writes a moment cannot remove it", async (t) => {
+  const { q, db, room, A, B, C, as } = await assetFixture(t, { budget: true });
+  await as(A);
+  const [p] = await q(
+    "insert into plans(couple_id,kind,title) values($1,'date','Together') returning *",
+    [room],
+  );
+  await as(B);
+  const [seen] = await q("select * from plans where id=$1", [p.id]);
+  await as(A);
+  const [m] = await q(
+    "insert into moments(couple_id,plan_id,body) values($1,$2,'first') returning *",
+    [room, p.id],
+  );
+  await as(B);
+  const remove = async (plan, moments = {}) =>
+    (
+      await q("select public.delete_seen_plan($1,$2,$3,$4::jsonb) result", [
+        plan.id,
+        plan.revision,
+        plan.change_token,
+        JSON.stringify(moments),
+      ])
+    )[0].result;
+  // The old client used the visible revision and could delete a newly written moment.
+  if (!seen.change_token) {
+    await q("delete from plans where id=$1 and revision=$2", [
+      p.id,
+      seen.revision,
+    ]);
+    assert.equal(
+      (await q("select * from moments")).length,
+      1,
+      "stale delete lost the new moment",
+    );
+  }
+  assert.equal(await remove(seen), "changed");
+  assert.equal((await q("select * from moments")).length, 1);
+  await assert.rejects(
+    q("delete from plans where id=$1", [p.id]),
+    /permission denied/,
+  );
+  const current = async () =>
+    (await q("select * from plans where id=$1", [p.id]))[0];
+  // A mixed refresh may contain a new plan token but an old comments list.
+  assert.equal(await remove(await current()), "changed");
+  const tokens = { [m.id]: m.change_token };
+  const before = await current();
+  const write = (body, token) =>
+    q("select public.change_my_moment($1,$2,$3,$4) result", [
+      p.id,
+      m.id,
+      token,
+      body,
+    ]).then((r) => r[0].result);
+  await assert.rejects(
+    q("update moments set body='wrong'"),
+    /permission denied/,
+  );
+  assert.equal(await write("wrong", m.change_token), "changed");
+  await as(A);
+  assert.equal(await write("edited", m.change_token), "saved");
+  await as(B);
+  assert.equal(await remove(before, tokens), "changed");
+  assert.equal(await remove(await current(), tokens), "changed");
+  const [edited] = await q("select * from moments");
+  assert.equal(edited.body, "edited");
+  await as(A);
+  const old = await current();
+  assert.equal(await write(null, edited.change_token), "removed");
+  await as(B);
+  assert.equal(await remove(old, { [m.id]: edited.change_token }), "changed");
+  const first = await current();
+  await as(A);
+  await q("update plans set title='Revised' where id=$1", [p.id]);
+  await as(B);
+  assert.equal(await remove(first), "changed");
+  const latest = await current();
+  await as(C);
+  assert.equal(await remove(latest), "denied");
+  await db.exec("reset role; set role anon");
+  await assert.rejects(remove(latest), /permission denied/);
+  await as(A);
+  const [last] = await q(
+    "insert into moments(couple_id,plan_id,body) values($1,$2,'ok') returning *",
+    [room, p.id],
+  );
+  await as(B);
+  assert.equal(
+    await remove(await current(), { [last.id]: last.change_token }),
+    "deleted",
+  );
+  assert.equal((await q("select * from moments")).length, 0);
+  assert.equal(await remove(latest), "missing");
+  await as(A);
+  await assert.rejects(
+    q("insert into moments(couple_id,plan_id,body) values($1,$2,'late')", [
+      room,
+      p.id,
+    ]),
+  );
+});
+test("pair corrections, goal history, quiz and atomic visit enforce authenticated ownership", async (t) => {
+  const { q, db, room, A, B, C, as } = await assetFixture(t, { budget: true });
+  await as(A);
+  const [goal] = await q(
+    "insert into goals(couple_id,title,unit,target) values($1,'Goal','km',1000) returning id",
+    [room],
+  );
+  const [e] = await q(
+    "insert into goal_entries(couple_id,goal_id,amount) values($1,$2,995) returning id",
+    [room, goal.id],
+  );
+  await assert.rejects(
+    q(
+      "insert into goal_entries(id,couple_id,goal_id,amount) values($1,$2,$3,995)",
+      [e.id, room, goal.id],
+    ),
+  );
+  await q(
+    "insert into songs(couple_id,title,artist,url) values($1,'title','artist','https://example.invalid/')",
+    [room],
+  );
+  await q(
+    "insert into wishes(couple_id,title,kind,private) values($1,'shared','좋아하는 것',false),($1,'secret','깜짝 선물',true)",
+    [room],
+  );
+  await q(
+    "insert into answers(couple_id,question,body) values($1,'walk','목적지 없이 산책')",
+    [room],
+  );
+  await q("insert into quiz_invites(couple_id,question) values($1,'walk')", [
+    room,
+  ]);
+  const [place] = await q(
+    "insert into places(couple_id,name,category) values($1,'Cafe','카페') returning *",
+    [room],
+  );
+  await as(C);
+  for (const table of ["wishes", "songs", "quiz_invites", "goal_entries"])
+    assert.deepEqual(await q("select * from " + table), []);
+  await assert.rejects(
+    q("insert into quiz_invites(couple_id,question) values($1,'walk')", [room]),
+  );
+  await as(B);
+  assert.equal((await q("select * from wishes")).length, 1);
+  assert.deepEqual(await q("select * from answers"), []);
+  assert.deepEqual(await q("select question from quiz_invites"), [
+    { question: "walk" },
+  ]);
+  await q(
+    "insert into answers(couple_id,question,body) values($1,'walk','예약한 맛집부터')",
+    [room],
+  );
+  assert.equal((await q("select * from answers")).length, 2);
+  for (const table of ["wishes", "songs", "goal_entries"]) {
+    assert.deepEqual(
+      await q(
+        "update " +
+          table +
+          " set " +
+          (table === "goal_entries" ? "amount=1" : "title='x'") +
+          " returning id",
+      ),
+      [],
+    );
+    assert.deepEqual(await q("delete from " + table + " returning id"), []);
+  }
+  const visit = (stars) =>
+    q("select save_visit_review($1,$2,'2025-01-01',$3,'hello','coffee')", [
+      place.id,
+      place.revision,
+      stars,
+    ]);
+  await assert.rejects(visit(6));
+  assert.equal(
+    (await q("select visited_on from places where id=$1", [place.id]))[0]
+      .visited_on,
+    null,
+  );
+  await visit(5);
+  await assert.rejects(visit(4));
+  await as(A);
+  assert.equal(
+    (await q("select * from place_reviews where place_id=$1", [place.id]))
+      .length,
+    1,
+  );
+  await q("update goal_entries set amount=10000");
+  await q("delete from goal_entries");
+  assert.equal((await q("select * from goal_changes")).length, 2);
+  for (const table of ["songs", "wishes"]) {
+    assert.ok(
+      (await q("update " + table + " set title='new' returning id")).length,
+    );
+    assert.ok((await q("delete from " + table + " returning id")).length);
+  }
+  await db.exec("reset role;set role anon");
+  for (const table of [
+    "wishes",
+    "songs",
+    "quiz_invites",
+    "goal_entries",
+    "goal_changes",
+  ])
+    await assert.rejects(q("select * from " + table));
+});
+test("upgrade preserves existing pair, covers, moment text, media, links and protections", async (t) => {
+  const read = (q) =>
+    Promise.all(
+      [
+        "select id,revision,author_id,title from plans",
+        "select id,author_id,body,plan_id from moments",
+        "select * from media",
+        "select cover_path from couples",
+        "select * from place_plan_links",
+        "select name from storage.objects",
+        "select user_id,slot from members order by slot",
+      ].map((s) => q(s)),
+    );
+  let old;
+  const { q, as, A, B } = await assetFixture(t, {
+    budget: true,
+    async beforeUX({ q, room, as, A, B }) {
+      await as(A);
+      const [p] = await q(
+        "insert into plans(couple_id,kind,title,start_day,end_day) values($1,'date','Hike',current_date,current_date) returning id",
+        [room],
+      );
+      const [c] = await q(
+        "insert into places(couple_id,name) values($1,'Park') returning id",
+        [room],
+      );
+      await q(
+        "insert into place_plan_links(couple_id,place_id,plan_id) values($1,$2,$3)",
+        [room, c.id, p.id],
+      );
+      const path = room + "/" + A + "/" + crypto.randomUUID() + ".jpg";
+      await q(
+        "insert into storage.objects(bucket_id,name) values('saitnal-media',$1)",
+        [path],
+      );
+      await q(
+        "insert into media(couple_id,path,mime,day,plan_id) values($1,$2,'image/jpeg',current_date,$3)",
+        [room, path, p.id],
+      );
+      await q("update couples set cover_path=$1", [path]);
+      await as(B);
+      await q(
+        "insert into moments(couple_id,plan_id,body) values($1,$2,'Still here')",
+        [room, p.id],
+      );
+      old = await read(q);
+    },
+  });
+  await as(B);
+  assert.deepEqual(await read(q), old);
+  await as(A);
+  await assert.rejects(
+    q("delete from media where path=(select cover_path from couples)"),
+  );
+  await assert.rejects(q("delete from plans"), /permission denied/);
+});

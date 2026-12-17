@@ -4,6 +4,8 @@ import type { Media } from "../lib/model";
 import { canRemove } from "../lib/album";
 import { check, db } from "../lib/db";
 import { flushCleanup } from "../lib/mediaActions";
+import { driveCommand } from "../lib/r2Client";
+import { isDrive } from "../lib/r2Transfer";
 import { useLocale } from "./Language";
 import { useRoom } from "./room";
 import { Dialog, Icon, Notice, useAction } from "./ui";
@@ -12,10 +14,12 @@ import styles from "./Album.module.css";
 
 export function DeleteMedia({
   items,
+  outside=0,
   onCancel,
   onDone,
 }: {
   items: Media[];
+  outside?:number;
   onCancel: () => void;
   onDone: (removed: string[]) => void;
 }) {
@@ -25,6 +29,7 @@ export function DeleteMedia({
   const [progress, setProgress] = useState(0);
   const selected = new Set(items.map((item) => item.id));
   const linked = space.placeMedia.some((link) => selected.has(link.media_id));
+  const hybrid = items.filter((item) => isDrive(item.path));
   const allowed =
     items.length > 0 &&
     items.every((m) => canRemove(m, uid, space.couple.cover_path));
@@ -33,8 +38,20 @@ export function DeleteMedia({
     void action.run(async () => {
       const removed: string[] = [];
       try {
-        for (let start = 0; start < items.length; start += 40) {
-          const batch = items.slice(start, start + 40);
+        for (const item of hybrid) {
+          const result = await driveCommand(uid)<{ ok: boolean }>({
+            action: "delete",
+            id: item.id,
+            confirmed: true,
+          });
+          if (!result.ok) throw Error();
+          clearMediaCache([item.path, item.thumbnail_path]);
+          removed.push(item.id);
+          setProgress(removed.length);
+        }
+        const legacy = items.filter((item) => !isDrive(item.path));
+        for (let start = 0; start < legacy.length; start += 40) {
+          const batch = legacy.slice(start, start + 40);
           const ids = (
             check(
               await db()
@@ -82,15 +99,20 @@ export function DeleteMedia({
               removed.length + "개만 삭제했어요. 나머지 항목을 확인해 주세요.",
               `Удалено ${removed.length} из ${items.length}. Проверь остальные файлы.`,
             )
-          : done
+          : hybrid.length
             ? t(
-                removed.length + "개를 삭제했어요.",
-                "Удалено файлов · " + removed.length,
+                "앨범에서 삭제했어요. 저장소에 남은 파일은 순서대로 정리해요.",
+                "Удалено из альбома. Оставшиеся файлы будут очищены по очереди.",
               )
-            : t(
-                "앨범에서 삭제했어요. 파일 정리는 연결되면 다시 시도할게요.",
-                "Удалено из альбома. Очистка хранилища продолжится после подключения.",
-              ),
+            : done
+              ? t(
+                  removed.length + "개를 삭제했어요.",
+                  "Удалено файлов · " + removed.length,
+                )
+              : t(
+                  "앨범에서 삭제했어요. 파일 정리는 연결되면 다시 시도할게요.",
+                  "Удалено из альбома. Очистка хранилища продолжится после подключения.",
+                ),
       );
     });
   }
@@ -109,6 +131,16 @@ export function DeleteMedia({
       }}
     >
       <div className="stack">
+        {outside>0 && <p className="error">{t("불러오지 않은 파일 "+outside+"개도 포함돼요.","В том числе файлы вне текущей страницы · "+outside)}</p>}
+        {items.some(m=>m.plan_id) && <p>{t("연결된 데이트에서도 사라져요.","Файлы исчезнут и из связанных свиданий.")}</p>}
+        {allowed && hybrid.length > 0 && (
+          <p>
+            {t(
+              "Drive 원본을 휴지통으로 이동하고 미리보기와 재생본도 삭제해요. 연결된 데이트에서도 사라져요.",
+              "Оригиналы на Диске переместятся в корзину. Миниатюры и копии для просмотра будут удалены, файлы исчезнут и из связанных свиданий.",
+            )}
+          </p>
+        )}
         {allowed && linked && (
           <p>
             {t(

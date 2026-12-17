@@ -1,13 +1,10 @@
 "use client";
 
+import { showSheet } from "./dialogStack";
 import { useLocale } from "./Language";
 import { placeText, placeCount, placeMessage } from "../lib/placeMessages";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import {
-  searchMessages,
-  usePlaceSearch,
-  type SearchStatus,
-} from "../lib/searchClient";
+import { searchMessages, usePlaceSearch, type SearchStatus } from "../lib/searchClient";
 import type { SearchResult } from "../lib/localSearch";
 import { validPoint } from "../lib/mapGeometry";
 import type { Place } from "../lib/model";
@@ -33,9 +30,7 @@ function readRecent(key: string): string[] {
   try {
     const list = JSON.parse(localStorage.getItem(key) || "[]");
     if (Array.isArray(list))
-      return list
-        .filter((q) => typeof q === "string" && q.trim() && q.length <= 80)
-        .slice(0, 5);
+      return list.filter((q) => typeof q === "string" && q.trim() && q.length <= 80).slice(0, 5);
   } catch {
     // Storage may be unavailable in a private browser session.
   }
@@ -70,10 +65,7 @@ function SearchPreview({
   onPin: Props["onPin"];
 }) {
   const tr = placeText(useLocale().lang);
-  const origin = useMemo(
-    () => ({ lat: item.lat, lng: item.lng }),
-    [item.lat, item.lng],
-  );
+  const origin = useMemo(() => ({ lat: item.lat, lng: item.lng }), [item.lat, item.lng]);
   const [pan, setPan] = useState<{ item: SearchResult; view: Viewport }>();
   const view = pan?.item === item ? pan.view : { center: origin, zoom: 17 };
   const [available, setAvailable] = useState(false);
@@ -98,9 +90,7 @@ function SearchPreview({
       </div>
       <div className={css.note}>
         <strong>{tr("지도에서 저장할 위치를 눌러 주세요")}</strong>
-        <p>
-          {tr("검색 결과는 저장하지 않아요. 직접 누른 위치만 등록 화면으로 가져와요.")}
-        </p>
+        <p>{tr("검색 결과는 저장하지 않아요. 직접 누른 위치만 등록 화면으로 가져와요.")}</p>
       </div>
       {!available && (
         <button className="link" onClick={() => onPin()}>
@@ -179,15 +169,7 @@ export function PlaceSearch(props: Props) {
   return <SearchDialog key={props.userId} {...props} />;
 }
 
-function SearchDialog({
-  initialQuery,
-  userId,
-  places,
-  close,
-  onFilter,
-  onSelect,
-  onPin,
-}: Props) {
+function SearchDialog({ initialQuery, userId, places, close, onFilter, onSelect, onPin }: Props) {
   const { lang, t } = useLocale();
   const tr = placeText(lang);
   const key = "saitnal:place-search:" + userId;
@@ -207,33 +189,22 @@ function SearchDialog({
   const preview = selection?.active;
   const query = value.trim();
   const saved = useMemo(
-    () =>
-      places.filter((p) => !p.archived_at && (!query || matchPlace(p, query))),
+    () => places.filter((p) => !p.archived_at && (!query || matchPlace(p, query))),
     [places, query],
   );
-
-  // Match Dialog's scroll lock phase when switching from the add sheet.
-  useEffect(() => {
-    const old = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = old;
-    };
-  }, []);
 
   useLayoutEffect(() => {
     const dialog = modal.current!;
     setRecent(readRecent(key));
-    dialog.showModal();
+    const release = showSheet(dialog);
     input.current?.focus({ preventScroll: true });
     return () => {
-      dialog.close();
+      release();
     };
   }, [key]);
 
   useLayoutEffect(() => {
-    if (preview)
-      modal.current?.querySelector("button")?.focus({ preventScroll: true });
+    if (preview) modal.current?.querySelector("button")?.focus({ preventScroll: true });
     else {
       previous.current?.focus({ preventScroll: true });
       previous.current = null;
@@ -250,8 +221,7 @@ function SearchDialog({
     }
   }
   function remember() {
-    if (query)
-      updateRecent([query, ...recent.filter((q) => q !== query)].slice(0, 5));
+    if (query) updateRecent([query, ...recent.filter((q) => q !== query)].slice(0, 5));
   }
   function change(next: string) {
     setValue(next);
@@ -272,15 +242,9 @@ function SearchDialog({
     void request(query);
   }
 
-  const back = () =>
-    preview ? select({ ...selection, active: false }) : close();
+  const back = () => (preview ? select({ ...selection, active: false }) : close());
   const web = (
-    <a
-      className={css.web}
-      href={naverSearch(query)}
-      target="_blank"
-      rel="noreferrer"
-    >
+    <a className={css.web} href={naverSearch(query)} target="_blank" rel="noreferrer">
       {tr("네이버지도에서 검색")} <Icon name="arrow" size={16} />
     </a>
   );
@@ -289,16 +253,19 @@ function SearchDialog({
       ref={modal}
       className={css.modal}
       aria-label={tr("장소 검색")}
+      onClick={(e) => {
+        if (e.target !== e.currentTarget) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)
+          back();
+      }}
       onCancel={(event) => {
         event.preventDefault();
         back();
       }}
     >
       <header className={css.header}>
-        <button
-          onClick={back}
-          aria-label={preview ? tr("검색 결과로 돌아가기") : tr("닫기")}
-        >
+        <button onClick={back} aria-label={preview ? tr("검색 결과로 돌아가기") : tr("닫기")}>
           <Icon name="left" /> {preview && tr("검색 결과로 돌아가기")}
         </button>
         {!preview && <h2>{tr("장소 검색")}</h2>}
@@ -393,9 +360,7 @@ function SearchDialog({
                       </button>
                       <button
                         aria-label={term + " " + tr("삭제")}
-                        onClick={() =>
-                          updateRecent(recent.filter((q) => q !== term))
-                        }
+                        onClick={() => updateRecent(recent.filter((q) => q !== term))}
                       >
                         <Icon name="close" size={17} />
                       </button>
@@ -410,9 +375,10 @@ function SearchDialog({
                   </h3>
                   {!!saved.length && (
                     <button
-                      aria-label={
-                        t("저장한 장소 " + saved.length + "곳 목록 보기", "Открыть список · " + placeCount(saved.length))
-                      }
+                      aria-label={t(
+                        "저장한 장소 " + saved.length + "곳 목록 보기",
+                        "Открыть список · " + placeCount(saved.length),
+                      )}
                       onClick={() => {
                         remember();
                         onFilter(query);
@@ -430,9 +396,7 @@ function SearchDialog({
                   </p>
                 )}
                 {saved.slice(0, 5).map((p) => {
-                  const owner = space.members.find(
-                    (m) => m.user_id === p.author_id,
-                  );
+                  const owner = space.members.find((m) => m.user_id === p.author_id);
                   return (
                     <button
                       className={css.place}
@@ -459,14 +423,17 @@ function SearchDialog({
                 })}
               </section>
               <p className={css.hint}>
-                {tr("이름, 메뉴, 지역으로 찾아보세요. 네이버 검색을 누르면 입력한 검색어만 네이버에 전달돼요.")}
+                {tr(
+                  "이름, 메뉴, 지역으로 찾아보세요. 네이버 검색을 누르면 입력한 검색어만 네이버에 전달돼요.",
+                )}
               </p>
             </>
           ) : (
             <>
               <div className={css.row}>
                 <button onClick={() => setNaver(false)}>
-                  <Icon name="left" size={15} /> {t("저장한 장소 " + saved.length + "곳", "Наши места · " + saved.length)}
+                  <Icon name="left" size={15} />{" "}
+                  {t("저장한 장소 " + saved.length + "곳", "Наши места · " + saved.length)}
                 </button>
                 {web}
               </div>

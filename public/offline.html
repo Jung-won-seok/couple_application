@@ -32,6 +32,9 @@
     <a href="/">다시 연결하기</a>
   </main>
   <script>
+    const retry=document.querySelector("a");
+    retry.href=location.href;
+    retry.onclick=e=>{e.preventDefault();location.reload()};
     let saved;
     try { saved = localStorage.getItem("saitnal:language"); } catch {}
     if (saved === "ru" || (!saved && /^ru(?:-|$)/i.test(navigator.language))) {

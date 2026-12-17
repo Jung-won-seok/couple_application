@@ -1,12 +1,12 @@
 "use client";
+import { showSheet } from "./dialogStack";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { message } from "../lib/db";
 import { protectWrite } from "../lib/appUpdate";
 import { useSignedUrl } from "./useSignedUrl";
 import { LanguageSwitch, useLocale } from "./Language";
 export const paths = {
-  trash:
-    "M3 6h18M10 10v7m4-7v7M5 6l1.2 14a1 1 0 0 0 1 1h9.6a1 1 0 0 0 1-1L19 6M9 6V3h6v3",
+  trash: "M3 6h18M10 10v7m4-7v7M5 6l1.2 14a1 1 0 0 0 1 1h9.6a1 1 0 0 0 1-1L19 6M9 6V3h6v3",
   check: "M5 12l4.5 4.5L19 7",
   sort: "M7 20V4M3 8l4-4 4 4M17 4v16m-4-4 4 4 4-4",
   play: "M6 4l13 8-13 8z",
@@ -135,25 +135,28 @@ export function Dialog({
     onClose();
   }
   useEffect(() => {
-    const el = ref.current;
-    const previous = document.activeElement;
-    el?.showModal();
-    const old = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      el?.close();
-      document.body.style.overflow = old;
-      if (previous instanceof HTMLElement)
-        previous.focus({ preventScroll: true });
-    };
+    return showSheet(ref.current!);
   }, []);
   return (
     <dialog
       ref={ref}
+      onClick={(event) => {
+        const sheet = event.currentTarget;
+        if (event.target !== sheet) return;
+        const rect = sheet.getBoundingClientRect();
+        if (
+          event.clientX < rect.left ||
+          event.clientX > rect.right ||
+          event.clientY < rect.top ||
+          event.clientY > rect.bottom
+        )
+          close();
+      }}
       onChangeCapture={() => {
         changed.current = true;
       }}
       onCancel={(e) => {
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
         close();
       }}
@@ -163,12 +166,7 @@ export function Dialog({
       <div className="dialog-head">
         <h2>{title}</h2>
         {!hasLanguagePicker && <LanguageSwitch compact />}
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={close}
-          aria-label={label("닫기")}
-        >
+        <button type="button" className="icon-btn" onClick={close} aria-label={label("닫기")}>
           <Icon name="close" />
         </button>
       </div>
@@ -181,13 +179,7 @@ export function Dialog({
     </dialog>
   );
 }
-export function Field({
-  label,
-  children,
-}: {
-  label: string;
-  children: ReactNode;
-}) {
+export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="field">
       <span>{label}</span>
@@ -233,7 +225,7 @@ export function SignedMedia({
   className?: string;
   mime: string;
 }) {
-  const { url, failed, retry } = useSignedUrl(path);
+  const { url, failed, retry } = useSignedUrl(path, false, "poster");
   const { t } = useLocale();
   const [broken, setBroken] = useState("");
   if (failed || broken === url)
@@ -257,12 +249,6 @@ export function SignedMedia({
       />
     );
   return (
-    <img
-      src={url}
-      alt={alt}
-      className={className}
-      loading="lazy"
-      onError={() => setBroken(url)}
-    />
+    <img src={url} alt={alt} className={className} loading="lazy" onError={() => setBroken(url)} />
   );
 }

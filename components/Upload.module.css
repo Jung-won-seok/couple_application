@@ -14,6 +14,21 @@
 .fields :is(input, select) {
   scroll-margin-bottom: 90px;
 }
+.drive {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--blue-dark);
+  background: var(--lav);
+  overflow-wrap: anywhere;
+}
+.drive button {
+  height: auto;
+  padding-block: 10px;
+}
 .place {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

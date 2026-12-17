@@ -10,24 +10,43 @@ import { usePresence } from "./usePresence";
 const memory = new Map<string, number>();
 function elapsed(key: string) {
   let last = memory.get(key) ?? 0;
-  try { last = Math.max(last, Number(localStorage.getItem(key)) || 0); } catch {}
+  try {
+    last = Math.max(last, Number(localStorage.getItem(key)) || 0);
+  } catch {}
   return Date.now() - last;
 }
 function mark(key: string) {
   const now = Date.now();
   memory.set(key, now);
-  try { localStorage.setItem(key, String(now)); } catch {}
+  try {
+    localStorage.setItem(key, String(now));
+  } catch {}
 }
 
-export function useWelcome(uid: string | null | undefined, space: Space | null | undefined, atHome: boolean) {
+export function useWelcome(
+  uid: string | null | undefined,
+  space: Space | null | undefined,
+  atHome: boolean,
+) {
+  const [reduced, setReduced] = useState(false);
+  useEffect(() => {
+    const query = matchMedia("(prefers-reduced-motion: reduce)");
+    const change = () => {
+      setReduced(query.matches);
+      if (query.matches) setMotion(null);
+    };
+    change();
+    query.addEventListener("change", change);
+    return () => query.removeEventListener("change", change);
+  }, []);
   const [clock, setClock] = useState(koreaClock);
   const [visit, setVisit] = useState(0);
   const [visible, setVisible] = useState(true);
   const [motion, setMotion] = useState<Welcome | null>(null);
   const played = useRef("");
   const greetedPartner = useRef(false);
-  const me = space?.members.find(member => member.user_id === uid);
-  const partner = space?.members.find(member => member.user_id !== uid);
+  const me = space?.members.find((member) => member.user_id === uid);
+  const partner = space?.members.find((member) => member.user_id !== uid);
   const together = usePresence(me?.user_id, partner?.user_id);
   const events = space ? celebrations(space.couple.start_day, space.members, clock.today) : [];
   const special = events.length > 0;
@@ -44,11 +63,11 @@ export function useWelcome(uid: string | null | undefined, space: Space | null |
       const next = koreaClock();
       setClock(next);
       // All time-of-day boundaries in Korea are on the hour.
-      timer = window.setTimeout(tick, 3600000 - Date.now() % 3600000 + 30);
+      timer = window.setTimeout(tick, 3600000 - (Date.now() % 3600000) + 30);
     }
     function resume() {
       tick();
-      if (!document.hidden) setVisit(n => n + 1);
+      if (!document.hidden) setVisit((n) => n + 1);
     }
     tick();
     document.addEventListener("visibilitychange", resume);
@@ -61,9 +80,13 @@ export function useWelcome(uid: string | null | undefined, space: Space | null |
   }, []);
 
   useEffect(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setMotion(null);
+      return;
+    }
     if (!meeting) {
       greetedPartner.current = false;
-      setMotion(current => current === "meet" ? null : current);
+      setMotion((current) => (current === "meet" ? null : current));
     }
     if (!uid || !ready) {
       setMotion(null);
@@ -79,7 +102,13 @@ export function useWelcome(uid: string | null | undefined, space: Space | null |
       const returning = played.current !== session;
       // Staying online for longer than the cooldown is still one encounter.
       if (meeting && greetedPartner.current) return;
-      const mode = chooseWelcome(special, meeting, returning, elapsed(soloKey), elapsed(meetingKey));
+      const mode = chooseWelcome(
+        special,
+        meeting,
+        returning,
+        elapsed(soloKey),
+        elapsed(meetingKey),
+      );
       if (mode === "celebrate") {
         if (!returning) return;
         const { data, error } = await db().rpc("claim_saitnal_event");
@@ -116,7 +145,10 @@ export function useWelcome(uid: string | null | undefined, space: Space | null |
 
   return {
     ...clock,
-    person: me?.slot === 2 ? "yana" as const : "won" as const,
-    events, together, motion, skip: () => setMotion(null),
+    person: me?.slot === 2 ? ("yana" as const) : ("won" as const),
+    events,
+    together,
+    motion: reduced ? null : motion,
+    skip: () => setMotion(null),
   };
 }

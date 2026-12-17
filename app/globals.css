@@ -405,11 +405,11 @@ html:lang(ru) .summary strong {
   font-size: 16px;
 }
 html:lang(ru) .month-bar h2 {
-  text-transform: capitalize;
+  text-transform: none;
 }
 @media (max-width: 430px) {
   html:lang(ru) .tabs > button {
-    font-size: 10.5px;
+    font-size: clamp(11px, 2.95vw, 12px);
   }
   html:lang(ru) .page-head h1 {
     font-size: 25px;
@@ -584,8 +584,9 @@ html:lang(ru) .month-bar h2 {
   gap: 2px;
   flex: 1;
   min-height: 52px;
-  color: #777589;
-  font-size: 11px;
+  color: #68677a;
+  font-size: 12px;
+  line-height:16px;
   font-weight: 600;
   border-radius: 15px;
 }
@@ -632,7 +633,7 @@ html:lang(ru) .month-bar h2 {
   font-weight: 550;
 }
 .cell.faded {
-  color: #a4a1ad;
+  color: #74717f;
 }
 .cell.is-today b {
   text-decoration: underline;
@@ -1181,3 +1182,47 @@ html[data-keyboard] .dialog-head,
 html[data-keyboard] .sticky-action {
   position: static;
 }
+
+/* The action row never overlays the last field, including stacked dates. */
+.dialog[open]:has(> .plan-editor) {
+  display:flex; flex-direction:column; overflow:hidden; padding-bottom:0;
+}
+.dialog:has(> .plan-editor) > .dialog-head {position:static; flex:none}
+.plan-editor {display:flex; flex-direction:column; min-height:0}
+.plan-scroll {min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:4px 3px 12px; scroll-padding:12px}
+.plan-scroll > * {flex-shrink:0}
+.plan-actions {flex:none; padding:8px 0 calc(8px + env(safe-area-inset-bottom))}
+.plan-actions button {min-height:46px}
+html[data-keyboard] .plan-actions {padding-bottom:8px}
+.account-button, .pair-names, .goal-card .section-head h2 { min-width:0; }
+.account-button svg, .goal-card .mini-pill { flex-shrink:0; }
+.pair-names { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.dialog-head h2, .plan-main strong, .list-row strong, .summary strong {
+  display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;
+  overflow:hidden; overflow-wrap:anywhere;
+}
+.dialog-head h2,html:lang(ru) .dialog-head h2{font-size:1.1875rem;line-height:1.35}
+.full-title,.goal-card h2,.entry-row span { overflow-wrap:anywhere; }
+.goal-card .mini-pill { white-space:nowrap; font-variant-numeric:tabular-nums; }
+.goal-card summary { padding-block:12px; min-height:44px; cursor:pointer; }
+.goal-card .section-head { flex-wrap:wrap; }
+.record a.music-link, .author-actions, .pin-actions, .translation-label, .entry-row {
+  display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-height:44px;
+}
+.entry-row, .translation-label { justify-content:space-between; }
+.entry-row { border-bottom:1px solid #e7e5ef; }
+.pin-actions { padding:4px 0; align-items:stretch; }
+.pin-actions:empty {display:none}
+.pin-actions button { flex:1 1 120px; padding:8px; font-size:14px; min-height:44px; }
+.language-options > .error {display:block;margin-top:8px;padding:12px;line-height:1.5;background:#fff2f4;border-radius:12px;overflow-wrap:anywhere}
+.link,.danger,.account-button,.language-toggle,.record a.music-link { min-width:44px;min-height:44px; }
+.error, .link.danger {color:#8d334e}
+@media(prefers-reduced-motion:no-preference) {
+  button {transition:background-color 120ms,color 120ms,transform 85ms}
+}
+.saved-info {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:12px;border-radius:12px;background:#eeecfb}
+.goal-title {flex:1 1 150px;max-width:100%;min-width:0;overflow-wrap:anywhere}
+.goal-title summary {font-size:17px;line-height:24px;font-weight:650;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;padding:0}
+.goal-title summary::before {content:"▸ ";color:var(--blue)}
+.goal-title[open] summary::before {content:"▾ "}
+.goal-card progress {accent-color:#4846bc}

@@ -31,6 +31,8 @@ import { Character } from "./Character";
 import { useRoom } from "./room";
 import styles from "./Account.module.css";
 import { LanguageSwitch, useLocale } from "./Language";
+import { DriveConsentSettings, StorageSettings } from "./StorageSettings";
+import { useDriveNotice } from "./DriveNotice";
 
 const people = [
   { id: "won", name: "원석", greeting: "wag" },
@@ -65,7 +67,7 @@ export function Gate() {
   const canLogin = configured && !action.busy && person !== null;
   const error =
     feedback === "invalid"
-      ? "비밀번호는 숫자 4자리로 입력해 주세요."
+      ? t("숫자 4자리 PIN을 입력해 주세요.","Введи ПИН-код из четырёх цифр.")
       : feedback === "submitted"
         ? action.error
         : "";
@@ -173,13 +175,13 @@ export function Gate() {
             <input
               key={person}
               name="password"
-              aria-label={t("비밀번호", "ПИН-код")}
+              aria-label={t("4자리 PIN", "ПИН-код из четырёх цифр")}
               aria-describedby="pin-format"
               aria-invalid={feedback === "invalid"}
               type={visible ? "text" : "password"}
               placeholder={
                 person
-                  ? t("숫자 4자리 비밀번호", "ПИН из 4 цифр")
+                  ? t("숫자 4자리 PIN", "ПИН-код из 4 цифр")
                   : t("캐릭터를 골라 주세요", "Выбери персонажа")
               }
               inputMode="numeric"
@@ -202,8 +204,8 @@ export function Gate() {
               type="button"
               aria-label={
                 visible
-                  ? t("비밀번호 숨기기", "Скрыть ПИН-код")
-                  : t("비밀번호 보기", "Показать ПИН-код")
+                  ? t("PIN 숨기기", "Скрыть ПИН-код")
+                  : t("PIN 보기", "Показать ПИН-код")
               }
               disabled={!canLogin}
               onClick={() => setVisible(!visible)}
@@ -225,7 +227,7 @@ export function Gate() {
             </button>
           </div>
           <span className={styles.srOnly} id="pin-format">
-            {t("숫자 4자리를 입력해 주세요.", "Введи четыре цифры.")}
+            {t("숫자 4자리 PIN을 입력해 주세요.", "Введи ПИН-код из четырёх цифр.")}
           </span>
           <Notice text={error} />
           <button className={styles.enter} disabled={!canLogin}>
@@ -275,19 +277,28 @@ export function Locked() {
   );
 }
 
-export function Settings() {
+export function Settings({storage=false}:{storage?:boolean}) {
   const { t } = useLocale();
   const { space, uid, open, refresh, today, notify } = useRoom();
   const a = useAction();
   const me = space.members.find((m) => m.user_id === uid)!;
   const [dirty, setDirty] = useState(false);
-  const sharedPhoto = albumProvider() === "r2";
+  const provider = albumProvider();
+  const sharedPhoto = provider !== "supabase";
+  const [hasPhoto, setHasPhoto] = useState(false);
+  const drive = useDriveNotice(hasPhoto && provider === "drive");
   const cover = useRef<ReturnType<typeof coverUpload> | null>(null);
   function releaseCover() {
     void cover.current?.dispose();
     cover.current = null;
   }
-  useEffect(() => releaseCover, [uid]);
+  useEffect(
+    () => () => {
+      void cover.current?.dispose(false);
+      cover.current = null;
+    },
+    [uid],
+  );
   // A refresh while the form is open shouldn't make an untouched field
   // look like a local edit that overwrites the other device's change.
   const [initial] = useState({
@@ -304,6 +315,8 @@ export function Settings() {
       const file = f.get("photo") as File;
       let photo: string | null = null;
       if (file?.size) {
+        if (!drive.allowed)
+          throw new Error("원본 보관에 동의한 뒤 다시 시도해 주세요.");
         if (sharedPhoto) {
           cover.current ??= coverUpload(
             file,
@@ -312,6 +325,7 @@ export function Settings() {
             today,
             albumTransport(uid),
             { startTransfer, finishTransfer, abandonTransfer },
+            provider,
           );
           photo = await cover.current.save();
         } else {
@@ -361,6 +375,10 @@ export function Settings() {
       }}
     >
       <LanguageSwitch />
+      {me.slot === 1 && <StorageSettings initialOpen={storage} uid={uid} />}
+      {me.slot === 2 && process.env.NEXT_PUBLIC_SAITNAL_STORAGE === "drive" && (
+        <DriveConsentSettings uid={uid} />
+      )}
       <form onSubmit={submit} className="stack" onChange={() => setDirty(true)}>
         <div className={styles.identity}>
           <Icon name="us" size={18} />
@@ -423,11 +441,18 @@ export function Settings() {
             name="photo"
             disabled={a.busy}
             aria-describedby={sharedPhoto ? "cover-note" : undefined}
-            onChange={releaseCover}
+            onChange={(e) => {
+              releaseCover();
+              setHasPhoto(!!e.currentTarget.files?.length);
+            }}
           />
         </Field>
+        {drive.notice}
         <Notice text={a.error} />
-        <button className="primary" disabled={a.busy || !dirty}>
+        <button
+          className="primary"
+          disabled={a.busy || !dirty || !drive.allowed}
+        >
           {a.busy
             ? t("처리 중…", "Сохранение…")
             : t("프로필 저장", "Сохранить профиль")}

@@ -1,14 +1,30 @@
+import { once } from "node:events";
+import { createRelayServer } from "../scripts/r2-relay.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { test } from "node:test";
+import { before, beforeEach, afterEach, after, test } from "node:test";
+import { assetFixture } from "./assets-fixture.mjs";
+import { relay } from "../lib/server/r2Relay.ts";
+import { budget, mockBudgetSnapshot } from "../lib/server/budget.ts";
 import { POST } from "../app/api/media/route.ts";
 import { transferBlob } from "../lib/r2Transfer.ts";
-import { matchesMedia, r2Store } from "../lib/server/r2.ts";
+import { matchesMedia } from "../lib/server/r2.ts";
 
 // Never read live project settings or let a request leave the test process.
-const room = randomUUID(),
-  owner = randomUUID(),
-  partner = randomUUID();
+let fixture, room, owner, partner;
+before(async () => {
+  fixture = await assetFixture({ after() {} }, { budget: true });
+  ({ room, A: owner, B: partner } = fixture);
+});
+after(async () => fixture?.db.close());
+beforeEach(async () => {
+  await fixture.db.exec("begin;set role service_role");
+  const snapshot = { ...mockBudgetSnapshot(), account: config.R2_ACCOUNT_ID };
+  await fixture.q("select public.r2_budget('sync',$1)", [
+    JSON.stringify(snapshot),
+  ]);
+});
+afterEach(async () => fixture.db.exec("rollback"));
 const bucket = "local-album";
 const config = {
   NEXT_PUBLIC_SUPABASE_URL: "https://project.example.test",
@@ -18,6 +34,9 @@ const config = {
   NEXT_PUBLIC_SAITNAL_R2_IMAGE_MIB: "50",
   SAITNAL_LOGIN_SECRET: "2".repeat(64),
   SUPABASE_SERVICE_ROLE_KEY: "server-test",
+  R2_RELAY_URL: "https://private-relay.example.test",
+  R2_RELAY_ALLOW_ORIGIN: "https://saitnal.example.test",
+  R2_RELAY_SECRET: "f".repeat(64),
   R2_ACCOUNT_ID: "a".repeat(32),
   R2_BUCKET: bucket,
   R2_ACCESS_KEY_ID: "TESTACCESS",
@@ -60,12 +79,13 @@ function mock(t) {
     verified: [],
     removed: [],
     error: null,
+    physical: [],
   };
   const nil = (status) => new Response(null, { status });
   const json = (obj) => Response.json(obj);
   const stage = (path) => "/" + bucket + "/pending/" + path;
   const permanent = (path) => "/" + bucket + "/" + path;
-  function database(url, headers, body) {
+  async function database(url, headers, body) {
     const user = headers.get("authorization")?.slice(7);
     const endpoint = url.pathname.split("/").at(-1);
     const id = url.searchParams.get("id")?.slice(3);
@@ -86,6 +106,23 @@ function mock(t) {
     assert.equal(headers.get("apikey"), config.SUPABASE_SERVICE_ROLE_KEY);
     const payload = JSON.parse(body);
     switch (endpoint) {
+      case "r2_transfer_lease":
+        return json(
+          (
+            await fixture.q("select public.r2_transfer_lease($1) result", [
+              JSON.stringify(payload.item),
+            ])
+          )[0].result,
+        );
+      case "r2_budget":
+        return json(
+          (
+            await fixture.q("select public.r2_budget($1,$2) result", [
+              payload.operation,
+              JSON.stringify(payload.input),
+            ])
+          )[0].result,
+        );
       case "r2_upload_state":
         return json(
           payload.owner_id !== owner
@@ -120,7 +157,7 @@ function mock(t) {
         throw new Error("unexpected endpoint " + endpoint);
     }
   }
-  function storage(url, method, headers, body) {
+  async function storage(url, method, headers, body) {
     assert.equal(
       url.hostname,
       config.R2_ACCOUNT_ID + ".r2.cloudflarestorage.com",
@@ -129,10 +166,36 @@ function mock(t) {
       headers.get("authorization"),
       /^AWS4-HMAC-SHA256 Credential=TESTACCESS\//,
     );
+    state.physical.push({ method, query: url.search, headers });
     const key = url.pathname;
     const item = state.objects.get(key);
     const query = url.searchParams;
+    if ((method === "PUT" && !query.has("uploadId")) || query.has("uploads"))
+      assert.equal(headers.get("x-amz-storage-class"), "STANDARD");
     if (query.has("uploadId")) assert.equal(query.get("uploadId"), rawUploadId);
+    if (method === "PUT" && !headers.has("x-amz-copy-source")) {
+      assert.equal(headers.get("x-amz-content-sha256"), "UNSIGNED-PAYLOAD");
+      if (item && !query.has("uploadId")) return nil(412);
+      assert.ok(body instanceof ReadableStream);
+      let size = 0;
+      let bytes;
+      for await (const chunk of body) {
+        if (!size) bytes = Buffer.from(chunk.subarray(0, 256));
+        size += chunk.byteLength;
+      }
+      assert.equal(size, Number(headers.get("content-length")));
+      if (query.has("uploadId"))
+        state.parts.set(Number(query.get("partNumber")), size);
+      else {
+        assert.equal(headers.get("if-none-match"), "*");
+        state.objects.set(key, {
+          mime: headers.get("content-type"),
+          size,
+          bytes,
+        });
+      }
+      return new Response(null, { headers: { etag: marker } });
+    }
     if (method === "POST" && query.has("uploads")) {
       return new Response(
         "<InitiateMultipartUploadResult><UploadId>" +
@@ -187,6 +250,21 @@ function mock(t) {
           })
         : nil(404);
     if (method === "GET") {
+      if (!item) return nil(404);
+      if (!headers.has("if-match")) {
+        const range = headers.get("range");
+        const segment = range ? item.bytes.slice(1, 4) : item.bytes;
+        const h = {
+          "content-type": item.mime,
+          "content-length": String(segment.length),
+          "accept-ranges": "bytes",
+        };
+        if (range) {
+          assert.equal(range, "bytes=1-3");
+          h["content-range"] = "bytes 1-3/" + item.size;
+        }
+        return new Response(segment, { status: range ? 206 : 200, headers: h });
+      }
       assert.equal(headers.get("range"), "bytes=0-255");
       assert.equal(headers.get("if-match"), marker);
       const sample = Buffer.alloc(Math.min(256, item.size));
@@ -209,8 +287,8 @@ function mock(t) {
       const url = new URL(input.url ?? input);
       const headers = new Headers(init.headers);
       if (url.origin === config.NEXT_PUBLIC_SUPABASE_URL)
-        return database(url, headers, init.body);
-      return storage(url, init.method, headers, init.body);
+        return await database(url, headers, init.body);
+      return await storage(url, init.method, headers, init.body);
     } catch (error) {
       state.error = error;
       throw error;
@@ -220,6 +298,21 @@ function mock(t) {
     if (state.error) throw state.error;
   });
   return Object.assign(state, { stage, permanent });
+}
+
+async function upload(signed, data) {
+  const res = await relay(
+    new Request(signed.url, {
+      method: "PUT",
+      headers: {
+        ...signed.headers,
+        "Content-Length": String(data.size),
+        Origin: config.R2_RELAY_ALLOW_ORIGIN,
+      },
+      body: data,
+    }),
+  );
+  return { status: res.status, etag: res.headers.get("etag") };
 }
 
 test("R2 route rejects unbound accounts, missing configuration, forged keys and excessive requests", async (t) => {
@@ -261,23 +354,27 @@ test("R2 route rejects unbound accounts, missing configuration, forged keys and 
 test("single upload, thumbnail and original use the same opaque server ID and never attest spoofed bytes", async (t) => {
   const s = mock(t);
   const item = { id: randomUUID(), mime: "image/jpeg", size: jpeg.length };
-  const session = await command({
-    ...item,
-    action: "start",
-    author_id: partner,
-    path: "unrelated",
-  });
+  assert.equal(
+    (
+      await post({
+        ...item,
+        action: "start",
+        author_id: partner,
+        path: "unrelated",
+      })
+    ).status,
+    403,
+  );
+  const session = await command({ ...item, action: "start" });
   assert.notEqual(session.id, item.id);
   assert.equal(
     session.path,
     [room, owner, "r2", session.id + ".jpg"].join("/"),
   );
-  assert.equal(session.headers["if-none-match"], "*");
-  assert.equal(new URL(session.url).pathname, s.stage(session.path));
-  assert.equal(
-    new URL(session.url).searchParams.get("X-Amz-SignedHeaders"),
-    "content-length;content-type;host;if-none-match",
-  );
+  assert.equal(new URL(session.url).origin, config.R2_RELAY_URL);
+  assert.equal(new URL(session.url).pathname, "/v1/media");
+  assert.ok(!session.url.includes("X-Amz-") && !session.url.includes(owner));
+  assert.equal((await upload(session, new Blob([jpeg]))).status, 200);
   s.objects.set(s.stage(session.path), {
     bytes: Buffer.from("malformed"),
     size: jpeg.length,
@@ -311,18 +408,22 @@ test("single upload, thumbnail and original use the same opaque server ID and ne
   assert.equal(s.verified.at(-1).path, ts.path);
   s.live = { ...s.verified[0], thumbnail_path: ts.path };
   process.env.NEXT_PUBLIC_SAITNAL_STORAGE = "supabase";
-  const read = { action: "read", path: receipt.path, download: true };
+  const read = { action: "read", id: receipt.id, download: true };
   const signed = await (await post(read, partner)).json();
   assert.ok(
     signed.expires > Date.now() && signed.expires <= Date.now() + 600_000,
   );
-  assert.match(
-    new URL(signed.url).searchParams.get("response-content-disposition"),
-    /^attachment/,
-  );
+  const streamed = await relay(new Request(signed.url));
+  assert.equal(streamed.status, 200);
+  assert.match(streamed.headers.get("content-disposition"), /^attachment/);
+  assert.deepEqual(Buffer.from(await streamed.arrayBuffer()), jpeg);
   assert.equal(
-    (await post({ ...read, path: read.path.replace(".jpg", ".mov") }, partner))
-      .status,
+    (
+      await post(
+        { ...read, path: receipt.path.replace(".jpg", ".mov") },
+        partner,
+      )
+    ).status,
     403,
   );
   assert.equal(
@@ -364,14 +465,12 @@ test("a 51 MiB video resumes at the first missing part and a multipart session i
     remember: (ticket) => {
       uploadId = ticket;
     },
-    put: async ({ url }, slice) => {
-      const params = new URL(url).searchParams;
-      assert.equal(params.get("uploadId"), rawUploadId);
-      const part = Number(params.get("partNumber"));
+    put: async (signed, slice) => {
+      assert.ok(!signed.url.includes("uploadId"));
+      const part = s.parts.size + 1;
       history.push(part);
       if (part === 3 && offline) return { status: 502 };
-      s.parts.set(part, slice.size);
-      return { status: 200, etag: marker };
+      return upload(signed, slice);
     },
   };
   await assert.rejects(transferBlob(args));
@@ -390,6 +489,11 @@ test("a 51 MiB video resumes at the first missing part and a multipart session i
   offline = false;
   const r = await transferBlob({ ...args, uploadId });
   assert.deepEqual(history, [1, 2, 3, 3, 3, 3, 4, 5, 6, 7]);
+  assert.ok(
+    s.physical.some((p) =>
+      /uploadId=test%2Fshared%3D%2B%2Fupload/.test(p.query),
+    ),
+  );
   assert.equal(s.verified[0].file_size, size);
   assert.equal(s.verified[0].path, r.path);
   assert.equal(s.objects.size, 1);
@@ -490,27 +594,212 @@ test("content signatures distinguish QuickTime, MP4, HEIC and unsupported format
   assert.equal(matchesMedia(Buffer.from("<html>"), "image/jpeg"), false);
 });
 
-test("R2 query signing encodes multipart IDs with RFC 3986 canonical escaping", (t) => {
-  mock(t);
-  t.mock.timers.enable({
-    apis: ["Date"],
-    now: Date.parse("2026-12-15T01:02:03Z"),
+test("exact 90% including the pending/copy overlap blocks before any R2 call and a smaller retry is allowed", async (t) => {
+  const s = mock(t);
+  await budget("sync", { ...mockBudgetSnapshot(), bytes: 8_700_000_000 });
+  const body = {
+    action: "start",
+    id: randomUUID(),
+    mime: "video/mp4",
+    size: 150_000_000,
+  };
+  const rejected = await post(body);
+  assert.equal(rejected.status, 507);
+  assert.deepEqual(await rejected.json(), {
+    reason: "storage",
+    projected: 9_000_000_000,
   });
-  const { url } = r2Store().direct(
-    "PUT",
-    "pending/x",
-    { uploadId: rawUploadId, partNumber: "1" },
-    { "content-type": "video/mp4" },
-    8 * mib,
-  );
-  assert.match(
-    url,
-    /uploadId=test%2Fshared%3D%2B%2Fupload&X-Amz-Signature=[a-f0-9]{64}$/,
-  );
-  // Fixed vector generated separately with Python urllib.parse and hmac.
+  assert.equal(s.physical.length, 0);
+  assert.equal((await budget("status")).reserved, 0);
+  const ok = await command({ ...body, size: 100 });
+  assert.equal((await budget("status")).reserved, 200);
+  assert.equal((await command({ ...body, size: 100 })).id, ok.id);
+  assert.equal((await budget("status")).reserved, 200);
+  assert.equal((await post({ ...body, size: 101 })).status, 409);
+  assert.equal((await budget("status")).reserved, 200);
+});
+
+test("physical PUT repeats consume A, every Range and HEAD consumes B even on the same playback grant", async (t) => {
+  const s = mock(t);
+  const item = { mime: "image/jpeg", id: randomUUID(), size: jpeg.length };
+  const session = await command({ ...item, action: "start" });
+  assert.equal((await upload(session, new Blob([jpeg.slice(1)]))).status, 413);
+  assert.equal((await budget("status")).a, 0);
+  assert.equal((await upload(session, new Blob([jpeg]))).status, 200);
+  assert.equal((await upload(session, new Blob([jpeg]))).status, 412);
+  assert.equal((await budget("status")).a, 2);
+  const { id } = await command({ ...item, action: "finish" });
+  s.live = s.verified[0];
+  const snap = await budget("status");
+  assert.equal(snap.bytes, jpeg.length);
+  assert.equal(snap.reserved, 0);
+  assert.equal(snap.a, 3);
+  assert.equal(snap.b, 8);
+  assert.equal((await upload(session, new Blob([jpeg]))).status, 403);
+  const { url } = await command({ action: "read", id });
+  assert.equal((await budget("status")).b, snap.b);
+  assert.equal((await relay(new Request(url, { method: "HEAD" }))).status, 200);
+  for (let i = 0; i < 2; i++) {
+    const range = await relay(
+      new Request(url, { headers: { Range: "bytes=1-3" } }),
+    );
+    assert.equal(range.status, 206);
+    assert.equal(
+      range.headers.get("Content-Range"),
+      "bytes 1-3/" + jpeg.length,
+    );
+    assert.equal(range.headers.get("cache-control"), "private, no-store");
+    assert.deepEqual(Buffer.from(await range.arrayBuffer()), jpeg.slice(1, 4));
+  }
+  assert.equal((await budget("status")).b, snap.b + 3);
   assert.equal(
-    new URL(url).searchParams.get("X-Amz-Signature"),
-    "88da06fe9eea0cb7c484b8286d485bc4049e3573ffcda15f1745d14fe34ae171",
+    (await relay(new Request(url, { headers: { Range: "bytes=1-2,4-5" } })))
+      .status,
+    416,
   );
-  assert.ok(!url.includes(config.R2_SECRET_ACCESS_KEY));
+  assert.equal(
+    (
+      await relay(
+        new Request(url, {
+          headers: { Origin: "https://outside.example.test" },
+        }),
+      )
+    ).status,
+    403,
+  );
+  const tampered = url.replace("?grant=", "?grant=xxx");
+  assert.equal((await relay(new Request(tampered))).status, 403);
+  await budget("sync", { ...mockBudgetSnapshot(), b: 8_999_999 });
+  const physical = s.physical.length;
+  assert.equal((await relay(new Request(url))).status, 507);
+  assert.equal((await post({ action: "read", id })).status, 507);
+  assert.equal(s.physical.length, physical);
+});
+
+test("failed quota sync and external Class A changes invalidate new work and previously issued grants", async (t) => {
+  const s = mock(t);
+  const body = {
+    action: "start",
+    id: randomUUID(),
+    mime: "image/jpeg",
+    size: jpeg.length,
+  };
+  const session = await command(body);
+  const before = s.physical.length;
+  const [out] = await fixture.q("select public.r2_budget('sync',$1) result", [
+    JSON.stringify({
+      ...mockBudgetSnapshot(),
+      account: config.R2_ACCOUNT_ID,
+      a: 900_000,
+    }),
+  ]);
+  assert.ok(out.result.ok);
+  assert.equal((await upload(session, new Blob([jpeg]))).status, 507);
+  await budget("failed");
+  assert.equal((await post({ ...body, id: randomUUID() })).status, 507);
+  assert.equal(s.physical.length, before);
+  assert.equal((await budget("status")).reserved, 2 * jpeg.length);
+});
+
+test("lease SQL rejects concurrent owners, anonymous or client calls and never grants access to private upload state", async () => {
+  const { q, as, service } = fixture;
+  const item = {
+    operation: "acquire",
+    owner,
+    id: randomUUID(),
+    lease: randomUUID(),
+  };
+  const call = async (update = {}) =>
+    (
+      await q("select public.r2_transfer_lease($1) result", [
+        JSON.stringify({ ...item, ...update }),
+      ])
+    )[0].result;
+  assert.ok(await call());
+  assert.equal(await call({ lease: randomUUID() }), null);
+  assert.equal(await call({ owner: partner }), null);
+  assert.ok(await call({ operation: "release" }));
+  assert.ok(await call({ lease: randomUUID() }));
+  await as(owner);
+  await fixture.db.exec("savepoint client");
+  await assert.rejects(call(), /permission denied/);
+  await fixture.db.exec("rollback to client");
+  await assert.rejects(
+    q("select * from saitnal_private.r2_transfer_leases"),
+    /permission denied/,
+  );
+  await fixture.db.exec("rollback to client;set role anon");
+  await assert.rejects(call(), /permission denied/);
+  await fixture.db.exec("rollback to client");
+  await service();
+});
+
+test("actual loopback Node server streams a PUT and a 206 response with opaque grants, renewed after expiry", async (t) => {
+  const realFetch = globalThis.fetch;
+  const s = mock(t);
+  const server = createRelayServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const local = (url) =>
+    "http://127.0.0.1:" +
+    server.address().port +
+    "/v1/media" +
+    new URL(url).search;
+  const item = { id: randomUUID(), mime: "image/jpeg", size: jpeg.length };
+  const session = await command({ ...item, action: "start" });
+  const preflight = await realFetch(local(session.url), {
+    method: "OPTIONS",
+    headers: { Origin: config.R2_RELAY_ALLOW_ORIGIN },
+  });
+  assert.equal(preflight.status, 204);
+  assert.equal(
+    preflight.headers.get("access-control-allow-origin"),
+    config.R2_RELAY_ALLOW_ORIGIN,
+  );
+  const put = await realFetch(local(session.url), {
+    method: "PUT",
+    headers: session.headers,
+    body: jpeg,
+  });
+  assert.equal(put.status, 200);
+  assert.equal(put.headers.get("etag"), marker);
+  const { id } = await command({ ...item, action: "finish" });
+  s.live = s.verified[0];
+  const grant = await command({ action: "read", id });
+  const play = (url) =>
+    realFetch(local(url), { headers: { range: "bytes=1-3" } });
+  const response = await play(grant.url);
+  assert.equal(response.status, 206);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), jpeg.slice(1, 4));
+  const clock = t.mock.method(Date, "now", () => grant.expires + 1);
+  assert.equal((await play(grant.url)).status, 403);
+  clock.mock.restore();
+  const renewal = await command({ action: "read", id });
+  assert.notEqual(renewal.url, grant.url);
+  assert.equal((await play(renewal.url)).status, 206);
+  s.live = null;
+  assert.equal((await play(renewal.url)).status, 403);
+});
+
+test("missing relay settings never issue direct grants, high usage pauses background poster work", async (t) => {
+  const s = mock(t);
+  const item = {
+    id: randomUUID(),
+    mime: "image/jpeg",
+    size: jpeg.length,
+    action: "start",
+  };
+  process.env.R2_RELAY_SECRET = "";
+  assert.equal((await post(item)).status, 503);
+  assert.equal(s.physical.length, 0);
+  process.env.R2_RELAY_SECRET = config.R2_RELAY_SECRET;
+  s.live = { id: item.id, author_id: owner };
+  await budget("sync", { ...mockBudgetSnapshot(), a: 800000 });
+  const result = await post({ ...item, legacy: true, thumbnail: true });
+  assert.equal(result.status, 507);
+  assert.equal((await result.json()).reason, "preview-paused");
+  assert.equal(s.physical.length, 0);
 });

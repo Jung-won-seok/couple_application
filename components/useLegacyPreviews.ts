@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { bucket, check, db } from "../lib/db";
 import type { Media } from "../lib/model";
 import { makeThumbnail } from "../lib/thumbnail";
-import { isR2, transferBlob } from "../lib/r2Transfer";
+import { isDrive, isR2, StoragePaused, transferBlob } from "../lib/r2Transfer";
 import { mediaCommand } from "../lib/r2Client";
 import { signMedia } from "./useSignedUrl";
 import { useRoom } from "./room";
@@ -74,6 +74,11 @@ export function useLegacyPreviews(items: Media[]) {
   const { uid, refresh } = useRoom();
   const [failed, setFailed] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [requested, select] = useState<Set<string>>(new Set());
+  const missing = items.filter(
+    (m) => m.author_id === uid && !m.thumbnail_path && !isDrive(m.path),
+  );
   const [attempt, retry] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -87,7 +92,12 @@ export function useLegacyPreviews(items: Media[]) {
     const candidates = items
       .filter(
         (m) =>
-          m.author_id === uid && !m.thumbnail_path && !failed.includes(m.id),
+          requested.has(m.id) &&
+          m.author_id === uid &&
+          !isDrive(m.path) &&
+          !(paused && isR2(m.path)) &&
+          !m.thumbnail_path &&
+          !failed.includes(m.id),
       )
       .sort(
         (a, b) =>
@@ -116,8 +126,12 @@ export function useLegacyPreviews(items: Media[]) {
         try {
           if (await createPreview(item, signal)) updated = true;
           else reserved.push(item);
-        } catch {
+        } catch (error) {
           if (!signal.aborted) errors.push(item.id);
+          if (error instanceof StoragePaused && !signal.aborted) {
+            setPaused(true);
+            break;
+          }
         }
       }
       if (signal.aborted) return;
@@ -130,7 +144,8 @@ export function useLegacyPreviews(items: Media[]) {
       if (updated) await refresh();
       // A second device may have a 120s lease. Polling will normally bring
       // its result first. If not, retry after expiry without a tight loop.
-      if (!signal.aborted && candidates.length) schedule(more ? 800 : 121_000);
+      if (!signal.aborted && candidates.length && !errors.length)
+        schedule(more ? 800 : 121_000);
     };
     setBusy(false);
     schedule(550);
@@ -142,12 +157,15 @@ export function useLegacyPreviews(items: Media[]) {
       document.removeEventListener("visibilitychange", next);
       window.removeEventListener("online", next);
     };
-  }, [items, uid, refresh, attempt, failed]);
+  }, [items, uid, refresh, attempt, requested, failed, paused]);
   return {
     busy,
+    remaining: missing.filter((m) => !requested.has(m.id)).length,
+    generate: () => select(new Set(missing.slice(0, 4).map((m) => m.id))),
     failed: items.filter((m) => !m.thumbnail_path && failed.includes(m.id))
       .length,
     retry: () => {
+      setPaused(false);
       setFailed([]);
       retry((n) => n + 1);
     },

@@ -257,11 +257,13 @@ function CardRow({ card, reload, edit }: CardProps) {
           {date}
         </time>
       </header>
+      {canTranslate && <div className="translation-label"><small>{original?t("원문","Оригинал"):t("직접 번역","Перевод автора")}</small>
+        <button className="link" onClick={()=>{setOriginal(!original);setExpanded(true)}}>{original?t("번역 보기","Показать перевод"):t("원문 보기","Показать оригинал")}</button></div>}
       {text.title && <h3 lang={text.titleLang}>{text.title}</h3>}
       <p ref={bodyRef} lang={text.bodyLang} className={expanded ? undefined : styles.preview}>
         {text.body}
       </p>
-      {(truncated || canTranslate) && (
+      {truncated && (
         <div className={styles.actions}>
           {truncated && (
             <button
@@ -272,17 +274,7 @@ function CardRow({ card, reload, edit }: CardProps) {
               {expanded ? t("접기", "Свернуть") : t("전체 읽기", "Читать целиком")}
             </button>
           )}
-          {canTranslate && (
-            <button
-              className="link"
-              onClick={() => {
-                setOriginal(!original);
-                setExpanded(true);
-              }}
-            >
-              {original ? t("번역 보기", "Показать перевод") : t("원문 보기", "Показать оригинал")}
-            </button>
-          )}
+
         </div>
       )}
       {uid === card.author_id && (

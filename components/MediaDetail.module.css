@@ -126,6 +126,7 @@
     opacity: 0.28;
   }
 }
+.startPlayback { position:absolute; z-index:2; left:50%; top:50%; transform:translate(-50%,-50%); min-height:52px; padding:12px 24px; border-radius:30px; color:white; background:#4846bc; font-size:16px; }
 
 .zoom {
   position: absolute;
@@ -156,6 +157,29 @@
 .problem button {
   padding-inline: 20px;
 }
+.playback {
+  position: relative;
+  align-self: end;
+  margin-bottom: 8px;
+  max-height: calc(100% - 8px);
+  width: min(calc(100% - 32px), 330px);
+  background: rgb(19 18 36 / 86%);
+  border-radius: 22px;
+  text-wrap: pretty;
+  font-size: 14px;
+}
+.playback button {
+  padding-block: 8px;
+  color: white;
+}
+.playback button:first-of-type {
+  color: #312c49;
+  background: #f1edff;
+  font-weight: 650;
+}
+.surface .poster {
+  opacity: 0.74;
+}
 
 .bottom {
   padding: 6px 12px 10px;
@@ -180,6 +204,8 @@
   word-break: normal;
 }
 
+.description p:not([data-expanded="true"]) {overflow:hidden}
+.description p[data-expanded="true"] {max-height: min(32dvh, 20em);overscroll-behavior: contain}
 .description button {
   display: inline-flex;
   align-items: center;

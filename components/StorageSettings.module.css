@@ -1,0 +1,124 @@
+.panel {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  margin-block: 12px;
+  background: #fafaff;
+  color: var(--ink);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.panel summary {
+  cursor: pointer;
+  min-height: 44px;
+  padding: 12px 14px;
+  color: var(--blue-dark);
+  font-weight: 700;
+}
+.body,
+.actions,
+.connection {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.body {
+  padding: 0 14px 16px;
+}
+.body p,
+.history span {
+  font-size: 13px;
+  color: var(--muted);
+}
+.body p:empty {
+  display: none;
+}
+.body button {
+  background: var(--lav);
+  color: var(--blue-dark);
+  font-size: 14px;
+  line-height: 1.4;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 13px;
+  font-weight: 650;
+}
+.actions,
+.connection {
+  gap: 6px;
+}
+.actions button:first-child {
+  background: var(--blue);
+  color: white;
+}
+.meta,
+.connection,
+.breakdown,
+.history {
+  background: white;
+  border-radius: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+}
+.meter {
+  --bar: #5754c7;
+}
+.meter[data-stage="info"] {
+  --bar: #206497;
+}
+.meter[data-stage="warning"] {
+  --bar: #a45714;
+}
+.meter[data-stage="blocked"] {
+  --bar: #ae2751;
+}
+.meter strong {
+  color: var(--bar);
+}
+.meter div,
+.breakdown div {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.meter progress {
+  display: block;
+  width: 100%;
+  accent-color: var(--bar);
+  border-radius: 6px;
+  overflow: hidden;
+  border: 0;
+  height: 7px;
+  margin-block: 6px;
+}
+.meter progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.meter progress::-webkit-progress-value {
+  background: var(--bar);
+}
+.limit {
+  padding: 12px;
+  border-radius: 11px;
+  background: #fff0f2;
+}
+.limit p,
+.connection p[role="alert"] {
+  color: #8c1842;
+}
+.breakdown dd {
+  margin: 0;
+}
+.history {
+  max-height: 18rem;
+  overflow-y: auto;
+  margin-top: 8px;
+}
+.history:empty {
+  display: none;
+}
+.history li + li {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  margin-top: 8px;
+}

@@ -7,7 +7,11 @@ export type AlbumEntry = Pick<Media, "id" | "plan_id" | "mime">;
 export function previewPath(item: Media) {
   return (
     item.thumbnail_path ||
-    (item.mime.startsWith("video/") || item.file_size ? null : item.path)
+    (item.mime.startsWith("video/") ||
+    item.file_size ||
+    item.path.split("/")[2] === "drive"
+      ? null
+      : item.path)
   );
 }
 
@@ -195,7 +199,12 @@ export async function drainCleanup(
         const r2 = job.path.startsWith(prefix + "r2/");
         for (const path of [job.path, job.thumbnail_path]) {
           if (!path) continue;
-          if (!path.startsWith(prefix) || path.includes("..")) return false;
+          if (
+            !path.startsWith(prefix) ||
+            path.includes("..") ||
+            path.startsWith(prefix + "drive/")
+          )
+            return false;
           if (path.startsWith(prefix + "r2/") !== r2) return false;
           if (!r2) paths.add(path);
         }

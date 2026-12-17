@@ -1,3 +1,4 @@
+import { BudgetError } from "../../../lib/server/budget.ts";
 import { mediaRequest } from "../../../lib/server/media.ts";
 import { MediaError, requireMedia } from "../../../lib/server/r2.ts";
 
@@ -44,6 +45,10 @@ export async function POST(request: Request) {
     return reply(200, await mediaRequest(auth.slice(7), body));
   } catch (error) {
     // Upstream errors may contain signed URLs. Never forward or log them.
+    if (error instanceof BudgetError)
+      return reply(507, { reason: error.reason, projected: error.projected, blocked:error.blocked });
+    if (error instanceof MediaError && error.reason)
+      return reply(error.status, { reason: error.reason });
     return reply(
       error instanceof MediaError
         ? error.status

@@ -1,4 +1,5 @@
 "use client";
+import { StoragePaused } from "../lib/r2Transfer";
 
 import {
   memo,
@@ -29,8 +30,10 @@ import {
   startTransfer,
 } from "../lib/uploadStorage";
 import { flushCleanup } from "../lib/mediaActions";
+import { isDrive } from "../lib/r2Transfer";
 import { useLocale } from "./Language";
 import { useRoom } from "./room";
+import { useDriveNotice } from "./DriveNotice";
 import { Dialog, Field, Icon } from "./ui";
 import styles from "./Upload.module.css";
 
@@ -40,6 +43,11 @@ type Job = UploadItem & {
   prepared?: Prepared;
   status: "waiting" | "sending" | "failed" | "done";
   message?: string;
+  percent?: number;
+  bytes?: number;
+  stage?: "transfer" | "verify" | "preview" | "register";
+  limit?: StoragePaused["limit"];
+  limited?: boolean;
 };
 
 const Picture = memo(function Picture({ job }: { job: Job }) {
@@ -74,6 +82,31 @@ function statusMessage(text: string, { t, translate }: Locale) {
 }
 function statusText(job: Job, individual: boolean, locale: Locale) {
   const { t } = locale;
+  if (job.limit) {
+    const { description, projected, reason } = job.limit;
+    const requests = reason === "a" || reason === "b";
+    const unit = requests
+      ? t("건", "запр.")
+      : reason === "storage"
+        ? t("GB", "ГБ")
+        : t("GB·월", "ГБ·мес.");
+    return (
+      locale.translate(description) +
+      (projected && projected > 0
+        ? t(" 예상 ", " Прогноз ") +
+          (requests ? projected : projected / 1e9).toLocaleString(
+            locale.locale,
+            { maximumFractionDigits: 9 },
+          ) +
+          " " +
+          unit
+        : "")
+    );
+  }
+  if (job.status === "sending" && job.stage === "verify")
+    return t("전송 완료 · 원본 확인 중", "Файл передан. Проверяем оригинал.");
+  if (job.status === "sending" && job.stage === "transfer")
+    return t("원본 전송 ", "Загрузка оригинала ") + (job.percent ?? 0) + "%";
   if (job.message) return statusMessage(job.message, locale);
   if (!job.prepared) return t("미리보기 준비 중", "Подготовка миниатюры");
   if (!job.prepared.preview)
@@ -85,10 +118,10 @@ function statusText(job: Job, individual: boolean, locale: Locale) {
   return (
     (individual ? locale.date(job.prepared.day, true) + " · " : "") +
     (size < 1024
-      ? Math.ceil(size) + t("KB", " КБ")
+      ? Math.ceil(size) + t(" KiB", " КиБ")
       : (size / 1024).toLocaleString(locale.locale, {
           maximumFractionDigits: 1,
-        }) + t("MB", " МБ"))
+        }) + t(" MiB", " МиБ"))
   );
 }
 
@@ -105,6 +138,7 @@ export function Upload({
   const locale = useLocale();
   const { t, translate } = locale;
   const provider = albumProvider();
+  const drive = useDriveNotice(provider === "drive");
   const limit = (type: string) => mediaLimit(type, provider) / (1024 * 1024);
   const photoLimit = limit("image/jpeg");
   const movieLimit = limit("video/mp4");
@@ -131,6 +165,7 @@ export function Upload({
   const [day, setDay] = useState<string | null>(null);
   const [individual, setIndividual] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [askStop, setAskStop] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [excluded, setExcluded] = useState<ExcludedFile[]>([]);
   const active = useRef<AbortController | null>(null);
@@ -142,6 +177,7 @@ export function Upload({
   const pending = jobs.filter((job) => job.status !== "done");
   const done = jobs.length - pending.length;
   const failed = jobs.filter((job) => job.status === "failed");
+  const limited = failed.some((job) => job.limited);
   const current = jobs.find((job) => job.status === "sending");
   const useFileDays = individual && pending.length > 1;
   const firstDay = pending[0]?.prepared?.day ?? plan?.start_day ?? today;
@@ -155,8 +191,13 @@ export function Upload({
       active.current?.abort();
       for (const controller of preparing.values()) controller.abort();
       // An in-flight insert will settle before save() clears its own staging.
+      // iOS can terminate the sheet without confirming cancellation. A
+      // verified but unattached original remains recoverable on reselection.
       if (!active.current && pending.size)
-        void discard(uid, Array.from(pending.values()));
+        void discard(
+          uid,
+          Array.from(pending.values()).filter((m) => !isDrive(m.path)),
+        );
     };
   }, [uid]);
 
@@ -223,6 +264,14 @@ export function Upload({
 
   function close() {
     if (active.current) {
+      if (!stopping) setAskStop(true);
+      return;
+    }
+    leave();
+  }
+  function stopTransfer() {
+    setAskStop(false);
+    if (active.current) {
       if (!stopping) {
         setStopping(true);
         active.current.abort();
@@ -235,7 +284,7 @@ export function Upload({
 
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (active.current || !pending.length) return;
+    if (active.current || limited || !pending.length || !drive.allowed) return;
     const form = new FormData(e.currentTarget);
     const planId = place ? null : String(form.get("plan") ?? "") || null;
     const controller = new AbortController();
@@ -246,7 +295,14 @@ export function Upload({
       pending,
       signal,
       async (job) => {
-        update(job.id, { status: "sending", message: "미리보기 준비 중" });
+        update(job.id, {
+          status: "sending",
+          limit: undefined,
+          stage: undefined,
+          percent: 0,
+          bytes: 0,
+          message: "미리보기 준비 중",
+        });
         const prepared = await job.ready;
         signal.throwIfAborted();
         staged.current.set(job.id, job);
@@ -266,7 +322,8 @@ export function Upload({
           },
           transport,
           signal,
-          (message) => update(job.id, { message }),
+          (message, percent, bytes, stage) =>
+            update(job.id, { message, percent, bytes, stage }),
         );
         staged.current.delete(job.id);
         finishTransfer(uid, job);
@@ -275,6 +332,8 @@ export function Upload({
       (job, error) =>
         update(job.id, {
           status: "failed",
+          limit: error instanceof StoragePaused ? error.limit : undefined,
+          limited: error instanceof StoragePaused && error.limited,
           message:
             error instanceof Error ? error.message : "다시 시도해 주세요.",
         }),
@@ -282,9 +341,15 @@ export function Upload({
 
     if (mounted.current && completed.size) await refresh().catch(() => {});
     active.current = null;
+    setAskStop(false);
     if (signal.aborted) {
       if (staged.current.size)
-        void discard(uid, Array.from(staged.current.values()));
+        void discard(
+          uid,
+          Array.from(staged.current.values()).filter(
+            (m) => mounted.current || !isDrive(m.path),
+          ),
+        );
       staged.current.clear();
     }
     if (!mounted.current) return;
@@ -295,9 +360,13 @@ export function Upload({
       notify(
         signal.aborted
           ? t(
-              "전송을 중단했어요." +
+              "전송을 중단했어요. 남은 " +
+                (jobs.length - total) +
+                "개는 다시 골라 주세요." +
                 (total ? " 저장한 " + total + "개는 유지돼요." : ""),
-              "Загрузка остановлена." +
+              "Загрузка остановлена. Выбери оставшиеся файлы снова (" +
+                (jobs.length - total) +
+                ")." +
                 (total ? " Сохранено файлов · " + total : ""),
             )
           : excluded.length
@@ -330,6 +399,36 @@ export function Upload({
       dirty={!busy && pending.length > 0}
       confirmDiscard={!busy && !done}
     >
+      {askStop && busy && (
+        <Dialog
+          title={t("업로드를 멈출까요?", "Остановить загрузку?")}
+          onClose={() => setAskStop(false)}
+        >
+          <div className="stack">
+            <p>
+              {t(
+                "이미 저장한 파일은 유지돼요.",
+                "Уже сохранённые файлы останутся.",
+              )}
+            </p>
+            <button
+              type="button"
+              className="primary"
+              autoFocus
+              onClick={() => setAskStop(false)}
+            >
+              {t("계속 올리기", "Продолжить загрузку")}
+            </button>
+            <button
+              type="button"
+              className="secondary danger"
+              onClick={stopTransfer}
+            >
+              {t("업로드 중단", "Остановить загрузку")}
+            </button>
+          </div>
+        </Dialog>
+      )}
       <form
         className={styles.form}
         aria-busy={busy}
@@ -397,17 +496,22 @@ export function Upload({
                     `사진 최대 ${photoLimit}MiB · 영상 최대 ${movieLimit}MiB`,
                     `Фото до ${photoLimit} МиБ · видео до ${movieLimit} МиБ`,
                   )}
-              {provider === "r2" && (
+              {provider !== "supabase" && (
                 <>
                   <br />
                   {t(
-                    "앱을 종료하면 파일을 다시 선택해야 해요.",
-                    "После закрытия приложения нужно заново выбрать файлы.",
+                    provider === "drive"
+                      ? "앱이 종료되면 같은 파일을 다시 선택해 전송을 이어가세요."
+                      : "앱을 종료하면 파일을 다시 선택해야 해요.",
+                    provider === "drive"
+                      ? "Если приложение закроется, выбери те же файлы для продолжения."
+                      : "После закрытия приложения нужно заново выбрать файлы.",
                   )}
                 </>
               )}
             </p>
           </div>
+          {drive.notice}
           {!!excluded.length && (
             <div className={styles.excluded}>
               <strong role="status">
@@ -551,16 +655,13 @@ export function Upload({
                     : offline
                       ? t("연결 대기 중", "Ждём подключения")
                       : current?.message
-                        ? statusMessage(current.message, locale)
+                        ? statusText(current, false, locale)
                         : t("목록 갱신 중", "Обновление")}
                 </span>
                 <progress
-                  value={
-                    done +
-                    Number(current?.message?.match(/(\d+)%$/)?.[1] ?? 0) / 100
-                  }
-                  max={jobs.length}
-                  aria-label={t("전체 저장 진행", "Ход загрузки")}
+                  value={current?.bytes ?? (done === jobs.length ? 1 : 0)}
+                  max={current?.file.size || 1}
+                  aria-label={t("현재 원본 전송량", "Передано байтов")}
                 />
                 <small>
                   {stopping
@@ -588,16 +689,15 @@ export function Upload({
                     `저장 완료 ${done}개 · 실패 ${failed.length}개`,
                     `Сохранено ${done} · ошибок ${failed.length}`,
                   )}
-                  <br />
-                  {failed.every((job) => job.message === failed[0].message)
-                    ? statusMessage(
-                        failed[0].message ?? "다시 시도해 주세요.",
-                        locale,
-                      )
-                    : t(
-                        "파일 목록에서 각각의 실패 사유를 확인해 주세요.",
-                        "Посмотри причины ошибок в списке файлов.",
-                      )}
+                  {!limited && (
+                    <span>
+                      {" "}
+                      ·{" "}
+                      {offline
+                        ? t("연결 대기 중", "Ждём подключения")
+                        : t("다시 보낼 수 있어요.", "Можно отправить ещё раз.")}
+                    </span>
+                  )}
                 </p>
               )}
               {pending.length === 0 && done > 0 ? (
@@ -608,26 +708,36 @@ export function Upload({
                 <button
                   type="submit"
                   className="primary wide"
-                  disabled={!pending.length}
+                  disabled={
+                    limited ||
+                    !pending.length ||
+                    !drive.allowed ||
+                    (!!failed.length && offline)
+                  }
                 >
-                  {failed.length === pending.length && failed.length
+                  {limited
                     ? t(
-                        "실패한 " + failed.length + "개 다시 시도",
-                        "Повторить неудачные загрузки · " + failed.length,
+                        "제한이 풀린 뒤 다시 선택해 주세요",
+                        "Выбери файлы снова после снятия ограничения",
                       )
-                    : place
-                      ? pending.length
-                        ? t(
-                            pending.length + "장 저장",
-                            "Сохранить фото · " + pending.length,
-                          )
-                        : t("사진 저장", "Сохранить фото")
-                      : t(
-                          (pending.length ? pending.length + "개 " : "") +
-                            "앨범에 저장",
-                          "В альбом" +
-                            (pending.length ? " · " + pending.length : ""),
-                        )}
+                    : failed.length === pending.length && failed.length
+                      ? t(
+                          "실패한 " + failed.length + "개 다시 시도",
+                          "Повторить неудачные загрузки · " + failed.length,
+                        )
+                      : place
+                        ? pending.length
+                          ? t(
+                              pending.length + "장 저장",
+                              "Сохранить фото · " + pending.length,
+                            )
+                          : t("사진 저장", "Сохранить фото")
+                        : t(
+                            (pending.length ? pending.length + "개 " : "") +
+                              "앨범에 저장",
+                            "В альбом" +
+                              (pending.length ? " · " + pending.length : ""),
+                          )}
                 </button>
               )}
             </>

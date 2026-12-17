@@ -1,7 +1,9 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { albumProvider, mediaLimit } from "../upload.ts";
 import { MediaError, r2Store, requireMedia } from "./r2.ts";
+import { budget } from "./budget.ts";
+import { grant, relayConfig } from "./r2Grant.ts";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const extensions = new Map(
@@ -29,7 +31,7 @@ const options = {
   detectSessionInUrl: false,
 };
 
-async function membership(token: string) {
+export async function membership(token: string) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   requireMedia(url && key, 503);
@@ -52,7 +54,13 @@ async function membership(token: string) {
     !member.error && isId(room) && [1, 2].includes(member.data?.slot),
     403,
   );
-  return { client, owner: user.id, room, url };
+  return {
+    client,
+    owner: user.id,
+    room,
+    url,
+    slot: member.data!.slot as 1 | 2,
+  };
 }
 
 type Member = Awaited<ReturnType<typeof membership>>;
@@ -60,7 +68,7 @@ type Store = ReturnType<typeof r2Store>;
 type Body = Record<string, unknown>;
 
 // Never attach the user's Authorization header to the privileged client.
-// Only the four narrow verification and cleanup procedures use this client.
+// Only the narrow verification, lease and cleanup procedures use this client.
 function verifier(member: Member) {
   const service = process.env.SUPABASE_SERVICE_ROLE_KEY;
   requireMedia(service, 503);
@@ -72,6 +80,8 @@ function verifier(member: Member) {
   }
   const args = (id: string) => ({ media_id: id, owner_id: member.owner });
   return {
+    lease: (item: Body) =>
+      rpc("r2_transfer_lease", { item: { ...item, owner: member.owner } }),
     state: (id: string) => rpc("r2_upload_state", args(id)),
     abandon: (id: string, path: string) =>
       rpc("r2_abandon_upload", { ...args(id), original_path: path }),
@@ -114,61 +124,151 @@ function idFor(member: Member, local: string, mime: string) {
   ].join("-");
 }
 function ticket(key: string, size: number, remoteId: string) {
-  const encoded = Buffer.from(remoteId).toString("base64url");
-  const mac = derive(["multipart", key, size, encoded]).toString("base64url");
-  return [size, encoded, mac].join(".");
-}
-function openTicket(key: string, raw: unknown, size?: number) {
-  requireMedia(typeof raw === "string" && raw.length < 4096);
-  const fields = raw.split(".");
-  requireMedia(fields.length === 3, 403);
-  const [length, encoded, mac] = fields;
-  const expected = derive(["multipart", key, Number(length), encoded]);
-  const supplied = Buffer.from(mac || "", "base64url");
-  requireMedia(
-    encoded &&
-      (!size || size === Number(length)) &&
-      supplied.length === expected.length &&
-      timingSafeEqual(supplied, expected),
-    403,
-  );
-  return Buffer.from(encoded, "base64url").toString("utf8");
+  // Only a resumability checksum leaves the server. It grants no access.
+  return derive(["multipart", key, size, remoteId]).toString("base64url");
 }
 
-async function read(member: Member, store: Store, body: Body) {
-  requireMedia(typeof body.path === "string" && body.path.length < 256);
-  const [room, owner, provider, name, extra] = body.path.split("/");
-  const id = name?.split(".")[0];
+type Db = ReturnType<typeof verifier>;
+type Lease = {
+  remote: string | null;
+  original: number | null;
+  originalPlan: number | null;
+  posterPlan: number | null;
+  poster: number | null;
+  save: (
+    operation: "multipart" | "confirmed" | "planned",
+    fields: Body,
+  ) => Promise<void>;
+};
+
+// One control/PUT operation at a time for a media item, across server
+// processes. A retry cannot create another set of multipart objects.
+async function locked<T>(
+  db: Db,
+  id: string,
+  run: (state: Lease) => Promise<T>,
+) {
+  const lease = randomUUID();
+  const submit = (operation: string, fields: Body = {}) =>
+    db.lease({ id, lease, operation, ...fields });
+  const data = await submit("acquire");
+  requireMedia(data, 409);
+  try {
+    return await run({
+      ...data,
+      save: async (operation, fields) => {
+        requireMedia(await submit(operation, fields), 409);
+      },
+    });
+  } finally {
+    // Lost replies retain the lease for at most 15 min, never free bytes.
+    await submit("release").catch(() => {});
+  }
+}
+
+function checkTicket(
+  key: string,
+  size: number,
+  raw: unknown,
+  remote: string | null,
+) {
+  requireMedia(remote && typeof raw === "string", 403);
+  const expected = Buffer.from(ticket(key, size, remote));
+  const supplied = Buffer.from(raw);
   requireMedia(
-    room === member.room &&
-      isId(owner) &&
-      provider === "r2" &&
-      isId(id) &&
-      !extra,
+    supplied.length === expected.length && timingSafeEqual(supplied, expected),
     403,
   );
+  return remote;
+}
+
+function jobId(id: string, thumbnail: boolean) {
+  return "legacy:" + id + (thumbnail ? ":poster" : ":original");
+}
+
+export async function registeredPath(
+  member: Member,
+  id: string,
+  thumbnail: boolean,
+) {
+  requireMedia(isId(id), 403);
   const { data, error } = await member.client
     .from("media")
     .select("author_id,path,thumbnail_path")
-    .eq("couple_id", room)
+    .eq("couple_id", member.room)
     .eq("id", id)
     .maybeSingle();
+  requireMedia(!error && data && isId(data.author_id), 403);
+  const base = [member.room, data.author_id, "r2", id].join("/");
+  const path = thumbnail ? data.thumbnail_path : data.path;
   requireMedia(
-    !error &&
-      data &&
-      data.author_id === owner &&
-      (data.path === body.path || data.thumbnail_path === body.path),
+    thumbnail
+      ? path === base + ".thumb.jpg"
+      : Array.from(extensions.values()).some(
+          (ext) => path === base + "." + ext,
+        ),
     403,
   );
-  return store.direct(
-    "GET",
-    body.path,
-    body.download === true
-      ? {
-          "response-content-disposition": 'attachment; filename="' + name + '"',
-        }
-      : {},
-  );
+  return path as string;
+}
+
+// The relay only accepts authenticated, server-generated intents. Never
+// allow the browser to specify a key, upload owner or R2 upload ID.
+export async function stagePart(
+  member: Member,
+  item: {
+    id: string;
+    mime: string;
+    thumbnail: boolean;
+    total: number;
+    part?: number;
+    remote?: string;
+  },
+  request: Request,
+) {
+  const { id, mime, thumbnail, total, part, remote } = item;
+  const db = verifier(member);
+  return locked(db, id, async (lease) => {
+    const state = await db.state(id);
+    requireMedia(state === "open" || (thumbnail && state === "active"), 403);
+    requireMedia(!(thumbnail ? lease.poster : lease.original), 409);
+    requireMedia(
+      (thumbnail ? lease.posterPlan : lease.originalPlan) === total,
+      409,
+    );
+    const size = part
+      ? Math.min(partSize, total - (part - 1) * partSize)
+      : total;
+    requireMedia(
+      request.body && request.headers.get("content-length") === String(size),
+      413,
+    );
+    requireMedia(
+      !request.headers.has("content-encoding") &&
+        request.headers.get("content-type") === mime,
+      415,
+    );
+    requireMedia(
+      extensions.has(mime) && (!part || (remote && lease.remote === remote)),
+      403,
+    );
+    const key =
+      "pending/" +
+      [member.room, member.owner, "r2", id].join("/") +
+      "." +
+      (thumbnail ? "thumb.jpg" : extensions.get(mime));
+    const store = r2Store({ id: jobId(id, thumbnail), bytes: total * 2 });
+    return store.streamPut(
+      key,
+      mime,
+      size,
+      request.body,
+      request.signal,
+      part && remote
+        ? { uploadId: remote, partNumber: String(part) }
+        : undefined,
+    );
+  });
 }
 
 async function cleanup(
@@ -176,6 +276,7 @@ async function cleanup(
   store: Store,
   db: ReturnType<typeof verifier>,
   id: string,
+  lease: Lease,
 ) {
   const { data, error } = await member.client
     .from("media_cleanup")
@@ -196,14 +297,28 @@ async function cleanup(
       (!data.thumbnail_path || data.thumbnail_path === base + ".thumb.jpg"),
     403,
   );
+  if (lease.remote) {
+    await store.remove("pending/" + data.path, lease.remote);
+    await lease.save("multipart", { remote: null });
+  }
   const paths = [data.path, base + ".thumb.jpg"];
   await Promise.all(
     paths.flatMap((key) => [store.remove(key), store.remove("pending/" + key)]),
   );
   requireMedia(
-    !(await Promise.all(paths.map(store.exists))).some(Boolean),
+    !(
+      await Promise.all(
+        paths.flatMap((name) => [
+          store.exists(name),
+          store.exists("pending/" + name),
+        ]),
+      )
+    ).some(Boolean),
     502,
   );
+  for (const thumbnail of [false, true]) {
+    await budget("remove", { id: jobId(id, thumbnail) });
+  }
   if ((await db.ack(id, data.path)) !== true) {
     // A second tab may have completed the same job. Only accept an actual ACK.
     const check = await member.client
@@ -218,12 +333,36 @@ async function cleanup(
 
 export async function mediaRequest(token: string, body: Body) {
   const member = await membership(token);
-  const store = r2Store();
+  const unbound = r2Store();
   const { action, mime, size, uploadId } = body;
-  if (action === "read") return read(member, store, body);
-  requireMedia(isId(body.id));
+  requireMedia(
+    !["path", "author_id", "owner", "key", "driveId", "verified"].some(
+      (k) => k in body,
+    ),
+    403,
+  );
+  if (action === "read") {
+    requireMedia(isId(body.id), 403);
+    const thumbnail = body.thumbnail === true;
+    await registeredPath(member, body.id, thumbnail);
+    await budget("check", { b: 1 });
+    return grant({
+      token,
+      kind: "read",
+      id: body.id,
+      thumbnail,
+      download: body.download === true,
+    });
+  }
+  const local = body.id;
+  requireMedia(isId(local));
   const db = verifier(member);
-  if (action === "cleanup") return cleanup(member, store, db, body.id);
+  if (action === "cleanup") {
+    requireMedia((await db.state(local)) === "closed", 403);
+    return locked(db, local, (lease) =>
+      cleanup(member, unbound, db, local, lease),
+    );
+  }
   const thumbnail = body.thumbnail === true;
   const legacy = body.legacy === true;
   requireMedia(!legacy || thumbnail);
@@ -235,138 +374,187 @@ export async function mediaRequest(token: string, body: Body) {
   );
   const original = thumbnail && !legacy ? body.originalMime : mime;
   requireMedia(typeof original === "string" && extensions.has(original), 415);
-  const id = legacy ? body.id : idFor(member, body.id, original);
+  const id = legacy ? local : idFor(member, local, original);
   const suffix = thumbnail ? "thumb.jpg" : extensions.get(mime);
   const prefix = [member.room, member.owner, "r2", id].join("/") + ".";
   const path = prefix + suffix;
   const key = "pending/" + path;
 
-  if (action === "abandon") {
-    requireMedia(!thumbnail);
-    if (uploadId) await store.remove(key, openTicket(key, uploadId));
-    // A committed row wins against an abandon request with a lost response.
-    if ((await db.abandon(id, path)) !== true) {
-      requireMedia((await db.state(id)) === "active", 409);
-      return { ok: true };
-    }
-    return cleanup(member, store, db, id);
-  }
-
-  requireMedia(action === "start" || action === "part" || action === "finish");
-  requireMedia(albumProvider() === "r2" || legacy, 503);
-  requireMedia(
-    typeof size === "number" && Number.isSafeInteger(size) && size > 0,
-  );
-  requireMedia(size <= mediaLimit(mime, "r2"), 413);
-  const state = await db.state(id);
-  requireMedia(
-    state === "open" || state === "active",
-    state === "closed" ? 409 : 403,
-  );
-  if (legacy) requireMedia(state === "active", 403);
-  if (thumbnail && state === "open") {
-    requireMedia(await store.exists(prefix + extensions.get(original)), 409);
-  }
-  const receipt = { id, path };
-  const done = { ...receipt, done: true, partSize: 0 };
-  if (state === "active" && !thumbnail) {
-    requireMedia(await store.exists(path), 409);
-    // Re-fetch only the exact already committed row on retry.
-    const existing = await member.client
-      .from("media")
-      .select("mime,file_size,path")
-      .eq("id", id)
-      .eq("author_id", member.owner)
-      .maybeSingle();
+  const initial = await db.state(id);
+  requireMedia(initial !== "denied" && (!legacy || initial === "active"), 403);
+  if (action !== "abandon") {
     requireMedia(
-      existing.data?.path === path &&
-        existing.data.mime === mime &&
-        existing.data.file_size === size &&
-        action !== "part",
-      409,
+      action === "start" || action === "part" || action === "finish",
     );
-    return done;
+    requireMedia(albumProvider() === "r2" || legacy, 503);
+    requireMedia(
+      typeof size === "number" && Number.isSafeInteger(size) && size > 0,
+    );
+    requireMedia(size <= mediaLimit(mime, "r2"), 413);
   }
-  const count = Math.ceil(size / partSize);
-  const multipart = size > 2 * partSize && !thumbnail;
-  const partLength = (n: number) =>
-    Math.min(partSize, size - (n - 1) * partSize);
-  const headers = { "content-type": mime };
-  if (action === "start") {
-    if ((await store.exists(path)) || (await store.exists(key))) return done;
-    if (!multipart)
+  return locked(db, id, async (lease) => {
+    if (action === "abandon") {
+      requireMedia(!thumbnail);
+      // Resolve the multipart identifier from the lease even if the user
+      // lost the reply to start. A checksum cannot cancel a different session.
+      if (uploadId && !lease.original && (await db.state(id)) === "open") {
+        requireMedia(lease.originalPlan, 403);
+        checkTicket(key, lease.originalPlan, uploadId, lease.remote);
+      }
+      // A committed row wins against an abandon request with a lost response.
+      if ((await db.abandon(id, path)) !== true) {
+        requireMedia((await db.state(id)) === "active", 409);
+        return { ok: true };
+      }
+      return cleanup(member, unbound, db, id, lease);
+    }
+
+    requireMedia(typeof size === "number");
+    const state = await db.state(id);
+    requireMedia(
+      state === "open" || state === "active",
+      state === "closed" ? 409 : 403,
+    );
+    if (legacy) requireMedia(state === "active", 403);
+
+    const receipt = { id, path };
+    const done = { ...receipt, done: true, partSize: 0 };
+    if (state === "active" && !thumbnail) {
+      requireMedia(await unbound.exists(path), 409);
+      // Re-fetch only the exact already committed row on retry.
+      const existing = await member.client
+        .from("media")
+        .select("mime,file_size,path")
+        .eq("id", id)
+        .eq("author_id", member.owner)
+        .maybeSingle();
+      requireMedia(
+        existing.data?.path === path &&
+          existing.data.mime === mime &&
+          existing.data.file_size === size &&
+          action !== "part",
+        409,
+      );
+      return done;
+    }
+    const count = Math.ceil(size / partSize);
+    const multipart = size > 2 * partSize && !thumbnail;
+    const partLength = (n: number) =>
+      Math.min(partSize, size - (n - 1) * partSize);
+    const job = { id: jobId(id, thumbnail), bytes: 2 * size };
+    const confirmed = thumbnail ? lease.poster : lease.original;
+    const category = thumbnail ? ("poster" as const) : ("other" as const);
+    const settle = () =>
+      budget("commit", { id: job.id, bytes: size, category });
+    if (confirmed) {
+      requireMedia(confirmed === size && action !== "part", 409);
+      await settle();
+      requireMedia(await unbound.exists(path), 409);
+      return action === "start" ? done : receipt;
+    }
+    const planned = thumbnail ? lease.posterPlan : lease.originalPlan;
+    if (action === "part" && uploadId)
+      checkTicket(key, size, uploadId, lease.remote);
+    requireMedia(planned === size || (!planned && action === "start"), 409);
+    const store = r2Store(job);
+    if (action === "start") {
+      relayConfig();
+      if (legacy) {
+        const s = await budget("status");
+        if (s.a + s.reservedA >= 800000 || s.b + s.reservedB >= 8000000)
+          throw new MediaError(507, "preview-paused");
+      }
+      // Maximum overlap is pending/ (parts or completed object) plus
+      // destination. PutObject or multipart Create/parts/Complete plus copy.
+      await budget("reserve", {
+        ...job,
+        category: "temporary",
+        a: multipart ? count + 3 : 2,
+        b: 8 + Number(multipart) + Number(thumbnail && state === "open"),
+      });
+      if (!planned) await lease.save("planned", { thumbnail, bytes: size });
+      if (thumbnail && state === "open")
+        requireMedia(
+          await store.exists(prefix + extensions.get(original)),
+          409,
+        );
+      if ((await store.exists(path)) || (await store.exists(key))) return done;
+      if (!multipart) {
+        await budget("assert", { ...job, checkB: 1 });
+        return {
+          ...receipt,
+          done: false,
+          partSize: 0,
+          ...grant({ kind: "stage", token, id, mime, total: size, thumbnail }),
+        };
+      }
+      if (uploadId) checkTicket(key, size, uploadId, lease.remote);
+      const previous = lease.remote;
+      const prior = previous ? await store.list(key, previous) : null;
+      const remoteId =
+        previous && prior ? previous : await store.create(key, mime);
+      if (remoteId !== previous)
+        await lease.save("multipart", { remote: remoteId });
+      const parts = (prior ?? []).filter(
+        (p) =>
+          p.part >= 1 &&
+          p.part <= count &&
+          p.size === partLength(p.part) &&
+          validEtag(p.etag),
+      );
       return {
         ...receipt,
         done: false,
-        partSize: 0,
-        ...store.direct(
-          "PUT",
-          key,
-          {},
-          { ...headers, "if-none-match": "*" },
-          size,
-        ),
+        partSize,
+        uploadId: ticket(key, size, remoteId),
+        parts,
       };
-    const previous = uploadId ? openTicket(key, uploadId, size) : undefined;
-    const prior = previous ? await store.list(key, previous) : null;
-    const remoteId =
-      previous && prior ? previous : await store.create(key, mime);
-    const parts = (prior ?? []).filter(
-      (p) =>
-        p.part >= 1 &&
-        p.part <= count &&
-        p.size === partLength(p.part) &&
-        validEtag(p.etag),
-    );
-    return {
-      ...receipt,
-      done: false,
-      partSize,
-      uploadId: ticket(key, size, remoteId),
-      parts,
-    };
-  }
-  if (action === "part") {
-    const n = body.part;
-    requireMedia(
-      multipart &&
-        typeof n === "number" &&
-        Number.isInteger(n) &&
-        n >= 1 &&
-        n <= count,
-    );
-    return store.direct(
-      "PUT",
-      key,
-      {
-        uploadId: openTicket(key, uploadId, size),
-        partNumber: String(n),
-      },
-      headers,
-      partLength(n),
-    );
-  }
-  if (uploadId || body.parts) {
-    requireMedia(
-      multipart && Array.isArray(body.parts) && body.parts.length === count,
-    );
-    const etags = body.parts.map((p, index) => {
-      requireMedia(p?.part === index + 1 && validEtag(p.etag));
-      return p.etag;
-    });
-    const remote = openTicket(key, uploadId, size);
-    if (!(await store.exists(path))) await store.complete(key, remote, etags);
-  }
-  try {
-    await store.publish(path, size, mime);
-    requireMedia((await db.verify(id, path, mime, size)) === true, 409);
-  } catch (error) {
-    // A cancellation can finish between the state check and CopyObject. Never
-    // remove anything on an ambiguous timeout or when an active record won.
-    if ((await db.state(id)) === "closed") await store.remove(path);
-    throw error;
-  }
-  // Expiration of pending/ objects is a second safety net if this fails.
-  await store.remove(key).catch(() => {});
-  return receipt;
+    }
+    if (action === "part") {
+      const n = body.part;
+      requireMedia(
+        multipart &&
+          typeof n === "number" &&
+          Number.isInteger(n) &&
+          n >= 1 &&
+          n <= count,
+      );
+      const remote = checkTicket(key, size, uploadId, lease.remote);
+      await budget("assert", { ...job, checkB: 1 });
+      return grant({
+        kind: "stage",
+        token,
+        id,
+        mime,
+        total: size,
+        thumbnail,
+        part: n,
+        remote,
+      });
+    }
+
+    if (uploadId || body.parts) {
+      requireMedia(
+        multipart && Array.isArray(body.parts) && body.parts.length === count,
+      );
+      const etags = body.parts.map((p, index) => {
+        requireMedia(p?.part === index + 1 && validEtag(p.etag));
+        return p.etag;
+      });
+      const remote = checkTicket(key, size, uploadId, lease.remote);
+      if (!(await store.exists(path))) await store.complete(key, remote, etags);
+    }
+    try {
+      await store.publish(path, size, mime);
+      requireMedia((await db.verify(id, path, mime, size)) === true, 409);
+    } catch (error) {
+      if ((await db.state(id)) === "closed") await store.remove(path);
+      throw error;
+    }
+    await store.remove(key);
+    requireMedia(!(await store.exists(key)), 502);
+    await lease.save("confirmed", { thumbnail, bytes: size });
+    await settle();
+    return receipt;
+  });
 }

@@ -13,12 +13,13 @@ const extensions: Record<string, string> = {
   m4v: "video/x-m4v",
 };
 
-export type MediaProvider = "supabase" | "r2";
+export type MediaProvider = "supabase" | "r2" | "drive";
 
 // This switch only selects the destination of NEW album items. Existing items
 // always use their own stored key, even after the switch is turned off.
 export function albumProvider(): MediaProvider {
-  return process.env.NEXT_PUBLIC_SAITNAL_STORAGE === "r2" ? "r2" : "supabase";
+  const provider = process.env.NEXT_PUBLIC_SAITNAL_STORAGE;
+  return provider === "drive" || provider === "r2" ? provider : "supabase";
 }
 
 export function mediaLimit(mime: string, provider: MediaProvider) {
@@ -33,7 +34,7 @@ export function mediaLimit(mime: string, provider: MediaProvider) {
     Number.isInteger(configured) && configured > 0
       ? Math.min(configured, max)
       : max;
-  return (provider === "r2" ? mib : 50) * 1024 * 1024;
+  return (provider === "supabase" ? 50 : mib) * 1024 * 1024;
 }
 
 export function mediaType(file: File, provider: MediaProvider = "supabase") {
@@ -55,7 +56,7 @@ export function mediaType(file: File, provider: MediaProvider = "supabase") {
     throw new Error("지원하지 않는 파일이에요. JPG나 MP4로 변환해 주세요.");
   if (file.size > mediaLimit(mime, provider))
     throw new Error(
-      provider === "r2"
+      provider !== "supabase"
         ? "업로드 한도를 초과했어요. 더 작은 파일을 선택해 주세요."
         : "50MB를 초과했어요. 영상을 줄이거나 작은 파일을 선택해 주세요.",
     );
@@ -107,7 +108,7 @@ export function selectUploads(
       const path = [
         cid,
         uid,
-        ...(provider === "r2" ? ["r2"] : []),
+        ...(provider === "supabase" ? [] : [provider]),
         id + "." + extension,
       ].join("/");
       accepted.push({ file, mime, id, path });
@@ -149,8 +150,12 @@ export type Transport = {
     body: Blob,
     mime: string,
     signal: AbortSignal,
-    progress?: (percent: number) => void,
-  ) => Promise<{ id: string; path: string } | void>;
+    progress?: (percent: number, bytes?: number) => void,
+  ) => Promise<{
+    id: string;
+    path: string;
+    thumbnail_path?: string | null;
+  } | void>;
   register: (record: MediaInsert) => Promise<void>;
 };
 
@@ -160,19 +165,43 @@ export async function publishMedia(
   details: UploadDetails,
   transport: Transport,
   signal: AbortSignal,
-  report: (message: string) => void,
+  report: (
+    message: string,
+    percent?: number,
+    bytes?: number,
+    stage?: "transfer" | "verify" | "preview" | "register",
+  ) => void,
 ) {
   const { id, file, mime, path } = item;
   signal.throwIfAborted();
-  report("원본 전송 중");
-  const original = await transport.put(path, file, mime, signal, (percent) =>
-    report("원본 전송 " + percent + "%"),
+  report("원본 전송 중", 0, 0, "transfer");
+  const drive = path.split("/")[2] === "drive";
+  const original = await transport.put(
+    path,
+    file,
+    mime,
+    signal,
+    (percent, bytes) =>
+      report(
+        drive && percent === 100
+          ? "원본 검증 중"
+          : "원본 전송 " + percent + "%",
+        percent,
+        bytes,
+        percent === 100 ? "verify" : "transfer",
+      ),
   );
   signal.throwIfAborted();
   const poster = path.replace(/\.[a-z0-9]+$/, ".thumb.jpg");
-  let thumbnail: string | null = null;
-  if (preview) {
-    report("미리보기 저장 중");
+  // Hybrid thumbnails come from the verified server worker. Never upload a
+  // local preview or invent a preview path while that job is outstanding.
+  if (drive && (!original || original.path.split("/")[2] !== "drive"))
+    throw new Error("원본 검증을 확인할 수 없어요. 다시 시도해 주세요.");
+  let thumbnail: string | null = drive
+    ? (original?.thumbnail_path ?? null)
+    : null;
+  if (preview && !drive) {
+    report("미리보기 저장 중", 100, file.size, "preview");
     const result = await transport.put(
       poster,
       preview.blob,
@@ -184,7 +213,7 @@ export async function publishMedia(
   }
   // Once the insert starts we must resolve its outcome even if the user
   // cancels the rest of the queue. The same UUID is retained on every retry.
-  report("앨범에 등록 중");
+  report("앨범에 등록 중", 100, file.size, "register");
   await transport.register({
     ...details,
     id: original?.id ?? id,

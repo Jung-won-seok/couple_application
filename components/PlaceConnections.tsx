@@ -12,9 +12,12 @@ import { Dialog, Field, Icon, Notice, useAction } from "./ui";
 import css from "./PlaceDetail.module.css";
 
 function DatePicker({ place, close }: { place: Place; close: () => void }) {
-  const { lang } = useLocale();
+  const { lang, t } = useLocale();
   const tr = placeText(lang);
   const { space, refresh } = useRoom();
+  const [undo, setUndo] = useState<
+    { added: string; plan: string } | { removed: string[] }
+  >();
   const [query, setQuery] = useState("");
   const action = useAction();
   const links = space.placePlanLinks.filter((l) => l.place_id === place.id);
@@ -37,30 +40,63 @@ function DatePicker({ place, close }: { place: Place; close: () => void }) {
 
   function toggle(planId: string | null) {
     const id = planId && byPlan.get(planId);
+    setUndo(undefined);
+    const removed = links.filter((link) => !planId || link.id === id);
     void action.run(async () => {
       const table = db().from("place_plan_links");
       // Remove only records the user saw. Never overwrite new links or stops
       // that the other member may have added while this picker was open.
       const result =
         planId && !id
-          ? await table.insert({
-              couple_id: place.couple_id,
-              place_id: place.id,
-              plan_id: planId,
-            })
+          ? await table
+              .insert({
+                couple_id: place.couple_id,
+                place_id: place.id,
+                plan_id: planId,
+              })
+              .select("id")
           : await table
               .delete()
               .in("id", id ? [id] : links.map((l) => l.id))
               .select("id");
       await refresh();
-      const deleted = check(result);
-      if (deleted && deleted.length !== (id ? 1 : links.length))
+      const changed = check(result);
+      if (!changed || changed.length !== (planId ? 1 : links.length))
         throw new Error("다른 기기에서 연결이 변경됐어요. 다시 확인해 주세요.");
+      if (planId && !id) setUndo({ added: changed[0].id, plan: planId });
+      else setUndo({ removed: removed.map((l) => l.plan_id) });
+    });
+  }
+
+  function restore() {
+    if (!undo) return;
+    void action.run(async () => {
+      const table = db().from("place_plan_links");
+      if ("added" in undo)
+        check(await table.delete().eq("id", undo.added).select("id").single());
+      else {
+        const missing = undo.removed.filter((id) => !byPlan.has(id));
+        if (missing.length)
+          check(
+            await table.insert(
+              missing.map((plan_id) => ({
+                plan_id,
+                place_id: place.id,
+                couple_id: place.couple_id,
+              })),
+            ),
+          );
+      }
+      setUndo(undefined);
+      await refresh();
     });
   }
 
   return (
-    <Dialog title={tr("데이트 연결")} onClose={() => !action.busy && close()}>
+    <Dialog
+      title={t("사진만 연결", "Связать только фото")}
+      onClose={() => !action.busy && close()}
+    >
       <div className={css.picker}>
         <Field label={tr("데이트 이름 검색")}>
           <input
@@ -76,7 +112,9 @@ function DatePicker({ place, close }: { place: Place; close: () => void }) {
           />
         </Field>
         <small>
-          {tr("여러 데이트에 사진을 연결할 수 있어요. 선택하면 바로 저장되고 기존 동선은 유지돼요.")}
+          {tr(
+            "여러 데이트에 사진을 연결할 수 있어요. 선택하면 바로 저장되고 기존 동선은 유지돼요.",
+          )}
         </small>
         <div className={css.options}>
           {!search && (
@@ -111,6 +149,12 @@ function DatePicker({ place, close }: { place: Place; close: () => void }) {
             </p>
           )}
         </div>
+        {undo &&
+          (!("added" in undo) || byPlan.get(undo.plan) === undo.added) && (
+            <button className="link" disabled={action.busy} onClick={restore}>
+              {t("방금 변경 취소", "Отменить последнее изменение")}
+            </button>
+          )}
         <Notice text={action.error} />
         <button className="primary" disabled={action.busy} onClick={close}>
           {action.busy ? tr("저장 중…") : tr("완료")}
@@ -121,7 +165,7 @@ function DatePicker({ place, close }: { place: Place; close: () => void }) {
 }
 
 export function PlaceConnections({ place }: { place: Place }) {
-  const { lang } = useLocale();
+  const { lang, t } = useLocale();
   const tr = placeText(lang);
   const { space, open } = useRoom();
   const [choose, setChoose] = useState(false);
@@ -148,7 +192,7 @@ export function PlaceConnections({ place }: { place: Place }) {
             onClick={() => setChoose(true)}
           >
             <Icon name="calendar" size={18} />
-            {plans.length ? tr("연결 변경") : tr("데이트를 선택해 주세요")}
+            {t("사진만 연결", "Связать только фото")}
             <Icon name="right" size={16} />
           </button>
         </>
