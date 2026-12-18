@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { updateBlocked, versionReader } from "../lib/appUpdate";
 import { Dialog, Icon } from "./ui";
+import { useRoom } from "./room";
 import { useLocale } from "./Language";
 import styles from "./Pwa.module.css";
 
@@ -219,6 +220,7 @@ function AppSettings({
   check: () => void;
 }) {
   const { t, translate } = useLocale();
+  const { open } = useRoom();
   const [standalone, setStandalone] = useState<boolean>();
   const [guide, showGuide] = useState(false);
   useEffect(() => {
@@ -238,6 +240,11 @@ function AppSettings({
       aria-label={t("앱 설정", "Настройки приложения")}
       className={styles.settings}
     >
+      <button onClick={() => open({ type: "icons" })}>
+        <Icon name="album" />
+        <strong>{t("앱 아이콘 변경", "Значок приложения")}</strong>
+        <Icon name="right" />
+      </button>
       {standalone === false && (
         <button onClick={() => showGuide(true)}>
           <Icon name="home" />

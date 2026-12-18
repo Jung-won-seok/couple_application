@@ -1,4 +1,7 @@
-export const categories = ["맛집", "카페", "체험", "액티비티", "여행"] as const;
+export const categories = [
+  "데이트", "맛집", "카페", "산책", "영화", "전시·공연", "쇼핑", "체험",
+  "액티비티", "운동", "드라이브", "여행", "사진 촬영", "집 데이트", "기타",
+] as const;
 export type Category = (typeof categories)[number];
 export type Kind = "date" | "personal" | "anniversary";
 export const kindName = {

@@ -1,4 +1,5 @@
 "use client";
+import dynamic from "next/dynamic";
 import {
   useCallback,
   useEffect,
@@ -31,6 +32,7 @@ import { Together } from "./Together";
 import { useAppUpdate } from "./Pwa";
 import { LanguageContext, LanguageSwitch, useLanguage } from "./Language";
 import type { Label } from "../lib/language";
+const AppIcons = dynamic(() => import("./AppIcons"), { ssr: false });
 const tabs: { id: Tab; label: Label; icon: IconName }[] = [
   { id: "home", label: "홈", icon: "home" },
   { id: "calendar", label: "캘린더", icon: "calendar" },
@@ -186,6 +188,7 @@ export default function Saitnal() {
       !uid ||
       (tab !== "album" &&
         tab !== "date" &&
+        panel?.type !== "icons" &&
         panel?.type !== "detail" &&
         panel?.type !== "media") ||
       needAlbum.current
@@ -459,6 +462,7 @@ export default function Saitnal() {
             ))}
           </nav>
         </div>
+        {panel?.type === "icons" && <AppIcons key={space.couple.id + uid} />}
         {panel?.type === "settings" && <Settings storage={panel.storage} />}
         {panel?.type === "edit" && (
           <PlanEditor key={panel.plan?.id ?? "new"} panel={panel} />
@@ -482,6 +486,7 @@ export default function Saitnal() {
           <MediaDetail
             media={panel.media}
             ids={panel.ids}
+            timelineOrder={panel.timelineOrder}
             returnPlanId={panel.returnPlanId}
           />
         )}

@@ -9,6 +9,8 @@ export const paths = {
   trash: "M3 6h18M10 10v7m4-7v7M5 6l1.2 14a1 1 0 0 0 1 1h9.6a1 1 0 0 0 1-1L19 6M9 6V3h6v3",
   check: "M5 12l4.5 4.5L19 7",
   sort: "M7 20V4M3 8l4-4 4 4M17 4v16m-4-4 4 4 4-4",
+  filter: "M3 5h18M6 12h12M9 19h6",
+  share: "M8 9H4v12h16V9h-4M12 15V2M7 7l5-5 5 5",
   play: "M6 4l13 8-13 8z",
   home: "M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10",
   calendar: "M4 6h16v15H4zM8 3v6m8-6v6M4 11h16",

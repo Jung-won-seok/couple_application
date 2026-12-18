@@ -41,7 +41,9 @@ function prepareItinerary(panel: EditPanel, from: string, lang: "ko" | "ru") {
       ? "카페"
       : first?.category === "맛집" || first?.category === "술집"
         ? "맛집"
-        : "체험";
+        : first
+          ? "체험"
+          : "데이트";
   const title =
     first &&
     (panel.bucket || first.name.length > (lang === "ru" ? 89 : 95)
@@ -128,7 +130,7 @@ function StopLinks({ stop }: { stop: Stop }) {
 }
 
 export function PlanEditor({ panel }: { panel: EditPanel }) {
-  const { lang, t, label, date: pretty } = useLocale();
+  const { lang, t, label, categoryLabel, date: pretty } = useLocale();
   const { space, uid, open, refresh, today } = useRoom(),
     p = panel.plan,
     a = useAction();
@@ -243,7 +245,7 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
       }
       const values = {
         title: String(f.get("title")).trim(),
-        category,
+        category: kind === "date" ? category : (p?.category ?? "체험"),
         start_day: noDay ? null : from,
         end_day: noDay ? null : end,
         annual: repeats,
@@ -409,7 +411,7 @@ export function PlanEditor({ panel }: { panel: EditPanel }) {
               >
                 {categories.map((c) => (
                   <option key={c} value={c}>
-                    {label(c)}
+                    {categoryLabel(c)}
                   </option>
                 ))}
               </select>
@@ -728,7 +730,7 @@ export function PlanDetail({
   saved?: boolean;
   occurrence?: string;
 }) {
-  const { t, label, date: pretty } = useLocale();
+  const { t, label, categoryLabel, date: pretty } = useLocale();
   const {
     space,
     uid,
@@ -939,8 +941,8 @@ export function PlanDetail({
         )}
         <div className="detail-tags">
           <span className={"kind " + p.kind}>{label(kindName[p.kind])}</span>
-          {p.kind === "date" && (
-            <span className="mini-pill">{label(p.category)}</span>
+          {p.kind === "date" && p.category !== "데이트" && (
+            <span className="mini-pill">{categoryLabel(p.category)}</span>
           )}
           <small>
             {t("", "Автор · ")}

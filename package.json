@@ -7,14 +7,14 @@
     "node": "24.x"
   },
   "scripts": {
-    "dev": "next dev",
-    "build": "next build --webpack",
+    "dev": "node scripts/build-app-icons.mjs && next dev",
+    "build": "node scripts/build-app-icons.mjs && next build --webpack",
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test:browser": "node tests/browser/ux.cjs",
     "test:locks": "node tests/ux-locks.mjs",
     "setup:pair": "node --env-file-if-exists=.env.local scripts/setup-pair.mjs",
-    "test": "node --experimental-strip-types --test --test-concurrency=3 tests/app-update.test.mjs tests/calendar.test.mjs tests/welcome.test.mjs tests/setup-pair.test.mjs tests/album.test.mjs tests/upload.test.mjs tests/media-gesture.test.mjs tests/thumbnail.test.mjs tests/naver.test.mjs tests/home-input.test.mjs tests/home-geocode.test.mjs tests/places-search.test.mjs tests/map.test.mjs tests/places.test.mjs tests/language.test.mjs tests/quiz.test.mjs tests/about-cards.test.mjs tests/r2-client.test.mjs tests/r2-server.test.mjs tests/drive-client.test.mjs tests/storage-alerts.test.mjs tests/transcode.test.mjs tests/ux.test.mjs",
+    "test": "node --experimental-strip-types --test --test-concurrency=3 tests/app-update.test.mjs tests/calendar.test.mjs tests/welcome.test.mjs tests/setup-pair.test.mjs tests/album.test.mjs tests/upload.test.mjs tests/media-gesture.test.mjs tests/thumbnail.test.mjs tests/naver.test.mjs tests/home-input.test.mjs tests/home-geocode.test.mjs tests/places-search.test.mjs tests/map.test.mjs tests/places.test.mjs tests/language.test.mjs tests/quiz.test.mjs tests/about-cards.test.mjs tests/r2-client.test.mjs tests/r2-server.test.mjs tests/drive-client.test.mjs tests/storage-alerts.test.mjs tests/transcode.test.mjs tests/ux.test.mjs tests/icons.test.mjs",
     "test:database": "node --experimental-strip-types --test --test-concurrency=2 tests/database.test.mjs tests/budget.test.mjs tests/assets.test.mjs tests/storage-alerts-db.test.mjs tests/hybrid.test.mjs tests/ux-db.test.mjs",
     "relay:r2": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/r2-relay.mjs",
     "storage:monitor": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/storage-monitor.mjs",
@@ -27,7 +27,8 @@
     "@supabase/supabase-js": "2.110.0",
     "next": "^16.5.1",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "sharp": "0.35.6"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.4.1",

@@ -1,3 +1,5 @@
+import type { Category } from "./model";
+
 export type Language = "ko" | "ru";
 
 export function deviceLocale(saved: string | null, browser: string): Language {
@@ -28,9 +30,17 @@ const labels = {
   술집: "Бары",
   기타: "Другое",
   전체: "Все",
+  산책: "Прогулка",
+  영화: "Кино",
+  "전시·공연": "Выставки и концерты",
+  쇼핑: "Шопинг",
   체험: "Впечатления",
   액티비티: "Активный отдых",
+  운동: "Спорт",
+  드라이브: "Прогулка на машине",
   여행: "Поездки",
+  "사진 촬영": "Фотосессия",
+  "집 데이트": "Свидание дома",
   계획: "Планы",
   "맛집 지도": "Карта мест",
   버킷리스트: "Мечты",
@@ -56,6 +66,10 @@ const labels = {
 export type Label = keyof typeof labels;
 export function labelFor(lang: Language, key: Label) {
   return lang === "ko" ? key : labels[key];
+}
+
+export function categoryLabelFor(lang: Language, key: Category | "전체") {
+  return lang === "ru" && key === "데이트" ? "Свидание" : labelFor(lang, key);
 }
 
 const plural = new Intl.PluralRules("ru-RU");

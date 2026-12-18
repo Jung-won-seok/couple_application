@@ -356,7 +356,7 @@ export function Home({ welcome }: { welcome: ReturnType<typeof useWelcome> }) {
   );
 }
 export function Calendar({ initialDay }: { initialDay?: string }) {
-  const { lang, t, locale, date: pretty, label } = useLocale();
+  const { lang, t, locale, date: pretty, label, categoryLabel } = useLocale();
   const { space, today, open, browsing } = useRoom();
   const [prior, remember] = useState(() =>
     initialDay ? browsing.current.calendar : undefined,
@@ -409,6 +409,11 @@ export function Calendar({ initialDay }: { initialDay?: string }) {
         <KindTag kind={e.kind} />
         <strong>
           {eventTitle(lang, e)}
+          {e.kind === "date" && e.plan && e.plan.category !== "데이트" && (
+            <small className={styles.author}>
+              {categoryLabel(e.plan.category)}
+            </small>
+          )}
           {author && <small className={styles.author}>{author.nickname}</small>}
         </strong>
         {e.plan ? (
@@ -581,8 +586,10 @@ export function Calendar({ initialDay }: { initialDay?: string }) {
     </>
   );
 }
+const categoryFilters = ["전체", ...categories] as const;
+
 export function Dates() {
-  const { label, t, date: pretty } = useLocale();
+  const { label, categoryLabel, t, date: pretty } = useLocale();
   const { space, open, today } = useRoom();
   const [mapOpened, setMapOpened] = useState(false);
   const [tab, setTab] = useState("계획"),
@@ -641,7 +648,7 @@ export function Dates() {
           </span>
           <span>
             <small>
-              {label(p.category)}
+              {categoryLabel(p.category)}
               {p.start_day ? " · " + pretty(p.start_day) : ""}
             </small>
             <strong>{p.title}</strong>
@@ -720,16 +727,37 @@ export function Dates() {
                   : t("데이트 추가", "Добавить")}
             </button>
           </div>
-          <div ref={chips} className="chips scroll">
-            {(["전체", ...categories] as const).map((c) => (
-              <button
-                aria-pressed={cat === c}
-                onClick={() => setCat(c)}
-                key={label(c)}
+          <div className={dates.categoryBar}>
+            <div
+              ref={chips}
+              className="chips scroll"
+              role="group"
+              aria-label={t("분류", "Категория")}
+            >
+              {categoryFilters.map((c) => (
+                <button
+                  aria-pressed={cat === c}
+                  onClick={() => setCat(c)}
+                  key={c}
+                >
+                  {categoryLabel(c)}
+                </button>
+              ))}
+            </div>
+            <label className={dates.categoryPicker}>
+              <Icon name="filter" size={20} />
+              <select
+                aria-label={t("분류 바로 선택", "Выбрать категорию")}
+                value={cat}
+                onChange={(e) => setCat(e.target.value as typeof cat)}
               >
-                {label(c)}
-              </button>
-            ))}
+                {categoryFilters.map((c) => (
+                  <option key={c} value={c}>
+                    {categoryLabel(c)}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
           {items.length ? (
             <div className="stack">{items.map(card)}</div>
@@ -738,7 +766,7 @@ export function Dates() {
               icon={isBucket ? "flag" : "date"}
               title={
                 cat !== "전체"
-                  ? label(cat) +
+                  ? categoryLabel(cat) +
                     " · " +
                     t("이 분류의 기록이 없어요", "В этой категории пока пусто")
                   : isBucket

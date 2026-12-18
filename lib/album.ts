@@ -1,4 +1,5 @@
 import type { Media, RecentAlbum, Space } from "./model";
+import { koreaDay } from "./calendar.ts";
 
 export type AlbumEntry = Pick<Media, "id" | "plan_id" | "mime">;
 
@@ -104,12 +105,66 @@ export const albums = [
 export type Filter = (typeof albums)[number];
 export type Order = "최신순" | "오래된 순" | "등록순";
 
+// Date-only values are calendar dates, not instants in the viewing device's zone.
+function validDay(day: string | null): day is string {
+  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  const date = new Date(day + "T00:00:00Z");
+  return Number.isFinite(date.getTime()) && date.toISOString().startsWith(day);
+}
+
+export function recordDay(item: Media) {
+  return validDay(item.day) ? item.day : koreaDay(new Date(item.created_at));
+}
+
+function dateResolver(plans: Space["plans"], linked?: Space["linkedPlans"]) {
+  const dates = new Map<string, { start: string; end: string }>();
+  for (const p of plans) {
+    if (p.kind === "date" && validDay(p.start_day)) {
+      dates.set(p.id, { start: p.start_day, end: p.end_day ?? p.start_day });
+    }
+  }
+  return (item: Media, recorded: string) => {
+    const direct = item.plan_id && dates.get(item.plan_id);
+    if (direct) return direct.start;
+    const viaPlace = linked?.get(item.id);
+    if (!viaPlace?.size) return recorded;
+
+    // Repeated visits to the same place are ambiguous unless exactly one
+    // linked date contains the actual record day (never infer it from upload).
+    let count = 0,
+      matches = 0,
+      only = "",
+      match = "";
+    for (const id of viaPlace) {
+      const range = dates.get(id);
+      if (!range) continue;
+      count++;
+      only = range.start;
+      if (
+        recorded === item.day &&
+        range.start <= recorded &&
+        recorded <= range.end
+      ) {
+        matches++;
+        match = range.start;
+      }
+    }
+    if (count === 1) return only;
+    return matches === 1 ? match : recorded;
+  };
+}
+
+function compare(a: string, b: string) {
+  return a === b ? 0 : a < b ? -1 : 1;
+}
+
 export function albumGroups(
   media: Media[],
   filter: Filter,
   order: Order,
   planId?: string | null,
   linked?: Space["linkedPlans"],
+  plans: Space["plans"] = [],
 ) {
   const scope =
     planId === undefined
@@ -123,23 +178,33 @@ export function albumGroups(
     return true;
   });
   const byPlan = filter === "데이트별";
-  const day = (m: Media) =>
-    order === "등록순"
-      ? new Date(Date.parse(m.created_at) + 9 * 3600000)
-          .toISOString()
-          .slice(0, 10)
-      : m.day;
+  const registered = order === "등록순";
+  const resolve =
+    !registered && filter === "전체" && planId === undefined
+      ? dateResolver(plans, linked)
+      : undefined;
+  const ranked = records.map((item) => {
+    const created = Date.parse(item.created_at);
+    const recorded = registered ? koreaDay(new Date(created)) : recordDay(item);
+    return {
+      item,
+      created,
+      recorded,
+      day: resolve?.(item, recorded) ?? recorded,
+    };
+  });
   const direction = order === "오래된 순" ? 1 : -1;
-  records.sort(
+  ranked.sort(
     (a, b) =>
       direction *
-      ((order === "등록순" ? 0 : a.day.localeCompare(b.day)) ||
-        Date.parse(a.created_at) - Date.parse(b.created_at) ||
-        a.id.localeCompare(b.id)),
+      (compare(a.day, b.day) ||
+        compare(a.recorded, b.recorded) ||
+        a.created - b.created ||
+        compare(a.item.id, b.item.id)),
   );
   const groups = new Map<string, Media[]>();
-  for (const m of records) {
-    const ids = byPlan ? planIds(m, linked) : new Set([day(m)]);
+  for (const { item: m, day } of ranked) {
+    const ids = byPlan ? planIds(m, linked) : new Set([day]);
     for (const key of ids.size ? ids : ["unlinked"]) {
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key)!.push(m);

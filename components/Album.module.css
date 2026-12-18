@@ -131,11 +131,15 @@
 }
 .order {
   margin: 6px 0;
+  flex-wrap: wrap;
+  row-gap: 0;
   border-bottom: 1px solid var(--line);
   padding-left: 3px;
 }
 .order label {
   display: flex;
+  margin-left: auto;
+  max-width: 100%;
   align-items: center;
   color: #464564;
   font-weight: 600;

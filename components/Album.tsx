@@ -36,12 +36,21 @@ export function Album({ planId }: { planId?: string | null }) {
   );
   const [filter, setFilter] = useState<Filter>(restore?.filter ?? "전체");
   const [order, setOrder] = useState<Order>(restore?.order ?? "최신순");
+  const coupleTimeline = !scoped && filter === "전체";
   const [limit, setLimit] = useState(restore?.limit ?? pageSize);
   const [selection, setSelection] = useState<Set<string> | null>(null);
   const [confirm, setConfirm] = useState(false);
   const { groups, records, scope } = useMemo(
-    () => albumGroups(space.media, filter, order, planId, space.linkedPlans),
-    [space.media, space.linkedPlans, filter, order, planId],
+    () =>
+      albumGroups(
+        space.media,
+        filter,
+        order,
+        planId,
+        space.linkedPlans,
+        space.plans,
+      ),
+    [space.media, space.linkedPlans, space.plans, filter, order, planId],
   );
   const shown = useMemo(() => records.slice(0, limit), [records, limit]);
   const legacy = useLegacyPreviews(shown);
@@ -115,6 +124,13 @@ export function Album({ planId }: { planId?: string | null }) {
     restore,
     records,
   ]);
+  function chooseFilter(next: Filter) {
+    // An explicit tap on All always returns to date order. Opening a viewer
+    // or saving from All must not overwrite a manually selected order.
+    if (!scoped && (next === "전체" || next !== filter)) setOrder("최신순");
+    setFilter(next);
+    setLimit(pageSize);
+  }
   const upload = () =>
     open({
       type: "upload",
@@ -124,10 +140,7 @@ export function Album({ planId }: { planId?: string | null }) {
           go("album", { albumPlanId: savedPlanId });
           return;
         }
-        // Show the batch even if it belongs to an older day or another filter.
-        setFilter("전체");
-        setOrder("등록순");
-        setLimit(pageSize);
+        if (filter !== "전체") chooseFilter("전체");
         window.scrollTo(0, 0);
       },
     });
@@ -324,10 +337,7 @@ export function Album({ planId }: { planId?: string | null }) {
               <button
                 key={name}
                 aria-pressed={name === filter}
-                onClick={() => {
-                  setFilter(name);
-                  setLimit(pageSize);
-                }}
+                onClick={() => chooseFilter(name)}
               >
                 {name === "즐겨찾기" && <Icon name="heart" size={15} />}
                 {t(name, russian[name])}
@@ -350,9 +360,15 @@ export function Album({ planId }: { planId?: string | null }) {
                 setLimit(pageSize);
               }}
             >
-              <option value="최신순">{t("최신순", "Сначала новые")}</option>
+              <option value="최신순">
+                {coupleTimeline
+                  ? t("최근 데이트순", "Сначала новые свидания")
+                  : t("최신순", "Сначала новые")}
+              </option>
               <option value="오래된 순">
-                {t("오래된 순", "Сначала старые")}
+                {coupleTimeline
+                  ? t("오래된 데이트순", "Сначала старые свидания")
+                  : t("오래된 순", "Сначала старые")}
               </option>
               <option value="등록순">
                 {t("최근 등록순", "По дате загрузки")}
@@ -425,7 +441,10 @@ export function Album({ planId }: { planId?: string | null }) {
                 {t("전체 앨범 보기", "Весь альбом")}
               </button>
             ) : filter === "즐겨찾기" && !!scope.length ? (
-              <button className="secondary" onClick={() => setFilter("전체")}>
+              <button
+                className="secondary"
+                onClick={() => chooseFilter("전체")}
+              >
                 {t("전체 보기", "Показать всё")}
               </button>
             ) : (
@@ -476,7 +495,9 @@ export function Album({ planId }: { planId?: string | null }) {
                         open({
                           type: "media",
                           media: m,
-                          ids: records.map((r) => r.id),
+                          ...(coupleTimeline
+                            ? { timelineOrder: order }
+                            : { ids: records.map((r) => r.id) }),
                         })
                       }
                       selecting={!!selection}

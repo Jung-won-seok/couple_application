@@ -59,6 +59,42 @@
 .schedule {
   animation: show 160ms ease-out;
 }
+.categoryBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 15px;
+}
+.categoryBar > div {
+  min-width: 0;
+  margin: 0;
+  overscroll-behavior-x: contain;
+}
+.categoryBar button {
+  flex: none;
+}
+.categoryPicker {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  height: 44px;
+  color: var(--blue-dark);
+  background: var(--lav);
+  border-radius: 16px;
+}
+.categoryPicker:focus-within {
+  outline: 2px solid var(--blue);
+}
+.categoryPicker select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 16px;
+}
 .planHead {
   margin: 20px 0 16px;
 }

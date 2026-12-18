@@ -7,6 +7,7 @@ import {
   drainCleanup,
   durationText,
   previewPath,
+  recordDay,
   recentAlbums,
 } from "../lib/album.ts";
 import {
@@ -47,6 +48,170 @@ const third = {
 };
 const all = Object.freeze([first, second, third]);
 const ids = (rows) => rows.map((row) => row.id);
+
+const plan = (id, start, end = start) => ({
+  id,
+  kind: "date",
+  start_day: start,
+  end_day: end,
+});
+const dates = [
+  plan("park", "2026-11-23"),
+  plan("trip", "2026-12-12", "2026-12-14"),
+];
+const timeline = (rows, plans = dates, linked, order = "최신순") =>
+  albumGroups(rows, "전체", order, undefined, linked, plans);
+
+test("전체는 늦게 올린 영상도 데이트 시작일에 묶고 등록순과 구분한다", () => {
+  const old = Object.freeze({
+    ...second,
+    id: "v",
+    plan_id: "park",
+    day: "2026-12-18",
+    created_at: "2026-12-18T00:00:00Z",
+  });
+  const trip = {
+    ...first,
+    plan_id: "trip",
+    created_at: "2026-12-13T00:00:00Z",
+  };
+  const free = {
+    ...third,
+    day: "2026-12-05",
+    plan_id: null,
+    created_at: "2026-12-06T00:00:00Z",
+  };
+  const rows = Object.freeze([old, free, trip]);
+  const result = timeline(rows);
+  assert.deepEqual(
+    [...result.groups.keys()],
+    ["2026-12-12", "2026-12-05", "2026-11-23"],
+  );
+  assert.deepEqual(ids(result.records), ["a", "c", "v"]);
+  assert.deepEqual(ids(timeline(rows, dates, undefined, "오래된 순").records), [
+    "v",
+    "c",
+    "a",
+  ]);
+  const uploads = timeline(rows, dates, undefined, "등록순");
+  assert.deepEqual(ids(uploads.records), ["v", "a", "c"]);
+  assert.equal([...uploads.groups.keys()][0], "2026-12-18");
+  assert.equal(recordDay(old), "2026-12-18");
+  assert.deepEqual(ids(rows), ["v", "c", "a"]);
+  for (const filter of ["사진", "동영상", "즐겨찾기", "인생네컷", "데이트별"]) {
+    assert.deepEqual(
+      albumGroups(rows, filter, "최신순", undefined, undefined, dates),
+      albumGroups(rows, filter, "최신순"),
+    );
+  }
+  assert.deepEqual(
+    [
+      ...albumGroups(
+        rows,
+        "전체",
+        "최신순",
+        "park",
+        undefined,
+        dates,
+      ).groups.keys(),
+    ],
+    ["2026-12-18"],
+  );
+});
+
+test("직접 연결 우선, 유효한 장소 연결 하나, 기간이 유일하게 맞는 데이트만 선택한다", () => {
+  const plans = [
+    ...dates,
+    plan("pending", null),
+    plan("third", "2026-12-13", "2026-12-15"),
+    { ...plan("private", "2026-12-16"), kind: "personal" },
+    plan("bad", "2026-02-30"),
+  ];
+  function group(direct, links, day = "2026-12-14") {
+    const item = { ...first, day, plan_id: direct };
+    const linked = new Map([[item.id, new Set(links)]]);
+    const view = timeline([item], plans, linked);
+    assert.deepEqual(view.records, [item]);
+    assert.equal(view.groups.size, 1);
+    return [...view.groups.keys()][0];
+  }
+  assert.equal(group("park", ["trip", "third"]), "2026-11-23");
+  assert.equal(group(null, ["trip", "park"]), "2026-12-12");
+  assert.equal(group(null, ["trip", "third"]), "2026-12-14");
+  assert.equal(group(null, ["third", "trip"]), "2026-12-14");
+  assert.equal(group(null, ["trip", "park"], "2026-12-17"), "2026-12-17");
+  for (const invalid of ["gone", "pending", "bad", "private", null]) {
+    assert.equal(
+      group(invalid, ["pending", "private", "gone", "bad"]),
+      "2026-12-14",
+    );
+    assert.equal(
+      group(invalid, ["park", "park", "gone", "pending"]),
+      "2026-11-23",
+    );
+  }
+});
+
+test("유효하지 않은 기록 날짜는 서울 자정을 기준으로 복구하고 연결을 추측하지 않는다", () => {
+  for (const day of [null, undefined, "", "2026-02-30", "2026-13-09", "bad"]) {
+    const item = {
+      ...first,
+      day,
+      plan_id: null,
+      created_at: "2026-12-13T15:00:00Z",
+    };
+    assert.equal(recordDay(item), "2026-12-14");
+    assert.equal(
+      recordDay({ ...item, created_at: "2026-12-13T14:59:59Z" }),
+      "2026-12-13",
+    );
+    const links = new Map([[item.id, new Set(["trip", "park"])]]);
+    assert.deepEqual(
+      [...timeline([item], dates, links).groups.keys()],
+      ["2026-12-14"],
+    );
+  }
+});
+
+test("동일한 시작일의 여행과 데이트는 기록일, 등록 시각, ID 순이며 36개 뒤에도 일관된다", () => {
+  const plans = [...dates, plan("movie", "2026-12-12")];
+  const items = Array.from({ length: 78 }, (_, i) => ({
+    ...first,
+    plan_id: i % 2 ? "trip" : "movie",
+    id: String(i).padStart(2, "0"),
+    day: i < 40 ? "2026-12-14" : "2026-12-12",
+    created_at: i % 2 ? "2026-12-14T11:30:00Z" : "2026-12-14T10:30:00Z",
+  }));
+  const result = timeline(items, plans);
+  assert.equal(result.groups.size, 1);
+  assert.equal(result.records.length, 78);
+  assert.deepEqual(
+    ids(result.records),
+    ids([...result.groups.values()].flat()),
+  );
+  assert.deepEqual(ids(result.records).slice(0, 2), ["39", "37"]);
+  assert.deepEqual(ids(result.records).slice(35, 41), [
+    "08",
+    "06",
+    "04",
+    "02",
+    "00",
+    "77",
+  ]);
+  assert.deepEqual(
+    ids(timeline([...items].reverse(), plans).records),
+    ids(result.records),
+  );
+  assert.deepEqual(
+    ids(timeline(items, plans, undefined, "오래된 순").records),
+    ids(result.records).reverse(),
+  );
+  const moved = timeline(items, [
+    plan("trip", "2027-01-02"),
+    ...plans.slice(2),
+  ]);
+  assert.deepEqual([...moved.groups.keys()], ["2027-01-02", "2026-12-12"]);
+});
 
 test("홈은 업로드 순서 대신 실제 날짜로 정렬하고 오늘까지의 앨범만 표시한다", () => {
   const plans = ["11", "12", "13", "14", "15", "16"].map((day) => ({
