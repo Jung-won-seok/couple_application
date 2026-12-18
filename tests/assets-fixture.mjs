@@ -3,7 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 
 export async function assetFixture(
   t,
-  { beforeMigration, beforeUX, budget = false } = {},
+  { beforeMigration, beforeUX, beforeCategories, budget = false } = {},
 ) {
   const A = "10000000-0000-4000-8000-000000000001";
   const B = "10000000-0000-4000-8000-000000000002";
@@ -43,6 +43,8 @@ export async function assetFixture(
     )
       continue;
     if(name.endsWith("_seen_plan.sql"))await beforeUX?.({db,q,as,service,room,A,B,C});
+    if (name.endsWith("_plan_categories.sql"))
+      await beforeCategories?.({ db, q, as, service, room, A, B, C });
     if (name.endsWith("_drive_cache.sql"))
       await beforeMigration?.({ db, q, as, service, room, A, B, C });
     await db.exec("reset role");

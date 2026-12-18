@@ -3,12 +3,44 @@ import assert from "node:assert/strict";
 import {
   deviceLocale,
   personalLocale,
+  categoryLabelFor,
   labelFor,
   eventTitle,
   ruCount,
 } from "../lib/language.ts";
 import { translateMessage } from "../lib/messages.ts";
 import { pretty, koreaDay } from "../lib/calendar.ts";
+import { categories } from "../lib/model.ts";
+
+test("일정 분류 15개 순서와 번역은 데이트 탭 이름과 독립적이다", () => {
+  assert.deepEqual(categories, [
+    "데이트",
+    "맛집",
+    "카페",
+    "산책",
+    "영화",
+    "전시·공연",
+    "쇼핑",
+    "체험",
+    "액티비티",
+    "운동",
+    "드라이브",
+    "여행",
+    "사진 촬영",
+    "집 데이트",
+    "기타",
+  ]);
+  assert.deepEqual(
+    categories.map((key) => categoryLabelFor("ko", key)),
+    categories,
+  );
+  const ru = categories.map((key) => categoryLabelFor("ru", key));
+  assert.equal(new Set(ru).size, 15);
+  for (const name of ru) assert.match(name, /^[а-яё ]+$/iu);
+  assert.equal(ru[0], "Свидание");
+  assert.equal(labelFor("ru", "데이트"), "Свидания");
+  assert.equal(categoryLabelFor("ru", "전체"), "Все");
+});
 
 test("개인별 언어와 로그인 화면의 기기 언어를 분리한다", () => {
   assert.equal(deviceLocale(null, "ru-KG"), "ru");

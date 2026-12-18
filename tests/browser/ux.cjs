@@ -41,7 +41,8 @@ async function main() {
       .some((s) => /^\.env($|\.(local|production|development|test))/.test(s)),
     "Run from a clean local test copy",
   );
-  const qa = await createQA({ port, apiPort, dir, appApiPort: apiPort });
+  const options = { port, apiPort, dir, appApiPort: apiPort };
+  let qa = await createQA(options);
   const server = spawn(
     process.execPath,
     [
@@ -62,6 +63,12 @@ async function main() {
       } catch {}
       await wait(200);
     }
+    await require("./calendar-album.cjs")(qa, shot, tab);
+    await require("./icons.cjs")(qa, shot, tab);
+    assert.deepEqual(qa.errors, []);
+    // The older journeys deliberately assert exact row counts in a fresh pair.
+    await qa.close();
+    qa = await createQA(options);
     const ko = await qa.open("wonseok", {
       width: 375,
       height: 812,

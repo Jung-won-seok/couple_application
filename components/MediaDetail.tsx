@@ -10,7 +10,7 @@ import {
   type FormEvent,
   type PointerEvent,
 } from "react";
-import { canRemove } from "../lib/album";
+import { albumGroups, canRemove, recordDay, type Order } from "../lib/album";
 import { useLocale } from "./Language";
 import { MediaExport } from "./MediaExport";
 import { check, db } from "../lib/db";
@@ -732,7 +732,7 @@ function Frame({
           <Icon name="close" size={22} />
         </button>
         <div aria-live="polite" aria-atomic="true">
-          <strong>{date(item.day, true)}</strong>
+          <strong>{date(recordDay(item), true)}</strong>
           <span>
             {author?.nickname} ·{" "}
             {item.fourcut
@@ -986,10 +986,12 @@ function Frame({
 export function MediaDetail({
   media,
   ids,
+  timelineOrder,
   returnPlanId,
 }: {
   media: Media;
   ids?: string[];
+  timelineOrder?: Order;
   returnPlanId?: string;
 }) {
   const { space, open, notify } = useRoom();
@@ -998,10 +1000,22 @@ export function MediaDetail({
   const [current, setCurrent] = useState(media.id);
   const [deleting, setDeleting] = useState<Media | null>(null);
   const order = useMemo(() => {
+    // Keep swipes aligned with the grid even if a date or link changes
+    // while the viewer is open on the other phone.
+    if (timelineOrder) {
+      return albumGroups(
+        space.media,
+        "전체",
+        timelineOrder,
+        undefined,
+        space.linkedPlans,
+        space.plans,
+      ).records.map((m) => m.id);
+    }
     if (!ids) return space.media.map((m) => m.id);
     const live = new Set(space.media.map((m) => m.id));
     return ids.filter((id) => live.has(id));
-  }, [space.media, ids]);
+  }, [space.media, space.linkedPlans, space.plans, ids, timelineOrder]);
   const item = space.media.find((m) => m.id === current);
   const position = order.indexOf(current);
   const parent = space.plans.find((p) => p.id === returnPlanId);

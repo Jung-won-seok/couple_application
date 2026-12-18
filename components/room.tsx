@@ -5,6 +5,7 @@ import type { Viewport } from "../lib/places";
 import type { QuizSession } from "../lib/quiz";
 export type Tab = "home" | "calendar" | "date" | "album" | "us";
 export type Panel =
+  | { type: "icons" }
   | {
       type: "edit";
       plan?: Plan;
@@ -22,7 +23,13 @@ export type Panel =
       place?: Place;
       onSaved?: (planId: string | null) => void;
     }
-  | { type: "media"; media: Media; ids?: string[]; returnPlanId?: string }
+  | {
+      type: "media";
+      media: Media;
+      ids?: string[];
+      timelineOrder?: import("../lib/album").Order;
+      returnPlanId?: string;
+    }
   | { type: "settings"; storage?: boolean };
 // Only in this signed-in session. Home jumps reference the row revision,
 // so removing a house also retires the saved camera target.

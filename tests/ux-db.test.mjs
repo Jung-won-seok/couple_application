@@ -1,6 +1,103 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { assetFixture } from "./assets-fixture.mjs";
+import { categories } from "../lib/model.ts";
+
+test("분류 확장 전후에 일정, 앨범, 장소 연결과 접근 제어를 보존한다", async (t) => {
+  const snapshot = async (q) =>
+    Promise.all(
+      [
+        "select * from plans order by id",
+        "select * from media order by id",
+        "select * from place_media order by id",
+        "select * from place_plan_links order by id",
+        "select * from storage.objects order by name",
+        "select * from couples",
+        "select relrowsecurity,relacl::text from pg_class where oid='public.plans'::regclass",
+        "select * from pg_policies where schemaname='public' and tablename='plans' order by policyname",
+        "select attname,attacl::text from pg_attribute where attrelid='public.plans'::regclass order by attnum",
+        "select conname,pg_get_constraintdef(oid) from pg_constraint where conrelid='public.plans'::regclass and conname<>'plans_category_check' order by conname",
+      ].map((sql) => q(sql)),
+    );
+  let before;
+  const { q, as, room, A, B, C } = await assetFixture(t, {
+    budget: true,
+    async beforeCategories({ q, as, room, A }) {
+      await as(A);
+      const [plan] = await q(
+        "insert into plans(couple_id,kind,title,category,start_day,end_day) values ($1,'date','Old trip','여행','2026-11-23','2026-11-25') returning id",
+        [room],
+      );
+      await assert.rejects(
+        q("update plans set category='데이트'"),
+        /plans_category_check/,
+      );
+      const [place] = await q(
+        "insert into places(couple_id,name) values ($1,'Park') returning id",
+        [room],
+      );
+      const path = room + "/" + A + "/" + crypto.randomUUID() + ".jpg";
+      await q(
+        "insert into storage.objects(bucket_id,name) values ('saitnal-media',$1)",
+        [path],
+      );
+      const [photo] = await q(
+        "insert into media(couple_id,path,mime,day,plan_id) values ($1,$2,'image/jpeg','2026-11-24',$3) returning id",
+        [room, path, plan.id],
+      );
+      await q(
+        "insert into place_media(couple_id,place_id,media_id) values ($1,$2,$3)",
+        [room, place.id, photo.id],
+      );
+      await q(
+        "insert into place_plan_links(couple_id,place_id,plan_id) values ($1,$2,$3)",
+        [room, place.id, plan.id],
+      );
+      before = await snapshot(q);
+    },
+  });
+  await as(A);
+  assert.ok(before);
+  assert.deepEqual(await snapshot(q), before);
+  const add = (cat) =>
+    q(
+      "insert into plans(couple_id,kind,title,category,start_day,end_day) values($1,'date',$2,$2,current_date,current_date) returning id",
+      [room, cat],
+    );
+  const ids = [];
+  for (const cat of categories) ids.push((await add(cat))[0].id);
+  await assert.rejects(add("임의분류"), /plans_category_check/);
+  await assert.rejects(
+    q("update plans set category='Свидание'"),
+    /plans_category_check/,
+  );
+  await assert.rejects(
+    q("update places set category='데이트'"),
+    /places_category_check/,
+  );
+  await as(B);
+  for (const [i, id] of ids.entries()) {
+    assert.equal(
+      (await q("select category from plans where id=$1", [id]))[0].category,
+      categories[i],
+    );
+    await q("update plans set category=$1 where id=$2", [
+      categories[(i + 1) % categories.length],
+      id,
+    ]);
+  }
+  await as(A);
+  for (const [i, id] of ids.entries()) {
+    const cat = categories[(i + 1) % categories.length];
+    assert.deepEqual(
+      await q("select id from plans where id=$1 and category=$2", [id, cat]),
+      [{ id }],
+    );
+  }
+  await as(C);
+  assert.deepEqual(await q("select * from plans"), []);
+  await assert.rejects(add("데이트"), /row-level security/);
+});
 
 test("a confirmation made before a partner writes a moment cannot remove it", async (t) => {
   const { q, db, room, A, B, C, as } = await assetFixture(t, { budget: true });

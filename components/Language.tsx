@@ -10,6 +10,7 @@ import {
 import { db } from "../lib/db";
 import { pretty } from "../lib/calendar";
 import {
+  categoryLabelFor,
   deviceLocale,
   labelFor,
   personalLocale,
@@ -17,7 +18,7 @@ import {
   type Label,
 } from "../lib/language";
 import { translateMessage } from "../lib/messages";
-import type { Member } from "../lib/model";
+import type { Category, Member } from "../lib/model";
 
 const preference = "saitnal:language";
 function formatters(lang: Language) {
@@ -27,6 +28,7 @@ function formatters(lang: Language) {
     t: (ko: string, ru: string) => (lang === "ru" ? ru : ko),
     translate: (text: string) => translateMessage(text, lang),
     label: (key: Label) => labelFor(lang, key),
+    categoryLabel: (key: Category | "전체") => categoryLabelFor(lang, key),
     date: (day: string, year = false) => pretty(day, year, lang),
   };
 }
