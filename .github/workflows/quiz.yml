@@ -48,15 +48,7 @@ jobs:
             if(r.some(x=>x.errorCount))process.exitCode=1;
           })();
           JS
-      - run: npm run test:database
-      - run: npm run build
-      - name: Mobile pair, Chromium and WebKit
-        run: node tests/browser/quiz.cjs
-      - name: Existing journeys
-        if: always()
-        run: npm run test:browser
-      - name: Unit tests
-        if: always()
+      - name: Install FFmpeg and set up PostgreSQL tools
         run: |
           # Require both HEIC demuxing and zscale (HDR). Check the release
           # asset against the digest returned by GitHub before extracting it.
@@ -69,4 +61,17 @@ jobs:
           tar -xJf "$RUNNER_TEMP/ff/archive.tar.xz" --strip-components=1 -C "$RUNNER_TEMP/ff"
           export PATH="$RUNNER_TEMP/ff/bin:$PATH"
           ffprobe -version
-          REQUIRE_FFMPEG=1 npm test
+          echo "$RUNNER_TEMP/ff/bin" >> "$GITHUB_PATH"
+          echo "$(pg_config --bindir)" >> "$GITHUB_PATH"
+          echo "REQUIRE_FFMPEG=1" >> "$GITHUB_ENV"
+      - run: npm run test:database
+      - run: npm run test:locks
+      - run: npm run build
+      - name: Mobile pair, Chromium and WebKit
+        run: node tests/browser/quiz.cjs
+      - name: Existing journeys
+        if: always()
+        run: npm run test:browser
+      - name: Unit tests
+        if: always()
+        run: REQUIRE_FFMPEG=1 npm test
