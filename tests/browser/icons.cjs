@@ -258,11 +258,11 @@ module.exports = async function icons(qa, shot, tab) {
         assert.deepEqual(sent, []);
         await installer.close();
       }
-      await modal.locator("img[src^='blob:']").waitFor();
+      await modal.locator("img[width='72'][src^='blob:']").waitFor();
       await p.reload();
       await tab(p, 4);
       await open(p, ru);
-      await modal.locator("img[src^='blob:']").waitFor();
+      await modal.locator("img[width='72'][src^='blob:']").waitFor();
       if (!ru)
         await p.evaluate(() => {
           Object.defineProperty(navigator, "canShare", { value: () => true });
@@ -304,7 +304,7 @@ module.exports = async function icons(qa, shot, tab) {
         await tap(modal, "저장한 아이콘 편집");
         await crop.waitFor();
         await tap(modal, "취소");
-        await modal.locator("img[src^='blob:']").waitFor();
+        await modal.locator("img[width='72'][src^='blob:']").waitFor();
         let reads = 0;
         p.on("request", (req) => {
           if (
@@ -322,7 +322,7 @@ module.exports = async function icons(qa, shot, tab) {
         await crop.waitFor();
         assert.equal(reads, 1);
         await tap(modal, "취소");
-        await modal.locator("img[src^='blob:']").waitFor();
+        await modal.locator("img[width='72'][src^='blob:']").waitFor();
       }
       console.log(
         "Icon themes, install links, editor, local file, privacy and export sizes",
@@ -334,7 +334,7 @@ module.exports = async function icons(qa, shot, tab) {
     await sheet(ko)
       .locator("button[aria-pressed=true] img[src*='/default/']")
       .waitFor();
-    await sheet(ru).locator("img[src^='blob:']").waitFor();
+    await sheet(ru).locator("img[width='72'][src^='blob:']").waitFor();
     await tap(sheet(ru), "Закрыть");
     await ru.locator(".account-button").click();
     await tap(sheet(ru), "Выйти");

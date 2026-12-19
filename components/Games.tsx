@@ -514,9 +514,11 @@ function QuizPanel({ initial }: { initial?: string }) {
             {modeKeys.map((k) => (
               <button
                 key={k}
-                disabled={busy}
+                disabled={busy || (vault && k === "who")}
                 aria-pressed={filters.mode === k}
-                onClick={() => apply({ ...resetFilters, mode: k })}
+                onClick={() =>
+                  apply(vault ? { mode: k } : { ...resetFilters, mode: k })
+                }
               >
                 {modes[k][lang]}
               </button>

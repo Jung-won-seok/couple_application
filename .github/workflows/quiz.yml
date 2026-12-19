@@ -58,6 +58,7 @@ jobs:
       - name: Unit tests
         if: always()
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y ffmpeg
+          "$CONDA/bin/conda" create -y --prefix "$RUNNER_TEMP/ff" --override-channels -c conda-forge 'ffmpeg>=8,<9'
+          export PATH="$RUNNER_TEMP/ff/bin:$PATH"
+          ffprobe -version
           npm test

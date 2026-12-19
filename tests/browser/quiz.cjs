@@ -118,7 +118,12 @@ async function pair(webkit) {
           0,
         );
     }
-    const open = () => tap(ru, "Открыть L4");
+    const open = async () => {
+      const section = ru.locator("details").filter({ hasText: "L4" }).last();
+      if (!(await section.evaluate((el) => el.open)))
+        await section.locator("summary").click();
+      await tap(ru, "Открыть L4");
+    };
     await open();
     await ru
       .locator(".question-card h2")
