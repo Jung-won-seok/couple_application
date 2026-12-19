@@ -253,3 +253,118 @@
   background: var(--lav);
   color: var(--blue-dark);
 }
+
+.launch,
+.modes,
+.selects,
+.inbox {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  align-items: stretch;
+}
+.launch {
+  grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr);
+}
+.launch button,
+.modes button,
+.selects select,
+.options button,
+.inbox button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  min-height: 44px;
+  max-width: 100%;
+  line-height: 1.45;
+}
+.today,
+.modes button,
+.inbox,
+.options {
+  border: 1px solid var(--line);
+  background: white;
+  border-radius: 16px;
+  padding: 10px 12px;
+}
+.today {
+  text-align: left;
+  background: linear-gradient(130deg, #e4f4ff, #f5ebff);
+  font-size: 14px;
+}
+.today small {
+  display: block;
+  color: #57407c;
+  font-weight: 700;
+  margin-bottom: 5px;
+}
+.modes button {
+  font-size: 14px;
+  font-weight: 600;
+  color: #574e70;
+}
+.modes [aria-pressed="true"] {
+  background: #eee8fd;
+  border-color: #aba0de;
+  color: #46307a;
+}
+.selects select,
+.game input[type="search"] {
+  font-size: 16px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.options {
+  font-size: 14px;
+  padding: 9px 13px;
+  color: #56536f;
+}
+.options summary {
+  cursor: pointer;
+  padding: 4px 0;
+}
+.options[open] summary {
+  margin-bottom: 10px;
+}
+.options p {
+  margin: 0 0 10px;
+  line-height: 1.55;
+}
+.inbox {
+  grid-template-columns: minmax(0, 1fr);
+  background: #fff4f8;
+}
+.inbox button {
+  text-align: left;
+}
+.game .item,
+.game .card {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.game .card {
+  scroll-margin-top: 14px;
+}
+.game .choice span {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.game .card button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.whoGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.2rem), 1fr));
+  gap: 6px;
+}
+@media (max-width: 360px) {
+  .launch,
+  .selects,
+  .modes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

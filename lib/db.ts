@@ -1,3 +1,4 @@
+import { privateIds } from "./quizTopics";
 import { mediaType } from "./upload";
 import { indexLinkedPlans } from "./placeLinks";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
@@ -121,6 +122,9 @@ export async function readSpace(
     const batch = 300;
     for (let start = 0; ; start += batch) {
       const query = db().from(table).select(columns).eq("couple_id", cid);
+      // Keep private rows out of the shared, long-lived app state.
+      if (table === "answers" || table === "quiz_invites")
+        query.not("question","in","("+privateIds.join(",")+")");
       if (table === "media") query.order("created_at", { ascending: false });
       const result = check(
         await query

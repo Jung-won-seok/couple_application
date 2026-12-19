@@ -90,7 +90,7 @@ export function Together({ children }: { children?: ReactNode }) {
           (i) =>
             i.author_id !== uid &&
             !space.answers.some((a) => a.question === i.question) &&
-            quiz.some((q) => q.id === i.question),
+            quiz.some((q) => q.id === i.question && q.defaultRandom),
         )
         .map((i) => (
           <section className="stack" key={i.id}>
