@@ -49,12 +49,15 @@ jobs:
           })();
           JS
       - name: Install FFmpeg and set up PostgreSQL tools
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           # Require both HEIC demuxing and zscale (HDR). Check the release
           # asset against the digest returned by GitHub before extracting it.
           asset=ffmpeg-n8.1-latest-linux64-gpl-8.1.tar.xz
           release=https://api.github.com/repos/FFmpeg-Builds/FFmpeg-Builds/releases/tags/latest
-          digest=$(curl -fsSL --retry 3 "$release" | jq -er --arg file "$asset" '.assets[] | select(.name == $file) | .digest | select(startswith("sha256:")) | ltrimstr("sha256:")')
+          digest=$(curl -fsS --retry 3 -H "Authorization: Bearer $GH_TOKEN" "$release" | jq -er --arg file "$asset" '.assets[] | select(.name == $file) | .digest | select(startswith("sha256:")) | ltrimstr("sha256:")')
+          unset GH_TOKEN
           mkdir -p "$RUNNER_TEMP/ff"
           curl -fsSL --retry 3 "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/$asset" -o "$RUNNER_TEMP/ff/archive.tar.xz"
           echo "$digest  $RUNNER_TEMP/ff/archive.tar.xz" | sha256sum --check
