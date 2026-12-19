@@ -71,7 +71,40 @@ async function pair(webkit) {
     });
     await ko.getByRole("button", { name: "이 질문 함께 풀기" }).waitFor();
     await ko.locator(".question-card label.option").first().click();
+    // Lose a successful POST response. The retry must recover the immutable
+    // value through SELECT, even when the user taps twice or changes the draft.
+    let attempts = 0;
+    await ko.route("**/rest/v1/answers?*", async (route) => {
+      const req = route.request();
+      if (req.method() !== "POST") return route.fallback();
+      attempts++;
+      if (attempts === 1) {
+        const row = req.postDataJSON();
+        await qa.restAs(qa.users[0], "answers", "POST", row);
+        return route.abort("failed");
+      }
+      return route.fulfill({
+        status: 409,
+        headers: { "access-control-allow-origin": qa.site },
+        json: { code: "23505", message: "duplicate" },
+      });
+    });
+    await ko
+      .locator(".question-card form button.primary")
+      .evaluate((button) => {
+        button.click();
+        button.click();
+      });
+    await ko.locator(".question-card [role=alert]").waitFor();
+    assert.equal(attempts, 1);
+    await ko.locator(".question-card label.option").last().click();
     await tap(ko, "내 답변 확정");
+    await ko.getByText("이미 확정한 답변을 불러왔어요.").waitFor();
+    assert.equal(attempts, 2);
+    assert.deepEqual(
+      (await qa.tables("answers")).map((a) => a.body),
+      ["member_1"],
+    );
     await ko.locator(".answer").first().waitFor();
     assert.equal((await qa.restAs(qa.users[1], "answers?select=id")).length, 0);
     await tap(ko, /에게 초대 보내기/);
@@ -151,6 +184,23 @@ async function pair(webkit) {
     await enter(ru);
     assert.equal(
       await ru.getByText("Личный пример", { exact: true }).count(),
+      0,
+    );
+    // Same browser profile, different logged-in member.
+    await ko.locator(".account-button").click();
+    await tap(ko.locator("dialog[open]").last(), "로그아웃");
+    await ko.locator("label[data-person=yana]").click();
+    await ko.locator("input[name=password]").fill(qa.loginPin);
+    await tap(ko, /^(로그인|Войти)$/);
+    await enter(ko);
+    await tap(ko, "Ответ в одну строку");
+    assert.equal(await ko.locator(".question-card textarea").inputValue(), "");
+    assert.equal(
+      await ko.locator(".question-card [aria-pressed=true]").count(),
+      0,
+    );
+    assert.equal(
+      await ko.getByText("Личный пример", { exact: true }).count(),
       0,
     );
     assert.deepEqual(qa.errors, []);

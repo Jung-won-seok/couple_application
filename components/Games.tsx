@@ -124,7 +124,26 @@ function QuizPanel({ initial }: { initial?: string }) {
   const pinnedCard = rounds.find(
     (r) => r.id === pinned && matches(r, filters, prefs),
   );
-  const q = pinnedCard ?? queue[0] ?? rounds[0];
+  // Keep the fallback stable while editing. Reloads without an invitation,
+  // draft or daily question still get a weighted draw instead of the first ID.
+  const [ticket] = useState(() => Math.random());
+  const suggested = queue[0];
+  const priority =
+    suggested &&
+    (invites.includes(suggested.id) ||
+      allDrafts[suggested.id]?.body ||
+      suggested.id === daily);
+  const q =
+    pinnedCard ??
+    (priority
+      ? suggested
+      : draw(
+          queue,
+          prefs.recent.flatMap((id) => cards.filter((c) => c.id === id)),
+          now,
+          () => ticket,
+        )) ??
+    rounds[0];
   const active = !!pinnedCard || queue.length > 0;
   const visibleInvites = queue.filter((item) => invites.includes(item.id));
   const nextPool = queue.filter((x) => x.id !== q.id);
@@ -254,7 +273,7 @@ function QuizPanel({ initial }: { initial?: string }) {
     ];
     return draw(
       items.length > 1 ? items.filter((r) => r.id !== q.id) : items,
-      recent,
+      recent.slice(0, 5),
       Date.now(),
     );
   }
@@ -281,7 +300,7 @@ function QuizPanel({ initial }: { initial?: string }) {
     });
   }
   function switchTab(target: Tab) {
-    if (target === "open" && q.mine) select(queue[0]?.id);
+    if (target === "open" && q.mine) select(undefined);
     setTab(target);
     show(30);
     searchFor("");

@@ -29,12 +29,14 @@ export function useQuizAccess(uid: string, revision: number) {
   const writing = useRef(false);
   const [restored, restore] = useState<Record<string, QuizDraft>>({});
   const saving = useRef(Promise.resolve());
+  const pending = useRef(new Map<string, string>());
   const current = useCallback(
     async () => (await db().auth.getSession()).data.session?.user.id === uid,
     [uid],
   );
   const lock = useCallback(() => {
     tick.current++;
+    privateIds.forEach((id) => pending.current.delete(id));
     inside.current = false;
     setPacket((p) => ({ mine: p.mine, ready: false }));
   }, []);
@@ -174,14 +176,21 @@ export function useQuizAccess(uid: string, revision: number) {
   }, [!!packet.cards, packet.mine, lock]);
   const save = useCallback(
     (target: string, entry: string) => {
-      // Serialize edits and let the database discard writes after submission.
+      // While a request is in flight keep only the newest edit per question.
+      if (pending.current.has(target)) {
+        pending.current.set(target, entry);
+        return;
+      }
+      pending.current.set(target, entry);
       saving.current = saving.current
         .then(async () => {
-          if (!(await current())) return;
+          const latest = pending.current.get(target);
+          pending.current.delete(target);
+          if (latest === undefined || !(await current())) return;
           const { error } = await db().rpc("quiz_access", {
             op: "draft",
             target,
-            entry,
+            entry: latest,
           });
           setDraftError(!!error);
         })
