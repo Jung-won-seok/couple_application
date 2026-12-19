@@ -23,6 +23,7 @@ export type QuizSession = {
   uid: string;
   couple: string;
   pinned?: string;
+  skipped?: string[];
   mode: QuizMode | "all";
   drafts: Record<string, QuizDraft>;
 };
@@ -114,4 +115,46 @@ export function quizSubmission(q: QuizQuestion, draft: QuizDraft) {
     if (!q.choices.some(c => c.id === prediction)) return null;
   } else if (prediction != null) return null;
   return { question: q.id, body, prediction: prediction ?? null };
+}
+
+// Only explicit invitations are public. The database intentionally conceals
+// both the contents and existence of a partner's answer until I submit.
+export function playQueue(rounds: QuizRound[], daily: string, invitations: string[], drafts: Record<string, QuizDraft>, skipped: string[], mode: QuizMode | "all" = "all") {
+  function rank(q: QuizRound) {
+    const later = skipped.indexOf(q.id);
+    if (later !== -1) return 10 + later;
+    if (invitations.includes(q.id)) return 0;
+    if (drafts[q.id]?.body) return 1;
+    if (q.id === daily) return 2;
+    return 3;
+  }
+  return rounds.filter(q => q.status === "open")
+    .sort((a,b) => {
+      // A chosen mode is a preference. Continue with the other modes once exhausted.
+      const group = (q: QuizRound) => Number(mode !== "all" && q.mode !== mode);
+      return group(a) - group(b) || rank(a) - rank(b);
+    });
+}
+
+export function sameChoice(q: QuizRound) {
+  if (!q.mine || !q.other || q.mode !== "balance") return null;
+  const choice = (v: string) => q.choices.find(c=>c.ko === answerText(q,v,"ko"))?.id;
+  const a=choice(q.mine.body), b=choice(q.other.body);
+  return a && b ? a===b : null;
+}
+
+export function gameStats(rounds: QuizRound[]) {
+  const finished=rounds.filter(q=>q.status==="together");
+  const balance=finished.map(sameChoice).filter(v=>v!==null);
+  const hits=(side:"mine"|"other")=>finished.filter(q=>predictionHit(q,side)===true).length;
+  return {count:finished.length, comparable:balance.length, matches:balance.filter(Boolean).length, mine:hits("mine"), other:hits("other")};
+}
+
+// The existing answer rows have no timestamp. Keep local receipt times
+// separate from submission dates. Never persist answer text or forecasts.
+export type QuizMark = { sent?:number; arrived?:number; seen?:boolean };
+export type QuizMarks = Record<string,QuizMark>;
+export function quizHistory(rounds:QuizRound[],tab:"waiting"|"together",marks:QuizMarks) {
+  const time=(id:string)=> (tab==="waiting"?marks[id]?.sent:marks[id]?.arrived)??0;
+  return rounds.filter(q=>q.status===tab).sort((a,b)=>time(b.id)-time(a.id));
 }
