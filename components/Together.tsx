@@ -2,7 +2,7 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { goalProgress } from "../lib/ux";
 import { check, db } from "../lib/db";
-import { webUrl, type Entry, type Song, type Wish, type Goal } from "../lib/model";
+import { webUrl, type Entry, type Song, type Goal } from "../lib/model";
 import { useRoom } from "./room";
 import { Dialog, Empty, Field, Icon, Notice, type IconName, useAction } from "./ui";
 import { PageHead } from "./Views";
@@ -17,32 +17,31 @@ export function Together({ children }: { children?: ReactNode }) {
   const { t, lang } = useLocale();
   const [initial, setInitial] = useState<string>();
   const inviteAction = useAction();
-  const features: { title: string; icon: IconName; desc: string; panel: ReactNode }[] = [
+  type FeatureId = "games" | "music" | "goals" | "about";
+  const features: { id: FeatureId; title: string; icon: IconName; desc: string; panel: ReactNode }[] = [
     {
-      title: t("위시리스트", "Желания"),
-      icon: "gift",
-      desc: t("공유 목록과 비공개 선물 메모", "Общий список и тайные идеи подарков"),
-      panel: <Wishes />,
-    },
-    {
+      id: "games",
       title: t("커플 게임", "Игры для двоих"),
       icon: "cards",
       desc: t("서로의 선택과 마음 알아보기", "Угадывай и сравнивай ответы"),
       panel: <Games initial={initial} />,
     },
     {
+      id: "music",
       title: t("함께 듣는 음악", "Наша музыка"),
       icon: "music",
       desc: t("서로에게 추천하는 플레이리스트", "Песни друг для друга"),
       panel: <Music />,
     },
     {
+      id: "goals",
       title: t("공동 목표", "Общие цели"),
       icon: "flag",
       desc: t("둘이 함께 쌓아 가는 기록", "Наши шаги к цели"),
       panel: <Goals />,
     },
     {
+      id: "about",
       title: t("나에 대해 알아줬으면 해", "Что я хочу рассказать о себе"),
       icon: "book",
       desc: t("좋아하는 것부터 힘들 때 바라는 것까지", "Что я люблю и как меня поддержать"),
@@ -50,8 +49,9 @@ export function Together({ children }: { children?: ReactNode }) {
     },
   ];
   const { space, open, uid, refresh } = useRoom(),
-    [active, setActive] = useState<number | null>(null);
-  if (active !== null)
+    [active, setActive] = useState<FeatureId | null>(null);
+  const selected = features.find((feature) => feature.id === active);
+  if (selected)
     return (
       <div data-editing="">
         <button
@@ -63,8 +63,8 @@ export function Together({ children }: { children?: ReactNode }) {
         >
           <Icon name="left" size={15} /> {t("우리 메뉴로", "Назад в «Мы»")}
         </button>
-        <PageHead title={features[active].title} />
-        {features[active].panel}
+        <PageHead title={selected.title} />
+        {selected.panel}
       </div>
     );
   return (
@@ -98,7 +98,7 @@ export function Together({ children }: { children?: ReactNode }) {
               className="secondary"
               onClick={() => {
                 setInitial(i.question);
-                setActive(1);
+                setActive("games");
               }}
             >
               {t("이 질문 함께 풀기", "Ответить вместе")} ·{" "}
@@ -120,8 +120,8 @@ export function Together({ children }: { children?: ReactNode }) {
         ))}
       <Notice text={inviteAction.error} />
       <div className={"feature-grid " + cards.features}>
-        {features.map((f, i) => (
-          <button key={f.icon} onClick={() => setActive(i)}>
+        {features.map((f) => (
+          <button key={f.id} onClick={() => setActive(f.id)}>
             <span className="feature-icon">
               <Icon name={f.icon} size={23} />
             </span>
@@ -139,12 +139,10 @@ function AuthorActions({
   table,
   id,
   edit,
-  privateItem = false,
 }: {
-  table: "wishes" | "songs" | "goal_entries";
+  table: "songs" | "goal_entries";
   id: string;
   edit: () => void;
-  privateItem?: boolean;
 }) {
   const { uid, refresh } = useRoom(),
     { t } = useLocale(),
@@ -163,17 +161,15 @@ function AuthorActions({
         <Dialog title={label} onClose={() => !action.busy && setAsk(false)}>
           <div className="stack">
             <p>
-              {privateItem
-                ? t("나만 보는 메모를 삭제할까요?", "Удалить личную заметку?")
-                : table === "goal_entries"
-                  ? t(
-                      "공동 합계에서 이 기록을 빼요. 변경 이력은 남아요.",
-                      "Итог уменьшится на эту сумму. История изменений сохранится.",
-                    )
-                  : t(
-                      "두 사람의 목록에서 이 항목을 삭제할까요?",
-                      "Удалить из вашего общего списка?",
-                    )}
+              {table === "goal_entries"
+                ? t(
+                    "공동 합계에서 이 기록을 빼요. 변경 이력은 남아요.",
+                    "Итог уменьшится на эту сумму. История изменений сохранится.",
+                  )
+                : t(
+                    "두 사람의 목록에서 이 항목을 삭제할까요?",
+                    "Удалить из вашего общего списка?",
+                  )}
             </p>
             <Notice text={action.error} />
             <button className="secondary" onClick={() => setAsk(false)} disabled={action.busy}>
@@ -201,148 +197,6 @@ function AuthorActions({
               {label}
             </button>
           </div>
-        </Dialog>
-      )}
-    </div>
-  );
-}
-function Wishes() {
-  const { t } = useLocale();
-  const wishLabels: Record<string, string> = {
-    "좋아하는 것": t("좋아하는 것", "Что я люблю"),
-    "받고 싶은 선물": t("받고 싶은 선물", "Что я хочу в подарок"),
-    "깜짝 선물": t("깜짝 선물", "Сюрприз"),
-  };
-  const { space, uid, refresh, notify } = useRoom(),
-    [current, edit] = useState<Wish>(),
-    [privateList, setPrivateList] = useState(false),
-    [form, setForm] = useState(false);
-  const a = useAction();
-  const heading = privateList
-    ? t("깜짝 선물 메모", "Идея для сюрприза")
-    : t("위시 추가", "Добавить желание");
-  function save(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    void a.run(async () => {
-      const title = String(f.get("title")).trim();
-      if (!title)
-        throw new Error(t("저장할 내용을 입력해 주세요.", "Напиши, что хочешь сохранить."));
-      const values = { title, kind: privateList ? "깜짝 선물" : f.get("kind") };
-      const table = db().from("wishes");
-      check(
-        await (
-          current
-            ? table.update(values).eq("author_id", uid).eq("id", current.id)
-            : table.insert({ ...values, couple_id: space.couple.id, private: privateList })
-        )
-          .select("id")
-          .single(),
-      );
-      await refresh();
-      setForm(false);
-      notify(
-        privateList
-          ? t("나만 보는 메모를 저장했어요.", "Личная заметка сохранена.")
-          : t("공유 목록에 추가했어요.", "Желание в общем списке."),
-      );
-    });
-  }
-  const items = space.wishes.filter(
-    (w) => w.private === privateList && (!w.private || w.author_id === uid),
-  );
-  return (
-    <div className="stack">
-      <div className="seg">
-        <button aria-pressed={!privateList} onClick={() => setPrivateList(false)}>
-          {t("공유 목록", "Общий список")}
-        </button>
-        <button aria-pressed={privateList} onClick={() => setPrivateList(true)}>
-          {t("비공개 메모", "Личные заметки")}
-        </button>
-      </div>
-      <button
-        className="secondary"
-        onClick={() => {
-          edit(undefined);
-          setForm(true);
-        }}
-      >
-        <Icon name="plus" />
-        {heading}
-      </button>
-      {items.map((w) => (
-        <article className="record" key={w.id}>
-          <span className="record-icon">
-            <Icon name={w.private ? "lock" : "gift"} />
-          </span>
-          <div>
-            <small>
-              {wishLabels[w.kind] ?? w.kind} ·{" "}
-              {w.author_id === uid
-                ? t("나", "Я")
-                : space.members.find((m) => m.user_id === w.author_id)?.nickname}
-            </small>
-            <strong>{w.title}</strong>
-            {w.author_id === uid && (
-              <AuthorActions
-                privateItem={w.private}
-                table="wishes"
-                id={w.id}
-                edit={() => {
-                  edit(w);
-                  setForm(true);
-                }}
-              />
-            )}
-          </div>
-        </article>
-      ))}
-      {!items.length && (
-        <Empty
-          icon={privateList ? "lock" : "gift"}
-          title={
-            privateList
-              ? t("나만 보는 선물 메모", "Идеи подарков только для тебя")
-              : t("함께 나눌 위시를 담아 보세요", "Поделись своим желанием")
-          }
-        />
-      )}
-      {form && (
-        <Dialog
-          confirmDiscard
-          title={current ? t("위시 수정", "Изменить запись") : heading}
-          onClose={() => {
-            if (!a.busy) setForm(false);
-          }}
-        >
-          <form className="stack" onSubmit={save}>
-            <p className="info">
-              <Icon name={privateList ? "lock" : "us"} size={16} />{" "}
-              {privateList
-                ? t("나만 볼 수 있는 메모예요.", "Эту заметку видишь только ты.")
-                : t("두 사람의 공유 목록에 표시돼요.", "Желание увидите вы оба.")}
-            </p>
-            {!privateList && (
-              <Field label={t("종류", "Категория")}>
-                <select name="kind" defaultValue={current?.kind}>
-                  <option value="좋아하는 것">{wishLabels["좋아하는 것"]}</option>
-                  <option value="받고 싶은 선물">{wishLabels["받고 싶은 선물"]}</option>
-                </select>
-              </Field>
-            )}
-            <Field label={privateList ? t("나만 볼 내용", "Личная заметка") : t("위시", "Желание")}>
-              <input defaultValue={current?.title} name="title" required maxLength={160} />
-            </Field>
-            <Notice text={a.error} />
-            <button className="primary" disabled={a.busy}>
-              {a.busy
-                ? t("저장 중…", "Сохраняем…")
-                : privateList
-                  ? t("비공개로 저장", "Сохранить только для меня")
-                  : t("공유 목록에 저장", "В общий список")}
-            </button>
-          </form>
         </Dialog>
       )}
     </div>
