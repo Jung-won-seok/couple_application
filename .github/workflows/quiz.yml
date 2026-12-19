@@ -68,7 +68,6 @@ jobs:
           echo "$(pg_config --bindir)" >> "$GITHUB_PATH"
           echo "REQUIRE_FFMPEG=1" >> "$GITHUB_ENV"
       - run: npm run test:database
-      - run: npm run test:locks
       - run: npm run build
       - name: Mobile pair, Chromium and WebKit
         run: node tests/browser/quiz.cjs
@@ -78,3 +77,6 @@ jobs:
       - name: Unit tests
         if: always()
         run: REQUIRE_FFMPEG=1 npm test
+      - name: PostgreSQL concurrency
+        if: always()
+        run: npm run test:locks
