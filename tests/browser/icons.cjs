@@ -141,7 +141,11 @@ module.exports = async function icons(qa, shot, tab) {
       }
       await install.close();
       await tap(modal, ru ? "К значкам" : "아이콘 목록으로");
-      const file = modal.locator("input[type=file]");
+      const file = modal.locator("input[type=file]:not([capture])");
+      assert.equal(
+        await modal.locator('input[capture="environment"]').count(),
+        1,
+      );
       await file.setInputFiles({
         name: "bad.heic",
         mimeType: "image/heic",
@@ -204,7 +208,56 @@ module.exports = async function icons(qa, shot, tab) {
       await modal.locator("input[type=range]").last().fill("5");
       await tap(modal, ru ? "Зайка" : "강아지");
       await shot(p, "decorated-" + lang);
-      await tap(modal, ru ? "Сохранить" : "아이콘 저장");
+      await tap(
+        modal,
+        ru ? "Сохранить и продолжить" : "저장 후 적용 방법 보기",
+      );
+      await modal.locator("a[download]").waitFor();
+      await tap(modal, ru ? "Веб · Тест" : "웹 앱 · 실험");
+      const localUrl = await modal
+        .locator("a:not([download])")
+        .getAttribute("href");
+      assert.equal(localUrl, qa.site + "/photo-icon.html?lang=" + lang);
+      if (!ru) {
+        const installer = await p.context().newPage();
+        const sent = [];
+        installer.on("request", (req) => {
+          if (
+            req.method() !== "GET" ||
+            (/^https?:/.test(req.url()) && req.url().includes("data:image"))
+          )
+            sent.push(req.method());
+        });
+        await installer.goto(localUrl);
+        const picker = installer.locator("#file");
+        const icon = installer.locator("link[rel=apple-touch-icon]");
+        const png = await sharp(jpeg).resize(512, 512).png().toBuffer();
+        await picker.setInputFiles({
+          name: "edited.png",
+          mimeType: "image/png",
+          buffer: png,
+        });
+        await installer.locator("#steps").waitFor();
+        const href = await icon.getAttribute("href");
+        assert.match(href, /^data:image\/png;base64,/);
+        const meta = await sharp(
+          Buffer.from(href.split(",")[1], "base64"),
+        ).metadata();
+        assert.deepEqual(
+          [meta.width, meta.height, meta.exif],
+          [180, 180, undefined],
+        );
+        assert.equal(installer.url(), localUrl);
+        await picker.setInputFiles({
+          name: "bad.png",
+          mimeType: "image/png",
+          buffer: jpeg,
+        });
+        await installer.getByText(/180·192/).waitFor();
+        assert.equal(await icon.count(), 0);
+        assert.deepEqual(sent, []);
+        await installer.close();
+      }
       await modal.locator("img[src^='blob:']").waitFor();
       await p.reload();
       await tab(p, 4);

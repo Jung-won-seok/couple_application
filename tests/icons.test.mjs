@@ -64,3 +64,103 @@ test("pinch retains the anchored pixel, drag and zoom are clamped", () => {
   const moved = transform(result, 400, 400, p, { x: 5, y: -5 }, 12);
   assert.deepEqual([moved.zoom, moved.x, moved.y], [6, 2.5, -2.5]);
 });
+
+test("local photo installer never reuses a previous icon or sends the image", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const code = await readFile("public/photo-icon.js", "utf8");
+  const html = await readFile("public/photo-icon.html", "utf8");
+  assert.match(html, /default-src 'none'/);
+  assert.match(html, /manifest-src 'self'/);
+  const nodes = {
+    file: {},
+    preview: {},
+    choose: {},
+    steps: { hidden: true },
+    status: {},
+  };
+  let active, exit, destination;
+  const links = new Set();
+  const env = {
+    navigator: { standalone: false },
+    location: {
+      search: "?lang=ru",
+      replace: (url) => {
+        destination = url;
+      },
+    },
+    URLSearchParams,
+    matchMedia: () => ({ matches: false }),
+    URL: {
+      createObjectURL(file) {
+        active = file;
+        return "blob:test";
+      },
+      revokeObjectURL() {
+        active = null;
+      },
+    },
+    window: {
+      addEventListener(event, fn) {
+        if (event === "pagehide") exit = fn;
+      },
+    },
+    document: {
+      documentElement: {},
+      getElementById: (id) => nodes[id],
+      head: { append: (link) => links.add(link) },
+      createElement(tag) {
+        if (tag === "link")
+          return {
+            sizes: {},
+            remove() {
+              links.delete(this);
+            },
+            removeAttribute(name) {
+              delete this[name];
+            },
+          };
+        assert.equal(tag, "canvas");
+        return {
+          getContext: () => ({ fillRect() {}, drawImage() {} }),
+          toDataURL() {
+            assert.equal(this.width, 180);
+            assert.equal(this.height, 180);
+            return "data:image/png;base64,TEST";
+          },
+        };
+      },
+    },
+    Image: class {
+      async decode() {
+        if (!active) throw Error();
+      }
+    },
+  };
+  runInNewContext(code, env);
+  assert.equal(env.document.documentElement.lang, "ru");
+  const choose = async (buffer) => {
+    nodes.file.files = [new Blob([buffer])];
+    await nodes.file.onchange();
+    assert.equal(active, null);
+  };
+  const valid = await readFile("public/apple-touch-icon.png");
+  await choose(valid);
+  assert.equal(links.size, 1);
+  assert.equal([...links][0].href, nodes.preview.src);
+  assert.equal(nodes.steps.hidden, false);
+  const wrongSize = Buffer.from(valid);
+  wrongSize.writeUInt32BE(4096, 16);
+  for (const invalid of [wrongSize, Buffer.from("invalid")]) {
+    await choose(invalid);
+    assert.equal(links.size, 0);
+    assert.equal(nodes.steps.hidden, true);
+    assert.equal(nodes.preview.src, "/apple-touch-icon.png");
+    await choose(valid);
+  }
+  exit();
+  assert.equal(links.size, 0);
+  assert.equal(nodes.steps.hidden, true);
+  env.navigator.standalone = true;
+  runInNewContext(code, env);
+  assert.equal(destination, "/");
+});
