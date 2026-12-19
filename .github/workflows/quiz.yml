@@ -58,7 +58,15 @@ jobs:
       - name: Unit tests
         if: always()
         run: |
-          "$CONDA/bin/conda" create -y --prefix "$RUNNER_TEMP/ff" --override-channels -c conda-forge 'ffmpeg>=8,<9'
+          # Require both HEIC demuxing and zscale (HDR). Check the release
+          # asset against the digest returned by GitHub before extracting it.
+          asset=ffmpeg-n8.1-latest-linux64-gpl-8.1.tar.xz
+          release=https://api.github.com/repos/FFmpeg-Builds/FFmpeg-Builds/releases/tags/latest
+          digest=$(curl -fsSL --retry 3 "$release" | jq -er --arg file "$asset" '.assets[] | select(.name == $file) | .digest | select(startswith("sha256:")) | ltrimstr("sha256:")')
+          mkdir -p "$RUNNER_TEMP/ff"
+          curl -fsSL --retry 3 "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/$asset" -o "$RUNNER_TEMP/ff/archive.tar.xz"
+          echo "$digest  $RUNNER_TEMP/ff/archive.tar.xz" | sha256sum --check
+          tar -xJf "$RUNNER_TEMP/ff/archive.tar.xz" --strip-components=1 -C "$RUNNER_TEMP/ff"
           export PATH="$RUNNER_TEMP/ff/bin:$PATH"
           ffprobe -version
-          npm test
+          REQUIRE_FFMPEG=1 npm test
