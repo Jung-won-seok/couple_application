@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { koreaDay, plusDays } from "../lib/calendar.ts";
 import { questions } from "../lib/model.ts";
 import {
-  playQueue, sameChoice, gameStats, quizHistory, answerText, nextOpen, predictionHit, questionOfDay, quiz, quizRounds, quizSubmission, resumeQuiz,
+  playQueue, sameChoice, quizHistory, answerText, nextOpen, predictionHit, questionOfDay, quiz, quizRounds, quizSubmission, resumeQuiz,
 } from "../lib/quiz.ts";
 
 const get = id => quiz.find(q => q.id === id);
@@ -147,7 +147,7 @@ test("두 계정에서 66개 질문이 중복 없이 미답변, 대기, 기록�
   }
 });
 
-test("밸런스 통계에서 주관식과 알 수 없는 과거 선택을 제외하고 각자 예측을 계산",()=>{
+test("함께한 기록은 완료한 질문만 수신 순으로 보여 주고 개별 결과를 보존",()=>{
   const rounds=quizRounds([
     row("A","walk","목적지 없이 산책"),row("B","walk","a"),
     row("A","photo","legacy"),row("B","photo","legacy"),
@@ -157,7 +157,12 @@ test("밸런스 통계에서 주관식과 알 수 없는 과거 선택을 제외
     row("A","guess02","b","a"),
   ],"A","B");
   assert.equal(sameChoice(rounds.find(q=>q.id==="photo")),null);
-  assert.deepEqual(gameStats(rounds),{count:5,matches:1,comparable:2,mine:1,other:0});
+  assert.equal(quizHistory(rounds,"together",{}).length,5);
+  assert.equal(sameChoice(rounds.find(q=>q.id==="walk")),true);
+  assert.equal(sameChoice(rounds.find(q=>q.id==="balance01")),false);
+  const guess=rounds.find(q=>q.id==="guess01");
+  assert.equal(predictionHit(guess,"mine"),true);
+  assert.equal(predictionHit(guess,"other"),false);
   const marks={walk:{arrived:1},guess01:{arrived:3},photo:{arrived:2}};
   assert.deepEqual(quizHistory(rounds,"together",marks).slice(0,3).map(q=>q.id),["guess01","photo","walk"]);
 });

@@ -7,7 +7,6 @@ import {
   answerText,
   playQueue,
   quizHistory,
-  gameStats,
   sameChoice,
   predictionHit,
   questionOfDay,
@@ -82,7 +81,6 @@ function QuizPanel({ initial }: { initial?: string }) {
     rounds,
     activeDetail?.id ?? (tab === "open" && pinned && !browser ? q.id : undefined),
   );
-  const stats = gameStats(rounds);
   const waiting = quizHistory(rounds, "waiting", marks);
   const together = quizHistory(rounds, "together", marks);
   const lists = { open: queue, waiting, together };
@@ -249,42 +247,19 @@ function QuizPanel({ initial }: { initial?: string }) {
             <strong>
               {tab === "waiting"
                 ? t(partner.nickname + "의 답변을 기다려요", "Жду ответа · " + partner.nickname)
-                : t("함께 답한 질문 " + stats.count + "개", "Наши ответы · " + stats.count)}
+                : t("함께 답한 질문 " + together.length + "개", "Наши ответы · " + together.length)}
             </strong>
             <button className="link" onClick={() => switchTab("open")}>
               {t("게임하기", "Играть")}
             </button>
           </div>
-          {tab === "together" && stats.count > 0 && (
-            <>
-              <details className={styles.summary}>
-                <summary>{t("우리의 게임 통계", "Наша статистика")}</summary>
-                <p>
-                  {t("같은 선택 · 밸런스 게임", "Совпадения · выбор")}{" "}
-                  <b>
-                    {stats.matches}/{stats.comparable}
-                    {stats.comparable > 0
-                      ? " · " + Math.round((100 * stats.matches) / stats.comparable) + "%"
-                      : ""}
-                  </b>
-                </p>
-                <p>{t("마음 맞히기 성공", "Верные прогнозы")}</p>
-                <div className={styles.pair}>
-                  <b>
-                    {t("나", "Я")} · {stats.mine}
-                  </b>
-                  <b>
-                    {partner.nickname} · {stats.other}
-                  </b>
-                </div>
-              </details>
-              <small>
-                {t(
-                  "이 기기에서 결과를 처음 받은 순서예요. NEW는 아직 열지 않은 기록이에요.",
-                  "Сначала последние полученные на этом устройстве. NEW — ещё не открытые ответы.",
-                )}
-              </small>
-            </>
+          {tab === "together" && together.length > 0 && (
+            <small>
+              {t(
+                "이 기기에서 결과를 처음 받은 순서예요. NEW는 아직 열지 않은 기록이에요.",
+                "Сначала последние полученные на этом устройстве. NEW — ещё не открытые ответы.",
+              )}
+            </small>
           )}
           {!lists[tab].length && (
             <div className={styles.empty}>
