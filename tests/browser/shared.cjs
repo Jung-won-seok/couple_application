@@ -12,38 +12,17 @@ const submit = async (p) => {
   await closed(p);
   await wait(260);
 };
-async function shared(qa, ko, ru, shot, tab) {
+async function shared(_qa, ko, ru, shot, tab) {
   for (const p of [ko, ru]) {
     await tab(p, 0);
     await tab(p, 4);
   }
-  await tap(ko, /위시리스트/);
-  await tap(ko, "위시 추가");
-  await ko.locator("dialog input[name=title]").fill("버스 여행");
-  await submit(ko);
-  await tap(ko, "수정");
-  await ko.locator("dialog input[name=title]").fill("기차 여행");
-  await submit(ko);
-  await tap(ko, "비공개 메모");
-  await tap(ko, "깜짝 선물 메모");
-  await ko.locator("dialog input[name=title]").fill("합성메모");
-  await submit(ko);
-  await ru.reload();
-  await tap(ru, /^Желания/);
-  await ru.getByText("기차 여행", { exact: true }).waitFor({ timeout: 5000 });
-  assert.equal(await ru.locator("article .author-actions").count(), 0);
-  await tap(ru, "Личные заметки");
-  assert.equal(await ru.getByText("합성메모").count(), 0);
-  await tap(ko, "삭제");
-  await tap(ko.locator("dialog"), "돌아가기");
-  await closed(ko);
-  assert.equal((await qa.tables("wishes")).length, 2);
-  await wait(220);
-  await tap(ko, "삭제");
-  await tap(ko.locator("dialog"), "삭제");
-  await closed(ko);
-  assert.equal((await qa.tables("wishes")).length, 1);
-  await tap(ko, /우리 메뉴로/);
+  for (const page of [ko, ru]) {
+    const menu = page.locator(".feature-grid");
+    await menu.getByRole("button", { name: /커플 게임|Игры для двоих/ }).waitFor();
+    assert.equal(await menu.getByRole("button", { name: /위시리스트|Желания/ }).count(), 0);
+    assert.equal(await menu.locator(":scope > button").count(), 4);
+  }
   await tap(ko, /함께 듣는 음악/);
   for (const song of ["겨울", "봄"]) {
     await tap(ko, /추천곡 추가/);
@@ -84,7 +63,7 @@ async function shared(qa, ko, ru, shot, tab) {
   }
   await shot(ru, "29-music");
   console.log(
-    "14,29 private wish, edit, cancel and delete, two song rows in both languages",
+    "14,29 no wishlist, two song rows in both languages",
   );
   await tap(ko, /우리 메뉴로/);
   await tap(ko, /나에 대해 알아줬으면 해/);

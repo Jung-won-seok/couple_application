@@ -93,13 +93,6 @@ export type Moment = {
   author_id: string;
   body: string;
 };
-export type Wish = {
-  id: string;
-  author_id: string;
-  title: string;
-  private: boolean;
-  kind: string;
-};
 export type Song = {
   id: string;
   title: string;
@@ -184,7 +177,6 @@ export type Space = {
   media: Media[];
   mediaIndex: MediaIndexEntry[];
   moments: Moment[];
-  wishes: Wish[];
   songs: Song[];
   goals: Goal[];
   entries: Entry[];

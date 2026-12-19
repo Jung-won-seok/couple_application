@@ -187,7 +187,6 @@ export async function readSpace(
     plans,
     { media, mediaIndex },
     moments,
-    wishes,
     songs,
     goals,
     entries,
@@ -202,7 +201,6 @@ export async function readSpace(
     rows<Space["plans"][number]>("plans"),
     album(),
     rows<Space["moments"][number]>("moments"),
-    rows<Space["wishes"][number]>("wishes"),
     rows<Space["songs"][number]>("songs"),
     rows<Space["goals"][number]>("goals"),
     rows<Space["entries"][number]>("goal_entries"),
@@ -249,7 +247,6 @@ export async function readSpace(
       ? previous.linkedPlans
       : indexLinkedPlans(placeMedia, placePlanLinks),
     moments,
-    wishes,
     songs,
     goals,
     entries,
