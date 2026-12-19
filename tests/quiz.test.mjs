@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { koreaDay, plusDays } from "../lib/calendar.ts";
 import { questions } from "../lib/model.ts";
 import {
-  answerText, nextOpen, predictionHit, questionOfDay, quiz, quizRounds, quizSubmission, resumeQuiz,
+  playQueue, sameChoice, gameStats, quizHistory, answerText, nextOpen, predictionHit, questionOfDay, quiz, quizRounds, quizSubmission, resumeQuiz,
 } from "../lib/quiz.ts";
 
 const get = id => quiz.find(q => q.id === id);
@@ -118,4 +118,53 @@ test("퀴즈는 예측과 선택을 한 번에 제출하며 주관식은 유니�
   assert.equal(quizSubmission(get("talk01"), { body: " \t\n " }), null);
   assert.equal(quizSubmission(get("talk01"), { body: "😃".repeat(240) }).body, "😃".repeat(240));
   assert.equal(quizSubmission(get("talk01"), { body: "😃".repeat(241) }), null);
+});
+
+test("초대와 작성 중 질문, 오늘의 질문, 새 질문, 건너뛴 질문 순으로 추천", () => {
+  const rounds = quizRounds([row("A","first","안녕")],"A","B");
+  const queue=playQueue(rounds,"photo",["first","guess03"],{talk04:{body:"hi"}},["walk","weekend"]);
+  assert.deepEqual(queue.slice(0,3).map(q=>q.id),["guess03","talk04","photo"]);
+  assert.deepEqual(queue.slice(-2).map(q=>q.id),["walk","weekend"]);
+  assert.equal(new Set(queue.map(q=>q.id)).size,65);
+  assert.ok(queue.every(q=>!q.mine));
+  assert.equal(playQueue(rounds,"photo",["guess03"],{},["guess03"])[0].id,"photo");
+  assert.equal(playQueue(rounds,"photo",[],{},[],"guess")[0].mode,"guess");
+});
+
+test("두 계정에서 66개 질문이 중복 없이 미답변, 대기, 기록으로 이동",()=>{
+  const answers=[];
+  for(const n of [0,1,2]){
+    if(n) answers.push(row(n===1?"A":"B","walk","a"));
+    for(const [uid,peer] of [["A","B"],["B","A"]]){
+      const rounds=quizRounds(answers,uid,peer);
+      const mine=n===2 || (n===1 && uid==="A");
+      const open=playQueue(rounds,"walk",[],{},[]);
+      const waiting=quizHistory(rounds,"waiting",{});
+      const together=quizHistory(rounds,"together",{});
+      assert.deepEqual([open.length,waiting.length,together.length],[mine?65:66,Number(mine&&n===1),Number(n===2)]);
+      assert.equal(new Set([...open,...waiting,...together].map(q=>q.id)).size,66);
+    }
+  }
+});
+
+test("밸런스 통계에서 주관식과 알 수 없는 과거 선택을 제외하고 각자 예측을 계산",()=>{
+  const rounds=quizRounds([
+    row("A","walk","목적지 없이 산책"),row("B","walk","a"),
+    row("A","photo","legacy"),row("B","photo","legacy"),
+    row("A","talk01","yes"),row("B","talk01","yes"),
+    row("A","balance01","a"),row("B","balance01","b"),
+    row("A","guess01","a","b"),row("B","guess01","b","b"),
+    row("A","guess02","b","a"),
+  ],"A","B");
+  assert.equal(sameChoice(rounds.find(q=>q.id==="photo")),null);
+  assert.deepEqual(gameStats(rounds),{count:5,matches:1,comparable:2,mine:1,other:0});
+  const marks={walk:{arrived:1},guess01:{arrived:3},photo:{arrived:2}};
+  assert.deepEqual(quizHistory(rounds,"together",marks).slice(0,3).map(q=>q.id),["guess01","photo","walk"]);
+});
+
+test("필터 모드가 끝나도 마지막 질문을 표시하고 전체 완료 후에는 다시 추천하지 않음",()=>{
+  const rows=quiz.slice(1).map(q=>row("A",q.id,"a"));
+  assert.deepEqual(playQueue(quizRounds(rows,"A","B"),"photo",[],{},["walk"],"guess").map(q=>q.id),["walk"]);
+  rows.push(row("A","walk","b"));
+  assert.equal(playQueue(quizRounds(rows,"A","B"),"photo",["photo"],{},[]).length,0);
 });

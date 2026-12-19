@@ -239,11 +239,13 @@ async function pair(qa, ko, ru, shot, tab) {
     await form.waitFor({ state: "hidden", timeout: 5000 });
   };
   await send(ko);
+  await ko.getByRole("button",{name:/1\s*기다리는 중/}).waitFor();
+  assert.equal(await ko.locator(".question-card .answer").count(),1);
   await tab(ru, 4);
   await sync(ru);
   await ru.setViewportSize({ width: 375, height: 812 });
   await tap(ru, /Ответить вместе/);
-  assert.match(await ru.locator(".question-card").innerText(), /27 \/ 66/);
+  assert.match(await ru.locator(".question-card").innerText(), /#27/);
   await send(ru);
   const answers = await qa.tables("answers");
   assert.equal(answers.length, 2);
@@ -253,7 +255,7 @@ async function pair(qa, ko, ru, shot, tab) {
     assert.equal(await page.locator(".question-card .answer").count(), 2);
   const visibleNext = async () => {
     const box = await ru
-      .getByRole("button", { name: /Следующий вопрос без ответа/ })
+      .getByRole("button", { name: /Следующий вопрос/ })
       .boundingBox();
     const nav = await ru.locator("nav.tabs").boundingBox();
     assert.ok(
@@ -265,6 +267,20 @@ async function pair(qa, ko, ru, shot, tab) {
   await wait(3400);
   await visibleNext();
   await shot(ru, "27-joined");
+  for(const page of [ko,ru]){
+    const russian=page===ru;
+    await tap(page,russian?/Следующий вопрос/:/다음 질문/);
+    await page.locator(".question-card form").waitFor();
+    await tap(page,russian?/1\s*История/:/1\s*함께한 기록/);
+    for(const width of [375,390,393,402,430,440]){
+      await page.setViewportSize({width,height:812});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }
+    await tap(page,russian?/Угадай мой выбор/:/내 마음 맞혀 봐/);
+    await page.locator("dialog[open] .answer").nth(1).waitFor();
+    await tap(page,russian?"Назад":"돌아가기");
+    await page.setViewportSize({width:375,height:812});
+  }
   console.log("27,28 two sessions joined", num);
   await tab(ko, 0);
   await tab(ko, 4);

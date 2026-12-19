@@ -10,38 +10,170 @@
   gap: 8px;
   flex-wrap: wrap;
 }
-.progress {
-  display: grid;
-  gap: 4px;
-  font-size: 14px;
-}
-.progress progress {
-  display: block;
-  height: 8px;
-  width: 100%;
-  accent-color: var(--blue);
-}
-.shortcuts, .pair {
+.tabs,
+.pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
-.shortcuts button {
-  min-height: 44px;
-  padding: 8px;
-  font-size: 14px;
+.tabs {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  background: #ececf8;
+  border-radius: 19px;
+  padding: 5px;
+  gap: 3px;
 }
-.shortcuts button[aria-pressed="true"] {
-  background: var(--lav);
-  border-color: #b6b2ef;
-}
-.progress .shortcuts button {
+.tabs button {
   font-size: 13px;
-  color: var(--muted);
+  font-weight: 600;
+  display: grid;
+  place-content: center;
+  gap: 2px;
+  min-height: 60px;
+  padding: 6px 2px;
+  color: #676681;
+  border-radius: 15px;
 }
-.shortcuts b {
-  color: var(--blue);
-  margin-left: 3px;
+.tabs b {
+  position: relative;
+  width: fit-content;
+  justify-self: center;
+  font-size: 19px;
+  font-variant-numeric: tabular-nums;
+}
+.tabs i {
+  position: absolute;
+  top: 2px;
+  right: -9px;
+  width: 6px;
+  height: 6px;
+  border-radius: 100%;
+  background: #e75581;
+}
+.tabs button[aria-pressed="true"] {
+  background: white;
+  color: var(--blue-dark);
+  box-shadow: 0 3px 9px #44307815;
+}
+.invited,
+.caption,
+.new {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--blue-dark);
+}
+.invited {
+  margin-bottom: 12px;
+}
+.caption {
+  margin-top: 6px;
+}
+.new {
+  color: #b03765;
+  margin-right: auto;
+}
+.summary,
+.empty,
+.verdict {
+  background: linear-gradient(120deg, #edf5ff, #f0edff 55%, #ffeff5);
+  padding: 16px;
+  border-radius: 18px;
+  color: #403d78;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.summary summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+.summary p {
+  margin: 10px 0 3px;
+}
+.empty,
+.verdict {
+  text-align: center;
+}
+.empty p,
+.empty h2 {
+  margin: 8px 0 18px;
+}
+.verdict {
+  font-weight: 700;
+  padding: 10px;
+  font-size: 15px;
+}
+.verdict span {
+  display: inline-block;
+  color: #de4c7f;
+}
+.answer[data-slot="1"] {
+  background: #eef8ff;
+  border-color: #d7eafa;
+}
+.answer[data-slot="2"] {
+  background: #f5f0ff;
+  border-color: #e9dffb;
+}
+.card > button:global(.primary) {
+  margin: 14px 0 8px;
+}
+.card textarea {
+  scroll-margin-block: 80px 135px;
+  font-size: 16px;
+}
+.card > small[role="status"] {
+  display: block;
+  margin-bottom: 8px;
+}
+.game .item {
+  gap: 4px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+.game small {
+  line-height: 1.45;
+}
+.game button {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.game .row button {
+  min-height: 44px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .card,
+  .verdict {
+    animation: reveal 0.22s ease-out;
+  }
+  .verdict span {
+    animation: pulse 0.45s ease-out;
+  }
+  .choice,
+  .tabs button {
+    transition:
+      background-color 0.15s,
+      border-color 0.15s,
+      transform 0.15s;
+  }
+  .choice:active {
+    transform: scale(0.98);
+  }
+}
+@keyframes reveal {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes pulse {
+  50% {
+    transform: scale(1.4);
+  }
 }
 .game .card {
   padding: clamp(15px, 5vw, 22px) clamp(14px, 4vw, 22px) 8px;
@@ -68,6 +200,7 @@
 }
 .choices .choice {
   margin-top: 10px;
+  min-height: 52px;
   cursor: pointer;
   text-align: left;
   line-height: 1.45;
@@ -84,7 +217,8 @@
   border-color: var(--blue);
   color: var(--blue-dark);
 }
-.hint, .forecast {
+.hint,
+.forecast {
   display: grid;
   gap: 4px;
   margin-top: 10px;
@@ -97,7 +231,8 @@
   min-width: 0;
   line-height: 1.45;
 }
-.answer strong, .item strong {
+.answer strong,
+.item strong {
   letter-spacing: -0.02em;
   margin-top: 4px;
   font-weight: 600;
