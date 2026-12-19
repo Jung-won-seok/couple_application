@@ -43,7 +43,7 @@ async function main() {
   );
   const options = { port, apiPort, dir, appApiPort: apiPort };
   let qa = await createQA(options);
-  const server = spawn(
+  const startServer = () => spawn(
     process.execPath,
     [
       "node_modules/next/dist/bin/next",
@@ -55,14 +55,19 @@ async function main() {
     ],
     { stdio: "ignore", windowsHide: true },
   );
-  try {
+  let server = startServer();
+  async function waitForServer() {
     for (let i = 0; i < 100; i++) {
       if (server.exitCode !== null) throw Error("local Next failed");
       try {
-        if ((await fetch(site + "/api/version")).ok) break;
+        if ((await fetch(site + "/api/version")).ok) return;
       } catch {}
       await wait(200);
     }
+    throw Error("Next startup timeout");
+  }
+  try {
+    await waitForServer();
     await require("./calendar-album.cjs")(qa, shot, tab);
     await require("./icons.cjs")(qa, shot, tab);
     assert.deepEqual(qa.errors, []);
@@ -289,16 +294,15 @@ async function main() {
       );
       const context = offline.context();
       await offline.waitForFunction(() => localStorage.getItem("saitnal:language") === "ru");
-      // BrowserContext offline emulation can still let a service worker
-      // reach localhost. Fail its network request as well, without mocking
-      // the fallback HTML, cached shell, UI or reconnection.
-      const disconnectWorker = (route) =>
-        route.request().serviceWorker()
-          ? route.abort("internetdisconnected")
-          : route.fallback();
-      await context.route(qa.site + "/**", disconnectWorker);
+      // Browser offline emulation alone can leave a worker connected to
+      // localhost. Stop only our fixture HTTP server and verify real loss.
+      const closed = require("node:events").once(server, "exit");
+      server.kill();
+      await closed;
+      await assert.rejects(fetch(site + "/api/version"));
       await context.setOffline(true);
       await offline.reload({ waitUntil: "domcontentloaded" });
+      console.log("offline", dest, await offline.title(), await offline.locator("a").allTextContents());
       await offline
         .getByRole("link", { name: "Подключиться снова" })
         .waitFor({ timeout: 4000 });
@@ -312,7 +316,8 @@ async function main() {
       });
       assert.ok(cached.includes("/offline.html"));
       assert.ok(cached.every(path => ["/offline.html", "/__display_language"].includes(path)));
-      await context.unroute(qa.site + "/**", disconnectWorker);
+      server = startServer();
+      await waitForServer();
       await context.setOffline(false);
       await offline.locator("a").click();
       await offline.locator("nav.tabs").waitFor({ timeout: 9000 });
@@ -322,7 +327,7 @@ async function main() {
     console.log("32 offline restored two tabs");
     assert.deepEqual(qa.errors, []);
   } finally {
-    server.kill();
+    if (server.exitCode === null && !server.signalCode) server.kill();
     await qa.close();
   }
 }
