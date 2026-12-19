@@ -272,6 +272,8 @@ async function pair(qa, ko, ru, shot, tab) {
     await tap(page,russian?/Следующий вопрос/:/다음 질문/);
     await page.locator(".question-card form").waitFor();
     await tap(page,russian?/1\s*История/:/1\s*함께한 기록/);
+    await page.getByText(russian?"Наши ответы · 1":"함께 답한 질문 1개",{exact:true}).waitFor();
+    assert.equal(await page.getByText(/우리의 게임 통계|Наша статистика/).count(),0);
     for(const width of [375,390,393,402,430,440]){
       await page.setViewportSize({width,height:812});
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));

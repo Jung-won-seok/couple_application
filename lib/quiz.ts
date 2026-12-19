@@ -143,13 +143,6 @@ export function sameChoice(q: QuizRound) {
   return a && b ? a===b : null;
 }
 
-export function gameStats(rounds: QuizRound[]) {
-  const finished=rounds.filter(q=>q.status==="together");
-  const balance=finished.map(sameChoice).filter(v=>v!==null);
-  const hits=(side:"mine"|"other")=>finished.filter(q=>predictionHit(q,side)===true).length;
-  return {count:finished.length, comparable:balance.length, matches:balance.filter(Boolean).length, mine:hits("mine"), other:hits("other")};
-}
-
 // The existing answer rows have no timestamp. Keep local receipt times
 // separate from submission dates. Never persist answer text or forecasts.
 export type QuizMark = { sent?:number; arrived?:number; seen?:boolean };
