@@ -58,10 +58,13 @@ try {
     "--pwfile=" + dir + ".pw",
   ]);
   console.log("isolated initdb complete");
-  server = spawn("postgres", ["-D", dir, "-h", "127.0.0.1", "-p", port], {
+  // Debian runners reserve the system socket directory for postgres.
+  // Keep this ephemeral server and its socket inside our private temp directory.
+  const socketArgs = process.platform === "win32" ? [] : ["-k", dir];
+  server = spawn("postgres", ["-D", dir, "-h", "127.0.0.1", "-p", port, ...socketArgs], {
     windowsHide: true,
     env,
-    stdio: ["ignore", "ignore", "ignore"],
+    stdio: ["ignore", "ignore", "inherit"],
   });
   for (let i = 0; i < 80; i++) {
     await new Promise((r) => setTimeout(r, 150));
@@ -118,6 +121,20 @@ try {
     console.log("independent backend wait", ms, "ms");
     return result;
   }
+  // Two independent sessions, including an old page racing a revocation.
+  const answer = (who, question) =>
+    as(who) + "insert into answers(couple_id,question,body) values('" +
+    room + "','" + question + "','a')";
+  await hold(answer(a, "balance_001"), () => sql(answer(b, "balance_001")));
+  for (const who of [a, b]) {
+    assert.equal(sql(as(who) + "select count(*) from answers"), "2");
+    sql(as(who) + "select public.quiz_access('allow')");
+  }
+  await hold(as(a) + "select public.quiz_access('withdraw')", () =>
+    assert.throws(() => sql(answer(b, "balance_081")), /insufficient_privilege|permission denied|row-level security|42501/),
+  );
+  assert.equal(sql("select count(*) from answers where question='balance_081'"), "0");
+  console.log("simultaneous answers and stale L4 write after withdrawal passed");
   const make = () =>
     sql(
       as(a) +

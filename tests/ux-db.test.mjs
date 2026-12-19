@@ -362,3 +362,63 @@ test("upgrade preserves existing pair, covers, moment text, media, links and pro
   );
   await assert.rejects(q("delete from plans"), /permission denied/);
 });
+
+import { quiz as cards } from "../lib/quiz.ts";
+import { privateIds } from "../lib/quizTopics.ts";
+
+test("질문 666개, 두 계정 비공개, 동의·철회, 300/301/1332행 읽기",async t=>{
+  const {db,q,as,room,A,B,C}=await assetFixture(t,{budget:true});
+  await db.exec("reset role");
+  await q("insert into saitnal_private.quiz_cards select id,jsonb_build_object('id',id) from unnest($1::text[]) id",[privateIds]);
+  const gate=async(op,target=null,entry=null)=>(await q("select public.quiz_access($1,$2,$3) as packet",[op,target,entry]))[0].packet;
+  const submit=(id,b,p=null)=>q("insert into answers(couple_id,question,body,prediction) values($1,$2,$3,$4) returning id",[room,id,b,p]);
+  const invite=id=>q("insert into quiz_invites(couple_id,question) values($1,$2)",[room,id]);
+  const inspect=()=>q("select (select count(*)::int from answers) answers,(select count(*)::int from quiz_invites) invites,revision from couples");
+  await as(C);await assert.rejects(gate("allow"));
+  await as(A);assert.equal((await gate("open")).cards,undefined);
+  await assert.rejects(q("select * from saitnal_private.quiz_cards"));
+  await assert.rejects(q("insert into answers(couple_id,question,author_id,body) values ($1,'who_001',$2,'both')",[room,B]));
+  for(const args of [["who_000","both"],["who_101","both"],["talk_151","x"],["guess_001","a"],["guess_001","a","z"],["balance_201","b"],["who_001","a"],["who_001","both","a"],["talk_003","  "],["talk_003","a".repeat(241)]])await assert.rejects(submit(...args));
+  await assert.rejects(invite("who_101"));
+  await assert.rejects(submit("balance_081","a"));
+  assert.equal((await gate("allow")).ready,false);
+  await assert.rejects(invite("talk_053"));
+  await assert.rejects(gate("draft","talk_053","x"));
+  await gate("draft","talk_001","sample");
+  await as(B);assert.equal((await gate("resume")).drafts.talk_001,undefined);
+  const before=await inspect();
+  await as(A);assert.equal((await gate("resume")).drafts.talk_001,"sample");
+  await submit("who_001","member_1");
+  await assert.rejects(submit("who_001","member_2"),e=>e.code==="23505");
+  await as(B);assert.deepEqual(await inspect(),before);
+  assert.equal((await gate("allow")).ready,true);
+  assert.equal((await gate("open")).cards.length,30);
+  await invite("talk_053");await submit("talk_053","sample");
+  await as(A);assert.equal((await gate("open")).answers.length,0);
+  await submit("talk_053","sample");assert.equal((await gate("open")).answers.length,2);
+  await gate("withdraw");await as(B);
+  assert.equal((await gate("open")).cards,undefined);
+  assert.deepEqual(await q("select id from answers where question='talk_053'"),[]);
+  assert.deepEqual(await q("select id from quiz_invites where question='talk_053'"),[]);
+  await assert.rejects(submit("guess_053","a","a"));
+  await assert.rejects(invite("balance_081"));
+  await as(A);await gate("allow");assert.equal((await gate("open")).answers.length,2);
+  const ids=[...cards.map(c=>c.id),...privateIds];
+  const payload=ids.map(id=>{const kind=cards.find(c=>c.id===id)?.mode||id.split("_")[0];return {id,b:kind==="who"?"neither":"a",p:kind==="guess"?"b":null}});
+  async function add(items){
+    await q("insert into answers(couple_id,question,body,prediction) select $1,id,b,p from jsonb_to_recordset($2::jsonb) as x(id text,b text,p text)",[room,JSON.stringify(items)]);
+  }
+  const scan=async(n)=>{
+    const ids=[];
+    for(let offset=0;;offset+=300){
+      const rows=await q("select id from answers order by id limit 300 offset $1",[offset]);
+      ids.push(...rows.map(x=>x.id));
+      if(rows.length<300)break;
+    }
+    assert.equal(new Set(ids).size,n);assert.equal(ids.length,n);
+  };
+  const left=payload.filter(c=>!["who_001","talk_053"].includes(c.id));
+  await add(left.slice(0,297));await scan(300);await add(left.slice(297,298));await scan(301);
+  await add(left.slice(298));await as(B);await add(payload.filter(c=>c.id!=="talk_053"));await scan(1332);
+  await as(A);await scan(1332);assert.equal((await gate("resume")).drafts.talk_001,undefined);
+});

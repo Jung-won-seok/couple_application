@@ -1,3 +1,4 @@
+import { privateIds } from "../lib/quizTopics";
 import { useEffect, useState } from "react";
 import { quiz, type QuizMarks, type QuizRound } from "../lib/quiz";
 
@@ -6,7 +7,7 @@ function read(key: string): QuizMarks {
   const result: QuizMarks = {};
   try {
     const data = JSON.parse(localStorage.getItem(key) || "{}");
-    for (const { id } of quiz) {
+    for (const id of [...quiz.map((q) => q.id), ...privateIds]) {
       const item = data?.[id];
       if (!item) continue;
       const valid = (n: unknown) =>

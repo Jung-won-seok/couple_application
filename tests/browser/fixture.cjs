@@ -157,6 +157,7 @@ async function createQA(opts = {}) {
     if (
       url.pathname.startsWith("/rest/v1/rpc/") &&
       [
+        "quiz_access",
         "delete_seen_plan",
         "change_my_moment",
         "save_visit_review",
@@ -206,6 +207,10 @@ async function createQA(opts = {}) {
             add(v === "eq.true" ? true : v === "eq.false" ? false : v.slice(3)),
         );
       if (v.startsWith("neq.")) matches.push(field(k) + "<>" + add(v.slice(4)));
+      if (v.startsWith("not.in.(")) {
+        const excluded = v.slice(8,-1).split(",").map(s=>add(s));
+        matches.push(field(k)+" not in ("+excluded.join(",")+")");
+      }
       if (v.startsWith("in.(")) {
         const parts = v
           .slice(4, -1)

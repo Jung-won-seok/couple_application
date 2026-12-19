@@ -37,6 +37,7 @@ export async function assetFixture(
   for (const name of (await readdir(dir)).sort()) {
     if (
       !name.endsWith(".sql") ||
+      (!budget && name.endsWith("_quiz_expansion.sql")) ||
       (name.startsWith("20261216") &&
         !name.endsWith("_drive_cache.sql") &&
         !budget)

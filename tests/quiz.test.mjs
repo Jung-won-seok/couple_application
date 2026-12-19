@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { koreaDay, plusDays } from "../lib/calendar.ts";
 import { questions } from "../lib/model.ts";
 import {
-  playQueue, sameChoice, quizHistory, answerText, nextOpen, predictionHit, questionOfDay, quiz, quizRounds, quizSubmission, resumeQuiz,
+  playQueue, sameChoice, quizHistory, answerText, nextOpen, predictionHit, questionOfDay, legacyQuiz as quiz, ordinary, quizRounds as allRounds, quizSubmission, resumeQuiz,
 } from "../lib/quiz.ts";
 
+const quizRounds=(rows,me,them)=>allRounds(rows,me,them,quiz);
 const get = id => quiz.find(q => q.id === id);
 const row = (author_id, question, body, prediction = null) => ({
   id: question + author_id, author_id, question, body, prediction,
@@ -61,16 +62,16 @@ test("기존 6문항은 질문별 정확한 선택지만 번역하고 그 외 �
   }
 });
 
-test("서울 자정에 오늘의 질문이 변경되고 두 사람의 진도와 무관하게 66일간 순환", () => {
+test("서울 자정에 오늘의 질문이 변경되고 두 사람의 진도와 무관하게 모든 기본 문항을 한 번씩 순환", () => {
   const last = koreaDay(new Date("2026-12-15T14:59:59.999Z"));
   const next = koreaDay(new Date("2026-12-15T15:00:00Z"));
   assert.notEqual(questionOfDay(last), questionOfDay(next));
-  const ids = new Set(quiz.map((_, i) => questionOfDay(plusDays(next, i))));
-  assert.deepEqual(ids, new Set(quiz.map(q => q.id)));
-  assert.equal(questionOfDay(next), questionOfDay(plusDays(next, 66)));
+  const ids = new Set(ordinary.map((_, i) => questionOfDay(plusDays(next, i))));
+  assert.deepEqual(ids, new Set(ordinary.map(q => q.id)));
+  assert.equal(questionOfDay(next), questionOfDay(plusDays(next, ordinary.length)));
   const daily = questionOfDay(next);
-  const mine = quizRounds([row("A", daily, "a")], "A", "B");
-  const theirs = quizRounds([], "B", "A");
+  const mine = allRounds([row("A", daily, "a")], "A", "B");
+  const theirs = allRounds([], "B", "A");
   assert.equal(nextOpen(theirs, "")?.id, "walk");
   assert.notEqual(nextOpen(mine, daily)?.id, daily);
   assert.equal(questionOfDay(next), daily);
@@ -172,4 +173,64 @@ test("필터 모드가 끝나도 마지막 질문을 표시하고 전체 완료 
   assert.deepEqual(playQueue(quizRounds(rows,"A","B"),"photo",[],{},["walk"],"guess").map(q=>q.id),["walk"]);
   rows.push(row("A","walk","b"));
   assert.equal(playQueue(quizRounds(rows,"A","B"),"photo",["photo"],{},[]).length,0);
+});
+
+import { quiz as catalog, draw, candidates, emptyPrefs, quizPrefsKey, matches, resetFilters, snoozeMs, nightWeight } from "../lib/quiz.ts";
+import { topics, privateIds, moods } from "../lib/quizTopics.ts";
+import expanded from "../lib/quizExpansion.json" with { type:"json" };
+
+test("신규 공개 570개와 서버 전용 30개, 주제와 점수, 번역의 일관성",()=>{
+  const allIds=[...catalog.map(x=>x.id),...privateIds];
+  assert.equal(allIds.length,666);
+  assert.equal(new Set(allIds).size,666);
+  assert.equal(privateIds.length,30);
+  assert.equal(Object.keys(topics).length,20);
+  for(const key of Object.keys(topics)){
+    assert.equal(expanded.filter(x=>x.category===key).length,key==="intimate"?0:30);
+  }
+  for(const [key,count] of Object.entries({balance:200,guess:150,talk:150,who:100})){
+    for(let i=1;i<=count;i++) assert.ok(allIds.includes(key+"_"+String(i).padStart(3,"0")));
+  }
+  assert.equal(expanded.filter(q=>q.mode==="who"&&q.category!=="whoever").length,70);
+  assert.deepEqual([1,2,3].map(l=>expanded.filter(q=>q.level===l).length),[286,263,21]);
+  for(const lang of ["ko","ru"]){
+    assert.equal(new Set(catalog.map(x=>x.question[lang].replace(/[\p{P}\s]/gu,"").toLowerCase())).size,catalog.length);
+  }
+  for(const q of catalog){
+    assert.ok(topics[q.category] && q.tags.every(k=>moods[k]));
+    assert.deepEqual(q.choices.map(c=>c.id),q.mode==="talk"?[]:q.mode==="who"?["member_1","member_2","both","neither"]:["a","b"]);
+    for(const item of [q.question,...q.choices])assert.ok(item.ko.trim() && item.ru.trim());
+    if(q.scoreBreakdown)assert.equal(Object.values(q.scoreBreakdown).reduce((a,b)=>a+b),q.estimatedScore);
+  }
+});
+test("두 언어에서 계정 기준 누가 더 16개 조합과 잘못된 보기",()=>{
+  const card=catalog.find(x=>x.mode==="who");
+  for(const x of card.choices)for(const y of card.choices)for(const [a,b] of [["A","B"],["B","A"]]){
+    const [r]=allRounds([row("A",card.id,x.id),row("B",card.id,y.id)],a,b,[card]);
+    assert.equal(sameChoice(r),x.id===y.id);
+    assert.equal(answerText(r,x.id,"ru"),x.ru);
+    assert.equal(answerText(r,x.id,"ko"),x.ko);
+  }
+  assert.equal(quizSubmission(card,{body:"a"}),null);
+  assert.equal(quizSubmission(card,{body:"both",prediction:"both"}),null);
+});
+test("48시간 보류, 즐겨찾기와 회원 구분, L3·L4, 야간 가중치와 소진",()=>{
+  const now=Date.parse("2026-12-19T13:00:00Z"),pool=allRounds([],"A","B");
+  const id=pool[0].id,p={...emptyPrefs,stars:[id],snoozed:{[id]:now+snoozeMs}};
+  assert.notEqual(quizPrefsKey("c","A"),quizPrefsKey("c","B"));
+  const f={...resetFilters,starred:true};
+  assert.deepEqual(candidates(pool,f,p,now+48*3600000-1),[]);
+  assert.deepEqual(candidates(pool,f,p,now+48*3600000).map(x=>x.id),[id]);
+  assert.equal(candidates(pool,{...resetFilters,level:3},p,now).length,21);
+  const l4={...pool[0],level:4,category:"intimate",defaultRandom:false};
+  assert.equal(matches(l4,resetFilters,p),false);
+  assert.equal(matches(l4,{...resetFilters,level:4},p),false);
+  assert.equal(matches(l4,{...resetFilters,level:4,category:"intimate"},p),true);
+  const night=pool.find(q=>q.tags.includes("night"));
+  assert.deepEqual([-1,0,2,3].map(h=>nightWeight(night,now+h*3600000)),[1,1.5,1.5,1]);
+  assert.equal(draw([],[],now),undefined);
+  const pick=draw(pool,pool.slice(0,2),now,()=>0);
+  assert.ok(pool.slice(0,2).every(c=>c.category!==pick.category));
+  const done=allRounds(catalog.map(q=>row("A",q.id,"a")),"A","B");
+  assert.deepEqual(candidates(done,resetFilters,p,now),[]);
 });
