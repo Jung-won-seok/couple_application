@@ -287,12 +287,33 @@ async function main() {
         null,
         { timeout: 8000 },
       );
-      await offline.context().setOffline(true);
+      const context = offline.context();
+      await offline.waitForFunction(() => localStorage.getItem("saitnal:language") === "ru");
+      // BrowserContext offline emulation can still let a service worker
+      // reach localhost. Fail its network request as well, without mocking
+      // the fallback HTML, cached shell, UI or reconnection.
+      const disconnectWorker = (route) =>
+        route.request().serviceWorker()
+          ? route.abort("internetdisconnected")
+          : route.fallback();
+      await context.route(qa.site + "/**", disconnectWorker);
+      await context.setOffline(true);
       await offline.reload({ waitUntil: "domcontentloaded" });
       await offline
         .getByRole("link", { name: "Подключиться снова" })
         .waitFor({ timeout: 4000 });
-      await offline.context().setOffline(false);
+      const cached = await offline.evaluate(async () => {
+        const paths = [];
+        for (const name of await caches.keys()) {
+          for (const req of await (await caches.open(name)).keys())
+            paths.push(new URL(req.url).pathname);
+        }
+        return paths;
+      });
+      assert.ok(cached.includes("/offline.html"));
+      assert.ok(cached.every(path => ["/offline.html", "/__display_language"].includes(path)));
+      await context.unroute(qa.site + "/**", disconnectWorker);
+      await context.setOffline(false);
       await offline.locator("a").click();
       await offline.locator("nav.tabs").waitFor({ timeout: 9000 });
       assert.equal(new URL(offline.url()).hash, "#" + dest);
