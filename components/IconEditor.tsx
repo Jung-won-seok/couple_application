@@ -18,11 +18,13 @@ import { useLocale } from "./Language";
 import css from "./AppIcons.module.css";
 
 export function IconEditor({
+  previous,
   source,
   cancel,
   save,
   busy,
 }: {
+  previous: string;
   source: HTMLCanvasElement;
   cancel: () => void;
   save: (photo: Blob) => Promise<void>;
@@ -34,6 +36,7 @@ export function IconEditor({
   const [failed, setFailed] = useState(false);
   const [rendering, render] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const dark = useRef<HTMLCanvasElement>(null);
   const small = useRef<HTMLCanvasElement>(null);
   const pointers = useRef(new Map<number, Point>());
   const locked = busy || rendering;
@@ -60,7 +63,9 @@ export function IconEditor({
   }, [edit.sticker]);
   useLayoutEffect(() => {
     drawPhoto(canvas.current!, source, edit, badge);
-    small.current!.getContext("2d")!.drawImage(canvas.current!, 0, 0, 180, 180);
+    for (const preview of [small.current, dark.current]) {
+      preview!.getContext("2d")!.drawImage(canvas.current!, 0, 0, 180, 180);
+    }
   }, [edit, source, badge]);
   const point = (e: PointerEvent<HTMLCanvasElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -117,12 +122,27 @@ export function IconEditor({
           onPointerCancel={end}
           onLostPointerCapture={end}
         />
+      </div>
+      <div className={css.compare}>
+        <div className={css.phone}>
+          <img width="56" height="56" src={previous} alt="" />
+          <span>{t("이전 선택", "Было")}</span>
+        </div>
         <div className={css.phone}>
           <canvas
             width="180"
             height="180"
             ref={small}
-            aria-label={t("홈 화면 미리보기", "Предпросмотр значка")}
+            aria-label={t("밝은 배경 미리보기", "Светлый фон")}
+          />
+          <span>사잇날</span>
+        </div>
+        <div className={css.phone}>
+          <canvas
+            width="180"
+            height="180"
+            ref={dark}
+            aria-label={t("어두운 배경 미리보기", "Тёмный фон")}
           />
           <span>사잇날</span>
         </div>
@@ -244,7 +264,7 @@ export function IconEditor({
           disabled={locked || waiting}
           onClick={finish}
         >
-          {t("아이콘 저장", "Сохранить")}
+          {t("저장 후 적용 방법 보기", "Сохранить и продолжить")}
         </button>
       </div>
     </div>

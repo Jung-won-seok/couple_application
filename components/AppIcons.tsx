@@ -118,10 +118,18 @@ export default function AppIcons() {
     "list",
   );
   const [photo, setPhoto] = useState<HTMLCanvasElement>();
+  useLayoutEffect(() => {
+    if (!photo) return;
+    // Free the large input canvas once replaced or closed, including on iOS.
+    return () => {
+      photo.width = 0;
+    };
+  }, [photo]);
   const [preview, setPreview] = useState("");
   const [busy, setBusy] = useState(true);
   const [note, notify] = useState("");
   const [warning, warn] = useState(false);
+  const camera = useRef<HTMLInputElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const load = useRef<AbortController | null>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -169,13 +177,18 @@ export default function AppIcons() {
       notify(
         reset
           ? t(
-              "이 기기의 선택을 기본값으로 복원했어요.",
-              "На этом устройстве выбран исходный значок.",
+              "이 기기에서 기본값을 선택했어요. 홈 화면은 그대로예요.",
+              "Значок сброшен на устройстве. Экран «Домой» не изменился.",
             )
-          : t(
-              "이 기기에 저장했어요. 홈 화면 적용 방법을 확인해 주세요.",
-              "Сохранено на устройстве. Следуй инструкции для экрана «Домой».",
-            ),
+          : "photo" in next
+            ? t(
+                "사진 아이콘을 이 기기에 저장했어요. 홈 화면에는 아래 방법으로 추가해 주세요.",
+                "Значок сохранён на устройстве. Теперь добавь его на экран «Домой».",
+              )
+            : t(
+                "이 기기에 저장했어요. 홈 화면 적용 방법을 확인해 주세요.",
+                "Сохранено на устройстве. Следуй инструкции для экрана «Домой».",
+              ),
       );
     } catch {
       warn(true);
@@ -183,7 +196,7 @@ export default function AppIcons() {
     }
     setChoice(next);
     setPhoto(undefined);
-    show("list");
+    show("photo" in next ? "guide" : "list");
     setBusy(false);
   }
   async function prepare(file: File | Media) {
@@ -196,7 +209,10 @@ export default function AppIcons() {
         file instanceof File ? file : await selectedPhoto(file, ctl.signal);
       if (ctl.signal.aborted) return;
       const image = await decodePhoto(blob);
-      if (ctl.signal.aborted) return;
+      if (ctl.signal.aborted) {
+        image.width = 0;
+        return;
+      }
       setPhoto(image);
       show("editor");
     } catch (e) {
@@ -222,6 +238,11 @@ export default function AppIcons() {
         load.current = null;
       }
     }
+  }
+  function choosePhoto(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.currentTarget.files?.[0];
+    e.currentTarget.value = "";
+    if (file) void prepare(file);
   }
   const selected = "theme" in choice ? choice.theme : null;
   const title =
@@ -261,6 +282,7 @@ export default function AppIcons() {
         {screen === "editor" && photo ? (
           <IconEditor
             busy={busy}
+            previous={preview}
             source={photo}
             cancel={back}
             save={(photo) => save({ photo })}
@@ -305,6 +327,65 @@ export default function AppIcons() {
                 </button>
               </div>
             </div>
+            <input
+              ref={input}
+              hidden
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
+              onChange={choosePhoto}
+            />
+            <input
+              ref={camera}
+              hidden
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={choosePhoto}
+            />
+            <h3>{t("내 사진으로 아이콘 만들기", "Значок из фото")}</h3>
+            <div className={css.sources}>
+              {"photo" in choice && (
+                <button
+                  onClick={() =>
+                    prepare(
+                      new File([choice.photo], "icon.png", {
+                        type: "image/png",
+                      }),
+                    )
+                  }
+                >
+                  <Icon name="settings" />
+                  {t("저장한 아이콘 편집", "Изменить значок")}
+                  <Icon name="right" />
+                </button>
+              )}
+              <button onClick={() => input.current?.click()}>
+                <Icon name="album" />
+                {t("사진 보관함에서 선택", "Выбрать фото")}
+                <Icon name="right" />
+              </button>
+              <button onClick={() => camera.current?.click()}>
+                <Icon name="camera" />
+                {t("사진 촬영", "Сделать снимок")}
+                <Icon name="right" />
+              </button>
+              <button
+                onClick={() => {
+                  show("picker");
+                  notify("");
+                }}
+              >
+                <Icon name="album" />
+                {t("커플 앨범에서 선택", "Из нашего альбома")}
+                <Icon name="right" />
+              </button>
+            </div>
+            <small>
+              {t(
+                "사진은 이 기기에서만 편집해요. 다른 아이콘을 저장하면 이전 선택을 덮어써요. 홈 화면은 자동으로 바뀌지 않아요.",
+                "Фото обрабатывается на устройстве. Новый выбор заменит старый. Значок на экране «Домой» не изменится автоматически.",
+              )}
+            </small>
             <h3>{t("기본 및 테마 아이콘", "Стандартные и темы")}</h3>
             <div className={css.themes}>
               {themes.map((theme) => (
@@ -328,55 +409,6 @@ export default function AppIcons() {
                 </button>
               ))}
             </div>
-            <input
-              ref={input}
-              hidden
-              type="file"
-              accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
-              onChange={(e) => {
-                const file = e.currentTarget.files?.[0];
-                e.currentTarget.value = "";
-                if (file) void prepare(file);
-              }}
-            />
-            <div className={css.sources}>
-              {"photo" in choice && (
-                <button
-                  onClick={() =>
-                    prepare(
-                      new File([choice.photo], "icon.png", {
-                        type: "image/png",
-                      }),
-                    )
-                  }
-                >
-                  <Icon name="settings" />
-                  {t("저장한 아이콘 편집", "Изменить значок")}
-                  <Icon name="right" />
-                </button>
-              )}
-              <button onClick={() => input.current?.click()}>
-                <Icon name="camera" />
-                {t("내 사진으로 만들기", "Фото с устройства")}
-                <Icon name="right" />
-              </button>
-              <button
-                onClick={() => {
-                  show("picker");
-                  notify("");
-                }}
-              >
-                <Icon name="album" />
-                {t("커플 앨범에서 선택", "Из нашего альбома")}
-                <Icon name="right" />
-              </button>
-            </div>
-            <small>
-              {t(
-                "사진은 이 기기에서만 편집해요. 홈 화면에는 단축어로 추가할 수 있어요.",
-                "Фото обрабатываются на устройстве. Добавить их на экран «Домой» можно через «Команды».",
-              )}
-            </small>
             <button
               className="secondary"
               onClick={() => save(fallback)}

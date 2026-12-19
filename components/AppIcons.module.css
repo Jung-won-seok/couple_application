@@ -160,16 +160,34 @@
 }
 .stage {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 80px;
-  gap: 12px;
+  justify-items: center;
   padding: 11px;
 }
-.stage .phone canvas {
-  width: 58px;
-  height: 58px;
+.compare {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.compare .phone {
+  padding: 10px 3px;
+}
+.compare .phone:nth-child(2) {
+  background: linear-gradient(145deg, #e2f5ff, #ffe3ee);
+}
+.compare .phone:nth-child(2) span {
+  color: #373452;
+  text-shadow: none;
+}
+.compare .phone:last-child {
+  background: linear-gradient(145deg, #312953, #12111c);
+}
+.compare canvas,
+.compare img {
+  width: min(56px, 100%);
+  height: auto;
 }
 .crop {
-  width: 100%;
+  width: min(100%, 34svh, 310px);
   height: auto;
   touch-action: none;
   cursor: grab;

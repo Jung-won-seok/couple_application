@@ -81,6 +81,7 @@ export async function decodePhoto(file: Blob) {
     canvas.height = Math.max(1, Math.round(img.naturalHeight * ratio));
     const ctx = canvas.getContext("2d");
     if (!ctx) throw Error();
+    ctx.imageSmoothingQuality = "high";
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     return canvas;
   } catch {
@@ -106,6 +107,7 @@ export function drawPhoto(
   g.translate((0.5 + x) * n, (0.5 + y) * n);
   g.rotate((edit.turn * Math.PI) / 2);
   g.scale(n * scale, n * scale);
+  g.imageSmoothingQuality = "high";
   g.drawImage(source, -source.width / 2, -source.height / 2);
   g.restore();
   if (edit.width) {
@@ -150,6 +152,10 @@ export async function exportIcon(
   }
   if (size === 1024) return choice.photo;
   const image = await decodePhoto(choice.photo);
+  if (signal.aborted) {
+    image.width = 0;
+    throw Error("aborted");
+  }
   const n = size === "maskable" ? 512 : size;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = n;
@@ -160,5 +166,10 @@ export async function exportIcon(
   ctx.fillStyle = "#e6e5ff";
   ctx.fillRect(0, 0, n, n);
   ctx.drawImage(image, pad, pad, n - 2 * pad, n - 2 * pad);
-  return png(canvas);
+  image.width = 0;
+  try {
+    return await png(canvas);
+  } finally {
+    canvas.width = 0;
+  }
 }
