@@ -161,6 +161,7 @@ async function createQA(opts = {}) {
         "delete_seen_plan",
         "change_my_moment",
         "save_visit_review",
+        "record_place_visit",
         "claim_media_thumbnail",
         "release_media_thumbnail",
         "queue_abandoned_upload",

@@ -7,11 +7,13 @@ import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from "
 import type { Member, Place, PlaceReview } from "../lib/model";
 import { koreaDay, pretty } from "../lib/calendar";
 import { PlaceConnections } from "./PlaceConnections";
+import { MediaTile } from "./MediaTile";
+import gallery from "./PlaceGallery.module.css";
 import { PlaceGallery } from "./PlaceGallery";
 import { photosForPlace } from "../lib/placeLinks";
 import { previewPath } from "../lib/album";
 import { useSignedUrl } from "./useSignedUrl";
-import { archivePlace, removeReview, saveReview } from "../lib/placeActions";
+import { archivePlace, removeReview, saveReview, recordVisit, updateVisit } from "../lib/placeActions";
 import { Face } from "./PlaceEntry";
 import { useRoom } from "./room";
 import { Dialog, Field, Icon, Notice, useAction } from "./ui";
@@ -21,6 +23,7 @@ type Stage = 1 | 2 | 3;
 type Props = {
   place: Place;
   onClose: () => void;
+  onVisited?: (id: string) => void;
   onEdit: () => void;
   onPlan?: () => void;
   onMove?: () => void;
@@ -61,10 +64,20 @@ type ReviewProps = Child & { review?: PlaceReview };
 function ReviewEditor({ place, review, onClose, onSaved }: ReviewProps & { onSaved: () => void }) {
   const { lang, t } = useLocale();
   const tr = placeText(lang);
-  const { refresh } = useRoom();
+  const { space, refresh } = useRoom();
   const [initial] = useState(review);
   const [visitBase] = useState(place);
   const [rating, setRating] = useState(initial?.rating || 0);
+  const first = !visitBase.visited_on;
+  const [again, setAgain] = useState(false);
+  const [selected, select] = useState<string[]>([]);
+  const [limit, setLimit] = useState(24);
+  const [body, setBody] = useState(initial?.body ?? "");
+  const [menu,setMenu] = useState(initial?.menu ?? "");
+  const existing = new Set(space.placeMedia.filter(l => l.place_id === place.id).map(l => l.media_id));
+  const choices = first ? space.media.filter(m => !existing.has(m.id)) : [];
+  const dates = first ? space.plans.filter(p => p.kind === "date" && p.start_day)
+    .sort((a,b) => b.start_day!.localeCompare(a.start_day!)) : [];
   const action = useAction();
   const stale =
     initial?.id !== review?.id ||
@@ -73,28 +86,27 @@ function ReviewEditor({ place, review, onClose, onSaved }: ReviewProps & { onSav
     (!!visitBase.visited_on && !place.visited_on);
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (stale || !rating) return;
+    if (stale || (!first && !rating && !body.trim())) return;
     const fields = new FormData(e.currentTarget);
     void action.run(async () => {
-      await saveReview(
-        place,
-        initial,
-        {
-          rating,
-          body: String(fields.get("body") || "").trim(),
-          menu: String(fields.get("menu") || "").trim(),
-        },
-        String(fields.get("visited") || ""),
-      );
+      if (first) {
+        await recordVisit(visitBase, {
+          visited: String(fields.get("visited")), again,
+          stars: rating || null, impression: body.trim(), dish: menu.trim(),
+          date_key: String(fields.get("plan") || "") || null, media_keys: selected,
+        });
+      } else {
+        await saveReview(place, initial, { rating: rating || null, body: body.trim(), menu: menu.trim() });
+      }
       await refresh();
       onSaved();
     });
   }
   return (
     <Dialog
-      title={initial ? tr("후기 수정") : tr("후기 쓰기")}
+      title={first ? tr("다녀왔어요") : initial ? tr("후기 수정") : tr("후기 쓰기")}
       confirmDiscard
-      dirty={rating !== (initial?.rating || 0)}
+      dirty={again || !!selected.length || rating !== (initial?.rating || 0) || body !== (initial?.body ?? "")}
       onClose={() => {
         if (!action.busy) onClose();
       }}
@@ -105,6 +117,32 @@ function ReviewEditor({ place, review, onClose, onSaved }: ReviewProps & { onSav
             <input type="date" name="visited" required defaultValue={koreaDay()} max={koreaDay()} />
           </Field>
         )}
+        {first && (
+          <>
+            <button type="button" className={styles.again} aria-pressed={again} onClick={() => setAgain(!again)}>
+              {again ? "★ " : "☆ "}{tr("또 가고 싶어요")}
+            </button>
+            <Field label={t("함께한 데이트 (선택)", "Свидание (необязательно)")}>
+              <select name="plan" defaultValue="">
+                <option value="">{t("기존 연결 유지", "Сохранить текущие связи")}</option>
+                {dates.map(p => <option key={p.id} value={p.id}>{p.start_day} · {p.title}</option>)}
+              </select>
+            </Field>
+            <details className={styles.visitMedia}>
+              <summary>{t("사진·영상 연결", "Добавить фото и видео")} · {selected.length}</summary>
+              {choices.length === 0 && <p>{t("새로 연결할 항목이 없어요.", "Нет новых фото или видео.")}</p>}
+              <div className={gallery.picker}>
+                {choices.slice(0, limit).map(m => (
+                  <MediaTile key={m.id} item={m} open={() => {}} selecting selected={selected.includes(m.id)}
+                    select={() => select(ids => ids.includes(m.id) ? ids.filter(id => id !== m.id) : [...ids,m.id])} />
+                ))}
+              </div>
+              {choices.length > limit && <button type="button" className="link" onClick={() => setLimit(limit+24)}>
+                {t("더 보기", "Показать ещё")}
+              </button>}
+            </details>
+          </>
+        )}
         <div className={styles.score} role="group" aria-label={tr("별점")}>
           {[1, 2, 3, 4, 5].map((value) => (
             <button
@@ -112,7 +150,7 @@ function ReviewEditor({ place, review, onClose, onSaved }: ReviewProps & { onSav
               key={value}
               aria-label={t(value + "점", value + " из 5")}
               aria-pressed={value === rating}
-              onClick={() => setRating(value)}
+              onClick={() => setRating(rating === value ? 0 : value)}
             >
               <Star selected={value <= rating} />
             </button>
@@ -127,7 +165,8 @@ function ReviewEditor({ place, review, onClose, onSaved }: ReviewProps & { onSav
           <input
             name="menu"
             maxLength={120}
-            defaultValue={initial?.menu}
+            value={menu}
+            onChange={e=>setMenu(e.target.value)}
             placeholder={tr("추천하고 싶은 메뉴가 있나요?")}
           />
         </Field>
@@ -136,17 +175,21 @@ function ReviewEditor({ place, review, onClose, onSaved }: ReviewProps & { onSav
             name="body"
             rows={3}
             maxLength={300}
-            defaultValue={initial?.body}
+            value={body}
+            onChange={e => setBody(e.target.value)}
             placeholder={tr("함께 먹은 순간을 남겨 보세요.")}
           />
         </Field>
+        {menu.trim() && !rating && !body.trim() && (
+          <p role="status">{t("추천 메뉴와 함께 후기나 별점을 남겨 주세요.", "Добавь отзыв или оценку к блюду.")}</p>
+        )}
         <Notice
           text={
             stale ? tr("다른 기기에서 기록이 변경됐어요. 다시 열어 확인해 주세요.") : action.error
           }
         />
-        <button className="primary" disabled={action.busy || !rating || stale}>
-          {tr("후기 저장")}
+        <button className="primary" disabled={action.busy || ((!first || !!menu.trim()) && !rating && !body.trim()) || stale}>
+          {first ? t("방문 기록 저장", "Сохранить визит") : tr("후기 저장")}
         </button>
       </form>
     </Dialog>
@@ -257,6 +300,7 @@ function MoreActions({
 
 export function PlaceDetail({
   place,
+  onVisited,
   onClose,
   onEdit,
   onPlan,
@@ -268,7 +312,8 @@ export function PlaceDetail({
 }: Props) {
   const { lang, t } = useLocale();
   const tr = placeText(lang);
-  const { uid, space } = useRoom();
+  const { uid, space, refresh } = useRoom();
+  const flag = useAction();
   const dialog = useRef<HTMLDialogElement>(null);
   const summary = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -278,6 +323,7 @@ export function PlaceDetail({
   const [layer, setLayer] = useState<Layer | null>(null);
   const author = space.members.find((m) => m.user_id === place.author_id);
   const reviews = space.placeReviews.filter((r) => r.place_id === place.id);
+  const scores = reviews.flatMap(r => r.rating == null ? [] : [r.rating]);
   const mine = reviews.find((r) => r.author_id === uid);
   const cover = stage === 1 && photosForPlace(space, place.id)[0];
   const { url } = useSignedUrl(cover ? previewPath(cover) : null);
@@ -377,6 +423,7 @@ export function PlaceDetail({
 
   const closeLayer = () => setLayer(null);
   const facts = [
+    [tr("방문일"), place.visited_on ? pretty(place.visited_on, true, lang) : ""],
     [tr("주소"), place.address],
     [tr("대표 메뉴"), place.menu],
     [tr("가격대"), place.price],
@@ -452,12 +499,19 @@ export function PlaceDetail({
                 {t("동선에 추가", "В маршрут")}
               </button>
             )}
-            {!place.visited_on && space.couple.shared_ux && (
-              <button className="secondary" onClick={() => setLayer("review")}>
-                {t("다녀왔어요 · 후기 쓰기", "Уже были? Оставить отзыв")}
+            {!place.visited_on ? (
+              <button className="primary" onClick={() => setLayer("review")}>{tr("다녀왔어요")}</button>
+            ) : (
+              <button className={styles.again} aria-pressed={place.revisit} disabled={flag.busy}
+                onClick={() => void flag.run(async () => {
+                  await updateVisit(place, place.visited_on, !place.revisit);
+                  await refresh();
+                })}>
+                {place.revisit ? "★ " : "☆ "}{tr("또 가고 싶어요")}
               </button>
             )}
           </div>
+          <Notice text={flag.error} />
           {stage === 1 && (
             <button className={styles.expand} aria-expanded={false} onClick={() => resize(2)}>
               {tr("상세 보기")} <Icon name="right" size={16} />
@@ -490,14 +544,8 @@ export function PlaceDetail({
                 <details className={styles.reviews}>
                   <summary>
                     {tr("우리의 후기")}
-                    {reviews.length
-                      ? " · " +
-                        reviews.length +
-                        " · ★ " +
-                        (reviews.reduce((s, r) => s + r.rating, 0) / reviews.length).toLocaleString(
-                          lang === "ru" ? "ru" : "ko",
-                        )
-                      : ""}
+                    {!!reviews.length && " · " + reviews.length}
+                    {!!scores.length && " · ★ " + (scores.reduce((a,b)=>a+b,0)/scores.length).toLocaleString(lang)}
                   </summary>
                   {!mine && (
                     <button className="link" onClick={() => setLayer("review")}>
@@ -513,7 +561,7 @@ export function PlaceDetail({
                         <div className={styles.byline}>
                           <Avatar member={member} />
                           <strong>{member.nickname}</strong>
-                          {review && (
+                          {review.rating != null && (
                             <span>
                               <Star /> {t(review.rating + "점", review.rating + " из 5")}
                             </span>
@@ -571,6 +619,10 @@ export function PlaceDetail({
           review={mine}
           onClose={closeLayer}
           onSaved={() => {
+            if (!place.visited_on && onVisited) {
+              onVisited(place.id);
+              return;
+            }
             closeLayer();
             if (content.current) content.current.scrollTop = 0;
             setFeedback("후기를 저장했어요");

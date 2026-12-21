@@ -10,7 +10,6 @@ import {
   comparePlaceDraft,
   nearbyDuplicate,
   located,
-  cities,
   type Viewport,
   type Point,
 } from "../lib/places";
@@ -27,6 +26,7 @@ export type EditorMode = "direct" | "link" | "pin" | "move";
 type Props = {
   view: Viewport;
   original?: Place;
+  visited?: boolean;
   mode?: EditorMode;
   /** A pin explicitly chosen by the user, never a search result. */
   point?: Point;
@@ -73,7 +73,7 @@ function ManualPoint({ busy, select }: { busy: boolean; select: (point: Point) =
         <Field label={tr("위도")}>
           <input
             inputMode="decimal"
-            placeholder="36.35042"
+            placeholder="00.00000"
             value={lat}
             onChange={(e) => setLat(e.target.value)}
           />
@@ -81,7 +81,7 @@ function ManualPoint({ busy, select }: { busy: boolean; select: (point: Point) =
         <Field label={tr("경도")}>
           <input
             inputMode="decimal"
-            placeholder="127.38455"
+            placeholder="000.00000"
             value={lng}
             onChange={(e) => setLng(e.target.value)}
           />
@@ -138,18 +138,6 @@ function PinPicker({
       {moving && <strong className={css.place}>{moving}</strong>}
       <p className={css.guide}>{tr("지도를 누르거나 움직여 가운데 핀을 맞춰 주세요.")}</p>
       <div className={css.jumps}>
-        {Object.entries(cities).map(([city, center]) => (
-          <button
-            key={city}
-            disabled={!ready || busy}
-            onClick={() => {
-              setMap({ center, zoom: 13 });
-              setManual(undefined);
-            }}
-          >
-            {tr(city as keyof typeof cities)}
-          </button>
-        ))}
         <button disabled={busy || (!changed && map.zoom === start.zoom && !manual)} onClick={reset}>
           {previous ? tr("원래 위치로") : tr("처음 위치로")}
         </button>
@@ -269,6 +257,7 @@ function ShareLink({
 export function PlaceEditor({
   view,
   original,
+  visited,
   mode = "direct",
   point,
   onDuplicate,
@@ -280,6 +269,7 @@ export function PlaceEditor({
   const { space, today, refresh } = useRoom();
   const [base, setBase] = useState(original);
   const initialData = initial(base, point);
+  if (!base && visited) initialData.visited_on = today;
   const [data, set] = useState(initialData);
   const [id] = useState(() => base?.id ?? crypto.randomUUID());
   const moving = mode === "move" ? base : undefined;
@@ -352,7 +342,7 @@ export function PlaceEditor({
       !window.confirm(tr("작성 중인 내용을 새 공유 링크로 교체할까요?"))
     )
       return;
-    const next = same ? data : initial();
+    const next = same ? data : initialData;
     const preservePin = same && pinned && adjust;
     const selected = preservePin ? data : source.point;
     update({
@@ -397,6 +387,9 @@ export function PlaceEditor({
       setWarning(duplicate);
       return;
     }
+    if (base?.visited_on && !values.visited_on && !window.confirm(
+      t("방문일과 재방문 표시를 지우고 가고 싶은 곳으로 옮길까요?", "Убрать дату и отметку о повторном визите и перенести место в «Хотим посетить»?"),
+    )) return;
     setResolved(false);
     void action.run(async () => {
       const place = await savePlace(values, space.couple.id, id, base);
@@ -510,6 +503,40 @@ export function PlaceEditor({
               />
             </Field>
             {mode === "link" && !!data.address && <p className={css.address}>{data.address}</p>}
+            <div className={css.destination}>
+              <strong>{data.visited_on === null ? t("가고 싶은 곳", "Хотим посетить") : t("다녀온 곳", "Уже были")}</strong>
+                <Field label={tr("방문 상태")}>
+                  <select
+                    value={status}
+                    onChange={(e) =>
+                      update({
+                        visited_on:
+                          e.target.value === "가고 싶어요" ? null : data.visited_on || today,
+                        revisit: e.target.value === "또 가고 싶어요",
+                      })
+                    }
+                  >
+                    <option value="가고 싶어요" disabled={hasReviews}>
+                      {tr("가고 싶어요")}
+                    </option>
+                    <option value="다녀왔어요">{tr("다녀왔어요")}</option>
+                    <option value="또 가고 싶어요">{tr("또 가고 싶어요")}</option>
+                  </select>
+                </Field>
+                {data.visited_on !== null && (
+                  <Field label={tr("방문일")}>
+                    <input
+                      type="date"
+                      value={data.visited_on}
+                      max={today}
+                      onChange={(e) => update({ visited_on: e.target.value })}
+                    />
+                  </Field>
+                )}
+                {hasReviews && (
+                  <p className={css.hint}>{tr("후기가 남아 있으면 방문 기록을 지울 수 없어요.")}</p>
+                )}
+            </div>
             <div className={css.location} data-pinned={pinned}>
               <Icon name="date" />
               <div>
@@ -563,7 +590,7 @@ export function PlaceEditor({
             >
               <summary>
                 <span>{tr("추가 정보")}</span>
-                <small>{tr("주소 · 메뉴 · 메모 · 방문 기록")}</small>
+                <small>{tr("주소 · 메뉴 · 메모")}</small>
                 <Icon name="right" size={18} />
               </summary>
               <div className={css.fields}>
@@ -599,37 +626,6 @@ export function PlaceEditor({
                     placeholder={tr("함께 먹고 싶은 메뉴나 기억할 것")}
                   />
                 </Field>
-                <Field label={tr("방문 상태")}>
-                  <select
-                    value={status}
-                    onChange={(e) =>
-                      update({
-                        visited_on:
-                          e.target.value === "가고 싶어요" ? null : data.visited_on || today,
-                        revisit: e.target.value === "또 가고 싶어요",
-                      })
-                    }
-                  >
-                    <option value="가고 싶어요" disabled={hasReviews}>
-                      {tr("가고 싶어요")}
-                    </option>
-                    <option value="다녀왔어요">{tr("다녀왔어요")}</option>
-                    <option value="또 가고 싶어요">{tr("또 가고 싶어요")}</option>
-                  </select>
-                </Field>
-                {data.visited_on !== null && (
-                  <Field label={tr("방문일")}>
-                    <input
-                      type="date"
-                      value={data.visited_on}
-                      max={today}
-                      onChange={(e) => update({ visited_on: e.target.value })}
-                    />
-                  </Field>
-                )}
-                {hasReviews && (
-                  <p className={css.hint}>{tr("후기가 남아 있으면 방문 기록을 지울 수 없어요.")}</p>
-                )}
               </div>
             </details>
             <div className={css.footer}>
@@ -659,7 +655,7 @@ export function PlaceEditor({
               )}
               {badDate && (
                 <p role="alert" className="error">
-                  {tr("추가 정보에서 오늘 또는 그 이전의 방문일을 골라 주세요.")}
+                  {tr("오늘 또는 그 이전의 방문일을 골라 주세요.")}
                 </p>
               )}
               {invalid && mode !== "link" && (

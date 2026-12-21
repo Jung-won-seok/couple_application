@@ -9,7 +9,7 @@ import type { SearchResult } from "../lib/localSearch";
 import { validPoint } from "../lib/mapGeometry";
 import type { Place } from "../lib/model";
 import { naverSearch } from "../lib/naver";
-import { matchPlace, type Point, type Viewport } from "../lib/places";
+import { matchPlace, nearbyDuplicate, normalize, type Point, type Viewport } from "../lib/places";
 import { Face } from "./PlaceEntry";
 import { PlaceMap } from "./PlaceMap";
 import { useRoom } from "./room";
@@ -20,6 +20,7 @@ type Props = {
   initialQuery: string;
   userId: string;
   places: Place[];
+  savedHere?: Place[];
   close: () => void;
   onFilter: (q: string) => void;
   onSelect: (place: Place) => void;
@@ -169,7 +170,7 @@ export function PlaceSearch(props: Props) {
   return <SearchDialog key={props.userId} {...props} />;
 }
 
-function SearchDialog({ initialQuery, userId, places, close, onFilter, onSelect, onPin }: Props) {
+function SearchDialog({ initialQuery, userId, places, savedHere = places, close, onFilter, onSelect, onPin }: Props) {
   const { lang, t } = useLocale();
   const tr = placeText(lang);
   const key = "saitnal:place-search:" + userId;
@@ -189,8 +190,8 @@ function SearchDialog({ initialQuery, userId, places, close, onFilter, onSelect,
   const preview = selection?.active;
   const query = value.trim();
   const saved = useMemo(
-    () => places.filter((p) => !p.archived_at && (!query || matchPlace(p, query))),
-    [places, query],
+    () => savedHere.filter((p) => !p.archived_at && (!query || matchPlace(p, query))),
+    [savedHere, query],
   );
 
   useLayoutEffect(() => {
@@ -441,6 +442,16 @@ function SearchDialog({ initialQuery, userId, places, close, onFilter, onSelect,
                 results={results}
                 status={status}
                 onChoose={(item, button) => {
+                  const existing = nearbyDuplicate(places, {
+                    name: item.title, address: item.roadAddress || item.address,
+                    lat: item.lat, lng: item.lng, naver_url: "",
+                  });
+                  if (existing && normalize(existing.name) === normalize(item.title) &&
+                    (!existing.address || !item.roadAddress ||
+                     [item.address, item.roadAddress].some(a => normalize(a) === normalize(existing.address)))) {
+                    onSelect(existing);
+                    return;
+                  }
                   previous.current = button;
                   select({ item, active: true });
                 }}

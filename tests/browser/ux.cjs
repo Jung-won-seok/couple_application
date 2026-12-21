@@ -68,6 +68,18 @@ async function main() {
   }
   try {
     await waitForServer();
+    await require("./maps.cjs")(qa, shot);
+    assert.deepEqual(qa.errors, []);
+    await qa.close();
+    if (fs.existsSync(require("playwright").webkit.executablePath())) {
+      qa = await createQA({...options, webkit: true});
+      await require("./maps.cjs")(qa, shot, true);
+      assert.deepEqual(qa.errors, []);
+      await qa.close();
+    } else {
+      console.log("SKIP map WebKit (browser unavailable)");
+    }
+    qa = await createQA(options);
     await require("./calendar-album.cjs")(qa, shot, tab);
     await require("./icons.cjs")(qa, shot, tab);
     assert.deepEqual(qa.errors, []);

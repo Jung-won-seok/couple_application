@@ -11,7 +11,7 @@ import {
   sameView,
   validPoint,
 } from "../lib/mapGeometry.ts";
-import { mountNaver } from "../lib/mapNaver.ts";
+import { mountNaver, lookupPinAddress } from "../lib/mapNaver.ts";
 
 const center = { lat: 36.35042, lng: 127.38455 };
 
@@ -552,4 +552,24 @@ test("SDK 자동 재시도는 한 번뿐이며 인증 실패와 화면 이탈 �
   assert.deepEqual(events, ["loading", "auth"]);
   denied.stop();
   assert.equal(win.navermap_authFailure, undefined);
+});
+
+test("a selected pin has a temporary address and a safe fallback on denial", async t => {
+  const calls = [];
+  globalThis.window = {setTimeout,clearTimeout};
+  t.after(() => { delete globalThis.window; });
+  assert.equal(await lookupPinAddress(center), "");
+  window.naver = {maps: {
+    LatLng: class { constructor(lat,lng) { this.lat=lat; this.lng=lng; } },
+    Service: { Status:{OK:200}, reverseGeocode(options,done) {
+      calls.push(options);
+      done(calls.length===1 ? 200 : 403, {v2:{address:{roadAddress:"Test Road"}}});
+    }},
+  }};
+  assert.equal(await lookupPinAddress(center), "Test Road");
+  assert.equal(await lookupPinAddress(center), "");
+  assert.equal(calls[0].coords.lat,center.lat);
+  assert.equal(calls[0].coords.lng,center.lng);
+  assert.equal(await lookupPinAddress({lat:NaN,lng:0}),"");
+  assert.equal(calls.length,2);
 });

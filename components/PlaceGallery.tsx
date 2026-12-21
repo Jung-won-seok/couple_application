@@ -27,7 +27,7 @@ function AlbumPicker({ place, close }: ChoiceProps) {
     const linked = new Set(
       space.placeMedia.filter((l) => l.place_id === place.id).map((l) => l.media_id),
     );
-    return space.media.filter((m) => m.mime.startsWith("image/") && !linked.has(m.id));
+    return space.media.filter((m) => !linked.has(m.id));
   }, [place.id, space.media, space.placeMedia]);
   const chosen = available.filter((m) => selected.includes(m.id));
   function connect() {
@@ -49,11 +49,11 @@ function AlbumPicker({ place, close }: ChoiceProps) {
     });
   }
   return (
-    <Dialog title={tr("앨범 사진 선택")} onClose={() => !action.busy && close()}>
+    <Dialog title={t("앨범 사진·영상 선택", "Выбрать фото и видео")} onClose={() => !action.busy && close()}>
       <div className="stack">
         {available.length ? (
           <>
-            <small>{tr("앨범에 있는 사진을 다시 올리지 않고 이 장소에 연결해요.")}</small>
+            <small>{t("앨범 원본을 유지하고 이 장소에 연결해요.", "Оригиналы останутся в альбоме.")}</small>
             <div className={css.picker}>
               {available.slice(0, limit).map((m) => (
                 <MediaTile
@@ -72,26 +72,26 @@ function AlbumPicker({ place, close }: ChoiceProps) {
               ))}
               {limit < available.length && (
                 <button className="link" onClick={() => setLimit(limit + 48)}>
-                  {tr("사진 더 보기")}
+                  {t("더 보기","Показать ещё")}
                 </button>
               )}
             </div>
           </>
         ) : (
-          <p>{tr("추가로 연결할 앨범 사진이 없어요.")}</p>
+          <p>{t("추가로 연결할 항목이 없어요.", "Нет новых фото или видео.")}</p>
         )}
         <Notice text={action.error} />
         <button className="primary" disabled={action.busy || !chosen.length} onClick={connect}>
           {action.busy
             ? tr("연결 중…")
-            : t(chosen.length + "장 연결하기", "Привязать " + chosen.length + " фото")}
+            : t(chosen.length + "개 연결하기", "Привязать · " + chosen.length)}
         </button>
       </div>
     </Dialog>
   );
 }
 
-function Detach({ linkId, close }: { linkId: string; close: () => void }) {
+function Detach({ linkId, close, video }: { linkId: string; close: () => void; video?: boolean }) {
   const { t } = useLocale();
   const tr = placeText(useLocale().lang);
   const { refresh } = useRoom();
@@ -111,7 +111,7 @@ function Detach({ linkId, close }: { linkId: string; close: () => void }) {
     });
   }
   return (
-    <Dialog title={tr("이 장소에서 사진을 뺄까요?")} onClose={() => !action.busy && close()}>
+    <Dialog title={video ? t("이 장소에서 영상을 뺄까요?", "Убрать видео из этого места?") : tr("이 장소에서 사진을 뺄까요?")} onClose={() => !action.busy && close()}>
       <div className="stack">
         <p>
           {tr(
@@ -276,8 +276,12 @@ function Carousel({ place, photos }: PlaceProps & { photos: Media[] }) {
 }
 
 export function PlaceGallery({ place }: PlaceProps) {
-  const tr = placeText(useLocale().lang);
-  const { space, open } = useRoom();
+  const {lang,t} = useLocale();
+  const tr = placeText(lang);
+  const { space, open, uid } = useRoom();
+  const [remove, setRemove] = useState<string>();
+  const links = new Map(space.placeMedia.filter(l => l.place_id === place.id).map(l => [l.media_id, l.id]));
+  const videos = space.media.filter(m => m.mime.startsWith("video/") && links.has(m.id));
   const [picker, setPicker] = useState(false);
   const photos = photosForPlace(space, place.id);
   if (!space.mediaLoaded) return <p role="status">{tr("사진을 불러오고 있어요…")}</p>;
@@ -286,6 +290,15 @@ export function PlaceGallery({ place }: PlaceProps) {
       {!!photos.length && (
         <Carousel key={photos.map((m) => m.id).join(",")} place={place} photos={photos} />
       )}
+      {!!videos.length && (
+        <div className={css.picker} aria-label={t("장소 동영상", "Видео места")}>
+          {videos.map(m => <div key={m.id}>
+            <MediaTile item={m} open={() => open({type: "media", media: m, ids: videos.map(v => v.id)})} />
+            {uid === m.author_id && <button className="link" onClick={() => setRemove(links.get(m.id))}>{t("연결 해제", "Отвязать")}</button>}
+          </div>)}
+        </div>
+      )}
+      {remove && <Detach video linkId={remove} close={() => setRemove(undefined)} />}
       <div className={css.actions} data-empty={!photos.length}>
         <button onClick={() => open({ type: "upload", place })}>
           <Icon name="camera" size={19} /> {tr("사진 추가")}

@@ -7,7 +7,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Place, Stop } from "../lib/model";
 import { naverWeb } from "../lib/naver";
 import {
-  cities,
   fitPlaces,
   located,
   matchPlace,
@@ -176,15 +175,6 @@ export function PlacePicker({ stops, onAdd, onClose }: PickerProps) {
         {onMap ? (
           <>
             <div className={styles.mapTo}>
-              {(["대전", "대구"] as const).map((city) => (
-                <button
-                  type="button"
-                  key={city}
-                  onClick={() => setView({ center: cities[city], zoom: 13 })}
-                >
-                  {tr(city)}
-                </button>
-              ))}
               <button
                 type="button"
                 disabled={!filtered.some(located)}
