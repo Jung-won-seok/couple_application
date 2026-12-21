@@ -459,3 +459,7 @@
   text-overflow: ellipsis;
   flex: 1;
 }
+
+.pin[data-visit="wish"] { --color: #d95480; }
+.pin[data-visit="wish"] .visit { background: #be315e; font-size: 14px; }
+.pin[data-visit="visited"] .visit[data-revisit="false"] { background: #4854a8; }

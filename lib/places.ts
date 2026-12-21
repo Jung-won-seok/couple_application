@@ -38,10 +38,15 @@ export function comparePlaceDraft(
 
 export type Point = { lat: number; lng: number };
 export type Viewport = { center: Point; zoom: number };
-export const cities = {
-  대전: { lat: 36.35042, lng: 127.38455 },
-  대구: { lat: 35.8714, lng: 128.6014 },
-};
+export type MapTab = "wish" | "visited";
+export function mapTab(place: Pick<Place, "visited_on">): MapTab {
+  return place.visited_on ? "visited" : "wish";
+}
+export function splitPlaces(places: Place[]) {
+  const rows: Record<MapTab, Place[]> = { wish: [], visited: [] };
+  for (const place of places) rows[mapTab(place)].push(place);
+  return rows;
+}
 export const visitGroups = [
   "전체",
   "가고 싶어요",
@@ -52,18 +57,19 @@ export type Filters = {
   category: PlaceCategory | "전체";
   visit: (typeof visitGroups)[number];
   author: string;
-  region?: string;
+  photos?: boolean;
 };
 export const emptyFilters: Filters = {
   category: "전체",
   visit: "전체",
   author: "",
-  region: "",
+  photos: false,
 };
-// Counts describe the pair's complete saved list, including places without a
-// pin. The result count can differ while a local text search is active.
+// Count matching rows in one map, including places without coordinates.
 export function savedPlaceCounts(places: readonly Pick<Place, "category">[]) {
-  const counts = new Map<Filters["category"], number>([["전체", places.length]]);
+  const counts = new Map<Filters["category"], number>([
+    ["전체", places.length],
+  ]);
   for (const { category } of places)
     counts.set(category, (counts.get(category) ?? 0) + 1);
   return counts;
@@ -85,6 +91,7 @@ export const placeSorts = [
   "이름순",
   "별점 높은 순",
   "최근 방문순",
+  "오래된 방문순",
   "가까운 순",
 ] as const;
 export type PlaceSort = (typeof placeSorts)[number];
@@ -115,6 +122,10 @@ export function sortPlaces(
         return (
           Number(ratings.get(b.id) ?? 0) - Number(ratings.get(a.id) ?? 0) ||
           recent(a, b)
+        );
+      case "오래된 방문순":
+        return (
+          (a.visited_on ?? "").localeCompare(b.visited_on ?? "") || recent(a, b)
         );
       case "최근 방문순":
         return (
@@ -150,11 +161,16 @@ export function matchPlace(p: Place, query: string) {
     .split(/\s+/)
     .every((word) => text.includes(normalize(word)));
 }
-export function filterPlaces(places: Place[], query: string, filters: Filters) {
+export function filterPlaces(
+  places: Place[],
+  query: string,
+  filters: Filters,
+  photos?: ReadonlySet<string>,
+) {
   return places.filter(
     (p) =>
       (!filters.author || p.author_id === filters.author) &&
-      (!filters.region || placeRegion(p) === filters.region) &&
+      (!filters.photos || photos?.has(p.id)) &&
       (filters.category === "전체" || filters.category === p.category) &&
       (filters.visit === "전체" ||
         (filters.visit === "가고 싶어요"
@@ -180,7 +196,7 @@ export function located(p: {
 }
 export function fitPlaces(places: Place[]): Viewport {
   const pins = places.filter((p): p is Place & Point => located(p));
-  if (!pins.length) return { center: cities.대전, zoom: 13 };
+  if (!pins.length) return { center: { lat: 36, lng: 127.8 }, zoom: 6 };
   let north = -90,
     south = 90,
     east = -180,
@@ -237,6 +253,7 @@ export function nearbyDuplicate(
 export function ratingsFor(reviews: PlaceReview[]) {
   const sums = new Map<string, { total: number; count: number }>();
   for (const r of reviews) {
+    if (r.rating == null) continue;
     const s = sums.get(r.place_id) ?? { total: 0, count: 0 };
     s.total += r.rating;
     s.count++;

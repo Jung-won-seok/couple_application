@@ -513,3 +513,17 @@
     animation: none;
   }
 }
+
+.again, .visitMedia summary {
+  min-height: 44px;
+  padding: 10px;
+  border-radius: 14px;
+  background: #f2efff;
+  color: #524695;
+  font-weight: 700;
+  text-align: center;
+  font-size: 14px;
+}
+.again[aria-pressed="true"] { color: #784009; background: #ffe9b3; }
+.visitMedia summary { cursor: pointer; margin-bottom: 6px; }
+.visitMedia p { font-size: 14px; text-align: center; color: var(--muted); }

@@ -94,7 +94,7 @@ function DatePicker({ place, close }: { place: Place; close: () => void }) {
 
   return (
     <Dialog
-      title={t("사진만 연결", "Связать только фото")}
+      title={t("사진·영상 연결", "Связать фото и видео")}
       onClose={() => !action.busy && close()}
     >
       <div className={css.picker}>
@@ -112,9 +112,8 @@ function DatePicker({ place, close }: { place: Place; close: () => void }) {
           />
         </Field>
         <small>
-          {tr(
-            "여러 데이트에 사진을 연결할 수 있어요. 선택하면 바로 저장되고 기존 동선은 유지돼요.",
-          )}
+          {t("사진과 영상을 여러 데이트에 연결할 수 있어요. 선택하면 바로 저장되고 기존 동선은 유지돼요.",
+            "Фото и видео можно привязать к нескольким свиданиям. Выбор сохраняется сразу. Маршруты останутся прежними.")}
         </small>
         <div className={css.options}>
           {!search && (
@@ -192,7 +191,7 @@ export function PlaceConnections({ place }: { place: Place }) {
             onClick={() => setChoose(true)}
           >
             <Icon name="calendar" size={18} />
-            {t("사진만 연결", "Связать только фото")}
+            {t("사진·영상 연결", "Связать фото и видео")}
             <Icon name="right" size={16} />
           </button>
         </>

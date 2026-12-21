@@ -175,6 +175,12 @@ try {
     }
     console.log(first, "first passed");
   }
+  const place = sql(as(a) + "insert into places(couple_id,name) values('" + room + "','Park') returning id");
+  const visit = (who) => as(who) + "select record_place_visit('" + place + "',1,'2025-01-01',false,null,'','',null,'[]')";
+  await hold(visit(a), () => assert.throws(() => sql(visit(b)), /visit changed/));
+  assert.equal(sql(as(b) + "select revision from places where id='" + place + "'"), "2");
+  console.log("only one simultaneous visit committed");
+
   const goal = sql(
     as(a) +
       "insert into goals(couple_id,title,unit,target) values('" +

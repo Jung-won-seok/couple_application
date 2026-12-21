@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  cities,
+  splitPlaces,
   fitPlaces,
   filterPlaces,
   emptyFilters,
@@ -16,6 +16,10 @@ import {
   selectPlaceCategory,
 } from "../lib/places.ts";
 
+const cities = {
+  대전: { lat: 36.35042, lng: 127.38455 },
+  대구: { lat: 35.8714, lng: 128.6014 },
+};
 const sample = {
   id: "1",
   name: "달빛 정원",
@@ -68,7 +72,6 @@ test("category counts follow saved rows without depending on pins, search or old
     ...emptyFilters,
     author: "2",
     visit: "다녀왔어요",
-    region: "대구",
   };
   const cafe = selectPlaceCategory(filters, "카페");
   assert.deepEqual(filterPlaces(all, "달빛", cafe), [again]);
@@ -128,7 +131,6 @@ test("user-entered regions normalize city names and combine with owner, visit, m
   assert.equal(placeRegion(noPin), "주소 미등록");
   const filters = {
     ...emptyFilters,
-    region: "대구",
     author: "2",
     category: "카페",
     visit: "또 가고 싶어요",
@@ -137,16 +139,12 @@ test("user-entered regions normalize city names and combine with owner, visit, m
     local,
   ]);
   assert.deepEqual(
-    filterPlaces([sample, local], "스콘", { ...filters, region: "대전" }),
-    [],
+    filterPlaces([sample, local], "대전 스콘", filters), [],
   );
-  assert.deepEqual(
-    filterPlaces(list, "", { ...emptyFilters, region: "주소 미등록" }),
-    [noPin],
-  );
+  assert.deepEqual(filterPlaces(list, "대구", emptyFilters), [again]);
 });
 
-test("all five list orders are stable without mutating the pair's stored order", () => {
+test("all list orders are stable without mutating the pair's stored order", () => {
   const entries = Object.freeze(
     list.map((p, i) => ({ ...p, created_at: "2026-12-1" + i + "T00:00:00Z" })),
   );
@@ -192,7 +190,7 @@ test("automatic map bounds ignore unlocated records and keep both cities visible
   assert.equal(located(noPin), false);
   assert.equal(located({ lat: Infinity, lng: 175 }), false);
   assert.equal(located({ lat: 0, lng: 0 }), true);
-  assert.deepEqual(fitPlaces([noPin]), { center: cities.대전, zoom: 13 });
+  assert.deepEqual(fitPlaces([noPin]), { center: {lat:36, lng:127.8}, zoom: 6 });
   assert.deepEqual(fitPlaces([again]), { center: cities.대구, zoom: 16 });
   const view = fitPlaces(list);
   assert.ok(view.center.lat < sample.lat && view.center.lat > again.lat);
@@ -224,4 +222,24 @@ test("average uses only reviews actually left on the specific place", () => {
   assert.equal(avg.get("1"), "4.5");
   assert.equal(avg.get("2"), "2.0");
   assert.equal(avg.has("3"), false);
+});
+
+test("independent maps preserve identity and counts at 0, 1, 100 and 500 places", () => {
+  for (const n of [0,1,100,500]) {
+    const entries = Array.from({length:n},(_,i)=>({
+      ...[sample,again,noPin][i%3], id:String(i), created_at:"2026-01-01",
+    }));
+    const {wish,visited} = splitPlaces(entries);
+    assert.equal(wish.length+visited.length,n);
+    assert.equal(new Set([...wish,...visited]).size,n);
+    assert.ok(wish.every(p=>!p.visited_on && !p.revisit));
+    assert.ok(visited.every(p=>p.visited_on));
+    assert.equal(savedPlaceCounts(visited).get("전체"),visited.length);
+    const photoIds = new Set(visited.filter(p=>+p.id%2).map(p=>p.id));
+    assert.deepEqual(filterPlaces(visited,"",{...emptyFilters,photos:true,visit:"또 가고 싶어요"},photoIds),
+      visited.filter(p=>p.revisit && +p.id%2));
+    assert.deepEqual(sortPlaces(visited,"오래된 방문순",new Map()).map(p=>p.visited_on),
+      visited.map(p=>p.visited_on).sort());
+  }
+  assert.equal(ratingsFor([{place_id:"p",rating:null},{place_id:"p",rating:5}]).get("p"),"5.0");
 });

@@ -36,7 +36,14 @@ type MapInstance = {
   destroy(): void;
 };
 type SDK = {
-  Service?: Geocoder;
+  Service?: Geocoder & {
+    reverseGeocode?: (
+      args: { coords: Coord; orders: string },
+      done: (status: number, result?: {
+        v2?: { address?: { roadAddress?: string; jibunAddress?: string } }
+      }) => void,
+    ) => void;
+  };
   Map: new (el: HTMLElement, options: Record<string, unknown>) => MapInstance;
   Marker: new (options: Record<string, unknown>) => NativeMarker;
   Size: new (width: number, height: number) => unknown;
@@ -56,6 +63,29 @@ type MapWindow = Window & {
   navermap_authFailure?: () => void;
   saitnalMapReady?: () => void;
 };
+
+// Called only for a user-selected pin, never on camera movement.
+export function lookupPinAddress(point: MapPoint): Promise<string> {
+  const sdk = (window as MapWindow).naver?.maps;
+  const service = sdk?.Service;
+  if (!sdk || !service?.reverseGeocode || !validPoint(point)) return Promise.resolve("");
+  return new Promise(resolve => {
+    const timer = window.setTimeout(() => resolve(""), 6000);
+    try {
+      service.reverseGeocode!({
+        coords: new sdk.LatLng(point.lat, point.lng),
+        orders: "roadaddr,addr",
+      }, (status, result) => {
+        window.clearTimeout(timer);
+        const address = result?.v2?.address;
+        resolve(status === service.Status.OK ? address?.roadAddress || address?.jibunAddress || "" : "");
+      });
+    } catch {
+      window.clearTimeout(timer);
+      resolve("");
+    }
+  });
+}
 
 let loading: Promise<SDK> | undefined;
 const failures = new Set<() => void>();

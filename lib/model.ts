@@ -147,7 +147,7 @@ export type Place = PlaceRecord & {
 };
 export type PlaceReview = PlaceRecord & {
   place_id: string;
-  rating: number;
+  rating: number | null;
   body: string;
   menu: string;
 };

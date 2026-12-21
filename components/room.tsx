@@ -1,7 +1,6 @@
 "use client";
 import { createContext, useContext, type RefObject } from "react";
 import type { Space, Plan, Media, Kind, Category, Place } from "../lib/model";
-import type { Viewport } from "../lib/places";
 import type { QuizSession } from "../lib/quiz";
 export type Tab = "home" | "calendar" | "date" | "album" | "us";
 export type Panel =
@@ -35,7 +34,7 @@ export type Panel =
 // so removing a house also retires the saved camera target.
 export type PlaceSession = {
   showHomes: boolean;
-  camera: Viewport | { homeRevision: string; zoom: number };
+  boards: import("./usePlaceBoards").Snapshot;
 };
 export type BrowseState = {
   calendar?: { month: string; selected: string; filter: Kind | null };

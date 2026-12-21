@@ -422,3 +422,45 @@ test("질문 666개, 두 계정 비공개, 동의·철회, 300/301/1332행 읽�
   await add(left.slice(298));await as(B);await add(payload.filter(c=>c.id!=="talk_053"));await scan(1332);
   await as(A);await scan(1332);assert.equal((await gate("resume")).drafts.talk_001,undefined);
 });
+
+test("a visit moves one place atomically and keeps its album and route identity", async t => {
+  const {q,as,room,A,B,C} = await assetFixture(t, {budget:true});
+  await as(A);
+  const [place] = await q("insert into places(couple_id,name,lat,lng,memo) values ($1,'Island',33,126,'keep') returning *",[room]);
+  const [plan] = await q("insert into plans(couple_id,kind,title,category,start_day,end_day) values ($1,'date','Trip','여행','2026-01-01','2026-01-01') returning *",[room]);
+  const paths = ['photo.jpg','video.mp4'].map(file=>room+'/'+A+'/'+file);
+  for(const path of paths) await q("insert into storage.objects(bucket_id,name) values ('saitnal-media',$1)",[path]);
+  const [photo,video] = await q("insert into media(couple_id,path,mime,day) values ($1,$2,'image/jpeg','2026-01-01'),($1,$3,'video/mp4','2026-01-02') returning *",[room,...paths]);
+  await q("insert into place_media(couple_id,place_id,media_id) values ($1,$2,$3)",[room,place.id,photo.id]);
+  const visit = (media,stars=null) => q("select record_place_visit($1,$2,'2026-01-01',true,$3,'nice','',$4,$5::jsonb)",[place.id,place.revision,stars,plan.id,JSON.stringify(media)]);
+  await as(C);
+  await assert.rejects(visit([video.id]));
+  await as(B);
+  await assert.rejects(visit([video.id,crypto.randomUUID()]));
+  await assert.rejects(visit([video.id],6));
+  assert.deepEqual(await q("select * from places"),[place]);
+  assert.deepEqual(await q("select * from place_reviews"),[]);
+  assert.deepEqual(await q("select * from place_plan_links"),[]);
+  await visit([photo.id,video.id,video.id]);
+  await assert.rejects(visit([]), {code:"40001"});
+  const [changed] = await q("select * from places");
+  assert.equal(changed.revisit,true);
+  assert.equal(changed.revision,place.revision+1);
+  for (const field of Object.keys(place)) {
+    if (!["updated_at","visited_on","revision","revisit"].includes(field))
+      assert.deepEqual(changed[field],place[field]);
+  }
+  assert.deepEqual(await q("select author_id,body,rating from place_reviews"),[{author_id:B,body:"nice",rating:null}]);
+  assert.deepEqual(await q("select plan_id from place_plan_links"),[{plan_id:plan.id}]);
+  assert.deepEqual(await q("select * from plans"),[plan]);
+  assert.deepEqual(await q("select * from media order by path"),[photo,video]);
+  assert.equal((await q("select id from place_media")).length,2);
+  assert.deepEqual(await q("delete from place_media returning id"),[]);
+  await assert.rejects(q("select set_place_cover($1,$2,null)",[place.id,video.id]));
+  await as(A);
+  assert.equal((await q("select id from place_media")).length,2);
+  await assert.rejects(q("update places set visited_on=null,revisit=false where id=$1",[place.id]));
+  await as(C);
+  assert.deepEqual(await q("select id from place_media"),[]);
+  assert.deepEqual(await q("select id from place_reviews"),[]);
+});

@@ -124,3 +124,16 @@ export const restorePlace = (p: Place) => archive(p, "restore_place");
 export async function archivedPlaces() {
   return (check(await db().rpc("archived_places")) ?? []) as Place[];
 }
+
+export async function recordVisit(place: Place, input: {
+  visited: string; again: boolean; stars: number | null; impression: string;
+  dish: string; date_key: string | null; media_keys: string[];
+}) {
+  const result = await db().rpc("record_place_visit", {
+    place_key: place.id,
+    seen_revision: place.revision,
+    ...input,
+  });
+  if (result.error?.code === "40001") throw stale();
+  if (check(result) !== place.id) throw stale();
+}
