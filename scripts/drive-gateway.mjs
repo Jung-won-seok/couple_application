@@ -2,19 +2,20 @@ import { createServer } from "node:http";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { driveGateway } from "../lib/server/driveGateway.ts";
-import { localDriveConfig } from "../lib/server/driveLocal.ts";
-import { reconcileBudget } from "../lib/server/budget.ts";
+import { gatewayConfig } from "../lib/server/driveLocal.ts";
+import { googleConfig } from "../lib/server/googleDrive.ts";
 
-const config = localDriveConfig();
+const config = gatewayConfig();
 const handle = await driveGateway({
   ...config,
-  secret: process.env.SAITNAL_LOGIN_SECRET || "",
+  cloud: config.mock ? undefined : googleConfig(config),
+  secret: process.env.SAITNAL_DRIVE_SECRET || "",
 });
-await reconcileBudget();
+
 const server = createServer(async (req, res) => {
   try {
     if (
-      req.headers.host !== "127.0.0.1:" + config.port ||
+      req.headers.host !== new URL(config.endpoint).host ||
       !req.url?.startsWith("/") ||
       req.url.startsWith("//")
     ) {
@@ -38,5 +39,5 @@ const server = createServer(async (req, res) => {
   }
 });
 server.listen(config.port, "127.0.0.1", () =>
-  console.log("Local mock media gateway ready."),
+  console.log("Private media gateway ready."),
 );

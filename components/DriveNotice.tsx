@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { driveCommand } from "../lib/r2Client";
+import { driveCommand } from "../lib/driveClient";
 import { useLocale } from "./Language";
 import { useRoom } from "./room";
 import styles from "./Upload.module.css";
@@ -31,7 +31,11 @@ export function useDriveNotice(enabled: boolean) {
     setBusy(true);
     driveCommand(uid)<Settings>({ action: "settings" }, controller.signal)
       .then((data) => {
-        if (!data.mock) throw Error();
+        if (
+          typeof data.mock !== "boolean" ||
+          typeof data.connected !== "boolean"
+        )
+          throw Error();
         if (!controller.signal.aborted) setSettings(data);
       })
       .catch(() => {
@@ -47,7 +51,7 @@ export function useDriveNotice(enabled: boolean) {
     setBusy(true);
     try {
       const data = await driveCommand(uid)<Settings>({ action: "consent" });
-      if (!data.mock || !data.consented) throw Error();
+      if (!data.connected || !data.consented) throw Error();
       setSettings(data);
       window.dispatchEvent(new Event("saitnal:consent"));
     } catch {
@@ -60,11 +64,11 @@ export function useDriveNotice(enabled: boolean) {
     !enabled ||
     Boolean(
       !failed &&
-      settings?.connected &&
-      (author?.slot === 1 || (author?.slot === 2 && settings.consented)),
+        settings?.connected &&
+        (author?.slot === 1 || (author?.slot === 2 && settings.consented)),
     );
   const disclosure =
-    "Оригиналы будут храниться на Google Диске Вонсока. Он владеет хранилищем и сможет открывать твои файлы напрямую. Вход в Google не нужен.";
+    "Оригиналы будут храниться на Google Диске Вонсока. Он владеет хранилищем и сможет открывать твои файлы напрямую. Вход в Google не нужен. Если отключить Диск, файлы останутся у владельца, но станут недоступны в приложении. При удалении из альбома оригинал попадёт в корзину Диска.";
   return {
     allowed,
     notice: enabled && (
@@ -113,7 +117,9 @@ export function useDriveNotice(enabled: boolean) {
             {lang === "ko" && (
               <span>
                 원본은 원석의 Google Drive에 보관되며 소유자인 원석이 직접
-                열어볼 수 있어요. 야나의 Google 로그인은 필요 없어요.
+                열어볼 수 있어요. 야나의 Google 로그인은 필요 없어요. 연결 해제
+                시 파일은 남지만 앱에서 열 수 없고, 앨범에서 삭제하면 원본은
+                Drive 휴지통으로 이동해요.
               </span>
             )}
             {lang === "ru" && <span lang="ru">{disclosure}</span>}

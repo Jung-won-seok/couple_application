@@ -88,7 +88,7 @@ async function album(qa, p, shot, tab) {
   await tab(p, 0);
   let calls = 0,
     refuse = true;
-  await p.route("**/api/media", async (r) => {
+  await p.route("**/api/drive", async (r) => {
     const body = r.request().postDataJSON();
     assert.equal(body.action, "read");
     calls++;
@@ -108,7 +108,7 @@ async function album(qa, p, shot, tab) {
     r.fulfill({ contentType: "image/jpeg", body: b }),
   );
   const key = randomUUID(),
-    raw = qa.room + "/" + partner.id + "/r2/" + key,
+    raw = qa.room + "/" + partner.id + "/drive/" + key,
     item = {
       id: key,
       couple_id: qa.room,
@@ -118,13 +118,29 @@ async function album(qa, p, shot, tab) {
       file_size: b.length,
       thumbnail_path: raw + ".thumb.jpg",
     };
-  for (const f of [
-    { ...item, thumbnail_path: null },
-    { ...item, path: item.thumbnail_path },
-  ])
-    await qa.query("select public.verify_r2_upload($1::jsonb) ok", [
-      JSON.stringify(f),
-    ]);
+  const action = async (name, input) =>
+    (
+      await qa.query("select public.drive_assets($1,$2::jsonb) result", [
+        name,
+        JSON.stringify(input),
+      ])
+    )[0].result;
+  await action("connect", { owner: me.id });
+  await action("consent", { owner: partner.id });
+  const spec = {
+    owner: partner.id,
+    id: key,
+    mime: item.mime,
+    size: b.length,
+    provider: "google-drive",
+  };
+  await action("begin", spec);
+  await action("uploaded", spec);
+  await action("verify", {
+    ...spec,
+    hash: "a".repeat(64),
+    driveId: "synthetic-" + key,
+  });
   await qa.asUser(partner, (tx) =>
     tx.query(
       "insert into media(id,couple_id,path,mime,day,thumbnail_path,file_size,caption) values($1,$2,$3,$4,'2026-12-17',$5,$6,$7)",
@@ -133,12 +149,26 @@ async function album(qa, p, shot, tab) {
         qa.room,
         item.path,
         item.mime,
-        item.thumbnail_path,
+        null,
         b.length,
         "Облака ".repeat(22),
       ],
     ),
   );
+  const job = await action("claim", {});
+  assert.equal(job.job, "poster");
+  await action("complete", {
+    ...job,
+    file: {
+      key: "v1/" + key + "/" + job.token + ".jpg",
+      hash: "b".repeat(64),
+      bytes: b.length,
+      receipt: ["poster", key, 1, "720p-v1", job.token].join(":"),
+    },
+  });
+  const stage = await action("claim", {});
+  assert.equal(stage.job, "stage");
+  await action("complete", stage);
   await p.reload();
   await p.locator("nav.tabs").waitFor();
   await tab(p, 3);
@@ -239,8 +269,8 @@ async function pair(qa, ko, ru, shot, tab) {
     await form.waitFor({ state: "hidden", timeout: 5000 });
   };
   await send(ko);
-  await ko.getByRole("button",{name:/1\s*기다리는 중/}).waitFor();
-  assert.equal(await ko.locator(".question-card .answer").count(),1);
+  await ko.getByRole("button", { name: /1\s*기다리는 중/ }).waitFor();
+  assert.equal(await ko.locator(".question-card .answer").count(), 1);
   await tab(ru, 4);
   await sync(ru);
   await ru.setViewportSize({ width: 375, height: 812 });
@@ -267,21 +297,32 @@ async function pair(qa, ko, ru, shot, tab) {
   await wait(3400);
   await visibleNext();
   await shot(ru, "27-joined");
-  for(const page of [ko,ru]){
-    const russian=page===ru;
-    await tap(page,russian?/Следующий вопрос/:/다음 질문/);
+  for (const page of [ko, ru]) {
+    const russian = page === ru;
+    await tap(page, russian ? /Следующий вопрос/ : /다음 질문/);
     await page.locator(".question-card form").waitFor();
-    await tap(page,russian?/1\s*История/:/1\s*함께한 기록/);
-    await page.getByText(russian?"Наши ответы · 1":"함께 답한 질문 1개",{exact:true}).waitFor();
-    assert.equal(await page.getByText(/우리의 게임 통계|Наша статистика/).count(),0);
-    for(const width of [375,390,393,402,430,440]){
-      await page.setViewportSize({width,height:812});
-      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await tap(page, russian ? /1\s*История/ : /1\s*함께한 기록/);
+    await page
+      .getByText(russian ? "Наши ответы · 1" : "함께 답한 질문 1개", {
+        exact: true,
+      })
+      .waitFor();
+    assert.equal(
+      await page.getByText(/우리의 게임 통계|Наша статистика/).count(),
+      0,
+    );
+    for (const width of [375, 390, 393, 402, 430, 440]) {
+      await page.setViewportSize({ width, height: 812 });
+      assert.ok(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
     }
-    await tap(page,russian?/Угадай мой выбор/:/내 마음 맞혀 봐/);
+    await tap(page, russian ? /Угадай мой выбор/ : /내 마음 맞혀 봐/);
     await page.locator("dialog[open] .answer").nth(1).waitFor();
-    await tap(page,russian?"Назад":"돌아가기");
-    await page.setViewportSize({width:375,height:812});
+    await tap(page, russian ? "Назад" : "돌아가기");
+    await page.setViewportSize({ width: 375, height: 812 });
   }
   console.log("27,28 two sessions joined", num);
   await tab(ko, 0);

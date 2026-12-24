@@ -3,9 +3,9 @@ import { useEffect, useState } from "react";
 import { bucket, check, db } from "../lib/db";
 import type { Media } from "../lib/model";
 import { makeThumbnail } from "../lib/thumbnail";
-import { isDrive, isR2, StoragePaused, transferBlob } from "../lib/r2Transfer";
-import { mediaCommand } from "../lib/r2Client";
+import { isDrive, StoragePaused } from "../lib/mediaTransfer";
 import { signMedia } from "./useSignedUrl";
+import { albumProvider } from "../lib/upload";
 import { useRoom } from "./room";
 
 // Existing objects stay untouched. A short DB lease prevents two devices
@@ -24,30 +24,16 @@ async function createPreview(m: Media, signal: AbortSignal) {
       signal,
     );
     signal.throwIfAborted();
-    let path: string;
-    if (isR2(m.path)) {
-      const receipt = await transferBlob({
-        id: m.id,
-        mime: "image/jpeg",
-        thumbnail: true,
-        legacy: true,
-        data: blob,
-        command: mediaCommand(m.author_id),
-        signal,
-      });
-      path = receipt.path;
-    } else {
-      path = [m.couple_id, m.author_id, m.id + ".thumb.jpg"].join("/");
-      const uploaded = await bucket().upload(path, blob, {
-        upsert: false,
-        contentType: "image/jpeg",
-      });
-      if (
-        uploaded.error &&
-        !/already exists|duplicate/i.test(uploaded.error.message)
-      )
-        throw uploaded.error;
-    }
+    const path = [m.couple_id, m.author_id, m.id + ".thumb.jpg"].join("/");
+    const uploaded = await bucket().upload(path, blob, {
+      upsert: false,
+      contentType: "image/jpeg",
+    });
+    if (
+      uploaded.error &&
+      !/already exists|duplicate/i.test(uploaded.error.message)
+    )
+      throw uploaded.error;
     // Even if the browser is backgrounded after the upload, finish registering
     // the deterministic key. Storage cleanup covers a concurrent deletion.
     check(
@@ -77,7 +63,11 @@ export function useLegacyPreviews(items: Media[]) {
   const [paused, setPaused] = useState(false);
   const [requested, select] = useState<Set<string>>(new Set());
   const missing = items.filter(
-    (m) => m.author_id === uid && !m.thumbnail_path && !isDrive(m.path),
+    (m) =>
+      albumProvider() === "supabase" &&
+      m.author_id === uid &&
+      !m.thumbnail_path &&
+      !isDrive(m.path),
   );
   const [attempt, retry] = useState(0);
   useEffect(() => {
@@ -92,10 +82,10 @@ export function useLegacyPreviews(items: Media[]) {
     const candidates = items
       .filter(
         (m) =>
+          albumProvider() === "supabase" &&
           requested.has(m.id) &&
           m.author_id === uid &&
           !isDrive(m.path) &&
-          !(paused && isR2(m.path)) &&
           !m.thumbnail_path &&
           !failed.includes(m.id),
       )

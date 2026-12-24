@@ -14,11 +14,11 @@ const file = ({ job, id, version, preset, token }) => ({
   bytes: 100,
   key: "v1/" + id + "/" + token + (job === "poster" ? ".jpg" : ".mp4"),
   hash,
-  budgetId: [job, id, version, preset, token].join(":"),
+  receipt: [job, id, version, preset, token].join(":"),
 });
 const denied = (request) => assert.rejects(request, { code: "42501" });
 
-test("기존 Supabase와 R2 앨범, 장소·데이트 연결과 대표 사진은 변경하지 않는다", async (t) => {
+test("기존 Supabase 앨범, 장소·데이트 연결과 대표 사진은 변경하지 않는다", async (t) => {
   const read = async (q) => ({
     media: await q("select * from media order by id"),
     covers: await q("select cover_path from couples"),
@@ -26,7 +26,7 @@ test("기존 Supabase와 R2 앨범, 장소·데이트 연결과 대표 사진은
     files: await q("select * from storage.objects"),
   });
   let before;
-  const { as, q, db, A, rpc } = await assetFixture(t, {
+  const { as, q, db, A, B, rpc } = await assetFixture(t, {
     async beforeMigration({ q, as, A, service, room }) {
       await as(A);
       const [{ id: place }] = await q(
@@ -52,14 +52,15 @@ test("기존 Supabase와 R2 앨범, 장소·데이트 연결과 대표 사진은
         id,
         couple_id: room,
         author_id: A,
-        path: `${room}/${A}/r2/${id}.jpg`,
+        path: room + "/" + A + "/" + id + ".jpg",
         mime: "image/jpeg",
         file_size: 32,
         day: "2026-12-16",
       };
-      await service();
-      await q("select verify_r2_upload($1::jsonb)", [JSON.stringify(item)]);
-      await as(A);
+      await q(
+        "insert into storage.objects(bucket_id,name) values ('saitnal-media',$1)",
+        [item.path],
+      );
       await q("select register_place_photo($1,$2::jsonb)", [
         place,
         JSON.stringify(item),
@@ -69,12 +70,13 @@ test("기존 Supabase와 R2 앨범, 장소·데이트 연결과 대표 사진은
   });
   await as(A);
   assert.deepEqual(await read(q), before);
+  await as(B);
   await assert.rejects(q("update media set file_size=512"));
+  await as(A);
   await assert.rejects(
     q("delete from media where path=(select cover_path from couples)"),
   );
   await rpc("connect", { owner: A });
-  assert.equal(await rpc("candidate"), null);
   await db.exec("reset role");
   assert.deepEqual(await q("select * from saitnal_private.drive_receipts"), []);
 });
@@ -235,7 +237,7 @@ test("모의 연결과 동의, 소유자·영수증·한도 검증, 서명 경�
   assert.deepEqual(await q("select * from media_cleanup"), []);
 });
 
-test("재생·변환 보호, 실제 재생 기록, 검증 실패 시 보존, 안전한 정리와 동시 재생성", async (t) => {
+test("재생·변환 보호, 실제 재생 기록, 영구 재생본과 소유자 전용 집계", async (t) => {
   const { A, B, C, q, db, as, rpc, attach } = await assetFixture(t);
   await rpc("connect", { owner: A });
   const video = async () => {
@@ -265,7 +267,6 @@ test("재생·변환 보호, 실제 재생 기록, 검증 실패 시 보존, 안
     y = await video(),
     z = await video();
   const peer = { id: x.id, owner: B };
-  assert.equal(await rpc("candidate"), null);
   const expire = () =>
     db.exec(
       "reset role;update saitnal_private.drive_receipts set play_until=now()-interval '1 second'",
@@ -276,80 +277,11 @@ test("재생·변환 보호, 실제 재생 기록, 검증 실패 시 보존, 안
   assert.equal((await rpc("lease", peer)).plays, 0);
   assert.equal((await rpc("played", peer)).plays, 1);
   await as(A);
-  await q("update media set favorite=true where id=$1", [y.id]);
-  const candidate = await rpc("candidate");
-  assert.equal(candidate.id, z.id);
-  await assert.rejects(rpc("complete", candidate));
-  await assert.rejects(rpc("purge", { ...candidate, hash: "f".repeat(64) }));
-  await assert.rejects(rpc("purge", { ...candidate, version: 2 }));
-  await rpc("disconnect", { owner: A });
-  assert.equal(await rpc("candidate"), null);
-  assert.equal((await rpc("lease", peer)).status, "ready");
-  await assert.rejects(rpc("purge", candidate));
-  await rpc("fail", { ...candidate, status: "reconnect" });
-  await rpc("connect", { owner: A });
-  assert.equal((await rpc("lookup", z)).playback.hash, hash);
-  const fav = await rpc("candidate");
-  assert.equal(fav.id, y.id);
-  await rpc("lease", y);
-  await assert.rejects(rpc("purge", fav));
-  await rpc("fail", { ...fav, status: "failed" });
-  assert.equal(await rpc("candidate"), null);
-  await expire();
-  const remove = await rpc("candidate");
-  assert.equal(remove.id, x.id);
-  await rpc("purge", remove);
-  await assert.rejects(rpc("lease", x));
-  await assert.rejects(rpc("disconnect", { owner: A }));
-  const after = await rpc("complete", remove);
-  assert.equal(after.status, "evicted");
-  assert.equal(after.playback, null);
-  assert.deepEqual(after.poster, remove.poster);
-  assert.equal(after.hash, remove.hash);
-  assert.equal(after.driveId, remove.driveId);
-  await as(B);
-  assert.equal((await q("select * from media")).length, 3);
-  assert.deepEqual(await q("select * from media_cleanup"), []);
-  await Promise.all([rpc("enqueue", x), rpc("enqueue", peer)]);
-  const task = await rpc("claim");
-  assert.equal(task.job, "playback");
-  assert.equal(task.id, x.id);
-  assert.equal(await rpc("claim"), null);
-  await rpc("fail", { ...task, status: "blocked" });
-  assert.equal((await rpc("lookup", x)).status, "blocked");
-  assert.equal(await rpc("claim"), null);
-  await rpc("enqueue", peer);
-  const same = await rpc("claim");
-  assert.equal(same.version, task.version);
-  assert.equal(same.preset, task.preset);
-  assert.notEqual(same.token, task.token);
-  await assert.rejects(rpc("complete", { ...task, file: file(task) }));
-  assert.equal(
-    (await rpc("complete", { ...same, file: file(same) })).status,
-    "ready",
-  );
-  assert.equal(await rpc("claim"), null);
-  // An uncertain DELETE must not let the scheduler unprotect an item or
-  // subtract any bytes. Repair requires evidence for the exact object.
-  await expire();
-  const unknown = await rpc("candidate");
-  await rpc("purge", unknown);
-  const recovery = {
-    ...unknown,
-    outcome: "absent",
-    key: unknown.playback.key,
-    budgetId: unknown.playback.budgetId,
-    budgetRemoved: true,
-  };
-  await assert.rejects(rpc("recover", recovery));
-  await db.exec(
-    "reset role; update saitnal_private.drive_tasks set expires_at=now()-interval '1 second' where state='deleting'",
-  );
-  await assert.rejects(rpc("recover", { ...recovery, key: "unrelated" }));
-  await assert.rejects(rpc("recover", { ...recovery, budgetRemoved: false }));
-  await assert.rejects(rpc("lease", x));
-  assert.equal((await rpc("recover", recovery)).status, "evicted");
-  assert.equal((await rpc("lookup", x)).hash, hash);
+  assert.equal((await rpc("lookup", peer)).status, "ready");
+  await denied(rpc("summary", { owner: B }));
+  assert.equal((await rpc("summary", { owner: A })).playback, 300);
+  assert.equal((await rpc("summary", { owner: A })).posters, 300);
+  await assert.rejects(rpc("purge", x));
 });
 
 test("취소·삭제 직후 작업 토큰이 무효화되고 실패한 변환은 원본을 유지한다", async (t) => {
@@ -390,5 +322,86 @@ test("취소·삭제 직후 작업 토큰이 무효화되고 실패한 변환은
   await rpc("delete", { ...another, confirmed: true });
   await assert.rejects(rpc("complete", { ...later, file: file(later) }));
   await denied(rpc("lookup", another));
-  assert.equal(await rpc("candidate"), null);
+});
+
+test("Drive import dry run, copy, verified switch and rollback preserve the album and cover", async (t) => {
+  const { migrateAlbum } = await import("../scripts/drive-import.mjs");
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const root = await mkdtemp(join(tmpdir(), "drive-import-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { db, q, as, service, A, B, room, rpc } = await assetFixture(t, {
+    fullHistory: true,
+  });
+  const id = uuid();
+  const path = room + "/" + B + "/" + id + ".jpg",
+    thumb = room + "/" + B + "/" + id + ".thumb.jpg";
+  await as(B);
+  for (const name of [path, thumb])
+    await q(
+      "insert into storage.objects(bucket_id,name) values('saitnal-media',$1)",
+      [name],
+    );
+  const [plan] = await q(
+    "insert into plans(couple_id,title,kind) values($1,'test','date') returning id",
+    [room],
+  );
+  await q(
+    "insert into media(id,couple_id,path,thumbnail_path,file_size,mime,caption,plan_id,day) values($1,$2,$3,$4,4,'image/jpeg','same',$5,'2026-11-23')",
+    [id, room, path, thumb, plan.id],
+  );
+  await q("update couples set cover_path=$1", [path]);
+  const before = await q("select * from media");
+  const snapshot = await q("select * from storage.objects order by name");
+  await denied(q("select public.drive_import('inventory','{}')"));
+  await denied(q("update public.media set path='wrong'"));
+  const bytes = new Uint8Array([255, 216, 255, 0]);
+  const sha = createHash("sha256").update(bytes).digest("hex");
+  const valid = { driveId: "synthetic-id", hash: sha, bytes: 4 };
+  const call = async (operation, payload) => {
+    await service();
+    return (
+      await q("select drive_import($1,$2::jsonb) result", [
+        operation,
+        JSON.stringify(payload),
+      ])
+    )[0].result;
+  };
+  const run = (mode, receipt = valid) =>
+    migrateAlbum({
+      rpc: call,
+      root,
+      mode,
+      probe: async () => ({ width: 32, height: 32 }),
+      read: async (p) => {
+        assert.equal(p, path);
+        return new Blob([bytes]).stream();
+      },
+      cloud: { store: async () => receipt, verified: async () => true },
+    });
+  assert.equal((await run("dry-run")).missingConsent, 1);
+  await rpc("connect", { owner: A });
+  await assert.rejects(run("switch"));
+  await rpc("consent", { owner: B });
+  await assert.rejects(run("switch", { ...valid, hash: "bad" }));
+  assert.equal((await run("copy")).verified, 1);
+  await as(B);
+  assert.deepEqual(await q("select * from media"), before);
+  assert.equal((await run("switch")).changed, 1);
+  assert.equal((await run("switch")).changed, 0);
+  const result = await rpc("lookup", { id, owner: A });
+  assert.equal(result.cover, true);
+  assert.equal(result.driveId, valid.driveId);
+  assert.equal(result.provider, "google-drive");
+  assert.equal((await run("rollback")).changed, 1);
+  await as(B);
+  assert.deepEqual(await q("select * from media"), before);
+  assert.deepEqual(
+    await q("select * from storage.objects order by name"),
+    snapshot,
+  );
+  assert.equal((await q("select cover_path from couples"))[0].cover_path, path);
+  await denied(rpc("lookup", { id, owner: A }));
+  assert.equal((await run("switch")).changed, 1);
 });

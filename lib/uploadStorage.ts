@@ -1,7 +1,7 @@
 import { db } from "./db";
 import { retryCleanupLater } from "./mediaActions";
-import { driveCommand, mediaCommand } from "./r2Client";
-import { isDrive, isR2, mediaError, transferBlob } from "./r2Transfer";
+import { driveCommand } from "./driveClient";
+import { isDrive, transferBlob } from "./mediaTransfer";
 import { driveJob, finishDrive, resumeDrive } from "./driveTransfer";
 import type { Transport, UploadItem } from "./upload";
 
@@ -15,7 +15,6 @@ export function albumTransport(uid: string, placeId?: string): Transport {
   // Scoped to the open upload form. Reuse acknowledged immutable objects
   // when a thumbnail or database write fails and the user retries.
   const uploaded = new Set<string>();
-  const originals = new Map<string, string>();
   const receipts = new Map<
     string,
     { id: string; path: string; thumbnail_path?: string | null }
@@ -34,34 +33,7 @@ export function albumTransport(uid: string, placeId?: string): Transport {
           mime,
           signal,
           progress,
-          provider: "drive",
           command: driveCommand(uid),
-          thumbnail: false,
-        });
-        receipts.set(path, result);
-        return result;
-      }
-      if (isR2(path)) {
-        const existing = receipts.get(path);
-        if (existing) return existing;
-        const id = path.split("/").pop()!.split(".")[0];
-        const thumbnail = path.endsWith(".thumb.jpg");
-        if (!thumbnail) originals.set(id, mime);
-        const result = await transferBlob({
-          id,
-          thumbnail,
-          data: body,
-          mime,
-          signal,
-          progress,
-          originalMime: thumbnail ? originals.get(id) : undefined,
-          uploadId: thumbnail ? undefined : sessions.get(prefix(uid) + id),
-          command: mediaCommand(uid),
-          remember: (uploadId) => {
-            if (thumbnail) return;
-            sessions.set(prefix(uid) + id, uploadId);
-            startTransfer(uid, { id, mime, path });
-          },
         });
         receipts.set(path, result);
         return result;
@@ -176,11 +148,9 @@ export function albumTransport(uid: string, placeId?: string): Transport {
 // opaque IDs for interrupted transfers. The server rejects cleanup of live
 // media (including an insert whose response never reached the browser).
 const prefix = (uid: string) => "saitnal:pending-upload:" + uid + ":";
-const sessions = new Map<string, string>();
 type Pending = Pick<UploadItem, "id" | "path"> & { mime?: string };
 function remember(uid: string, item: Pending, after: number | null) {
   const key = prefix(uid) + item.id;
-  if (after === null) sessions.delete(key);
   try {
     if (after === null) localStorage.removeItem(key);
     else
@@ -189,7 +159,6 @@ function remember(uid: string, item: Pending, after: number | null) {
         JSON.stringify({
           path: item.path,
           mime: item.mime,
-          uploadId: sessions.get(key),
           after,
         }),
       );
@@ -199,7 +168,7 @@ function remember(uid: string, item: Pending, after: number | null) {
 }
 
 export function startTransfer(uid: string, item: Pending) {
-  // Hybrid staging may contain the only original. Never apply the generic
+  // Drive staging may contain the only original. Never apply the generic
   // 24-hour abandon policy to it. Reselection is coordinated by resumeDrive.
   if (isDrive(item.path)) return;
   // A crashed/closed tab may not run its unmount callback.
@@ -229,17 +198,6 @@ export async function abandonTransfer(uid: string, item: Pending) {
   }
   remember(uid, item, 0);
   try {
-    if (isR2(item.path)) {
-      const result = await mediaCommand(uid)<{ ok: boolean }>({
-        action: "abandon",
-        id: item.id,
-        mime: item.mime,
-        uploadId: sessions.get(prefix(uid) + item.id),
-      });
-      if (!result.ok) throw mediaError(409);
-      finishTransfer(uid, item);
-      return;
-    }
     const result = await db().rpc("queue_abandoned_upload", {
       media_id: item.id,
       original_path: item.path,
@@ -258,9 +216,7 @@ export async function retryAbandoned(uid: string) {
       if (!key.startsWith(prefix(uid))) continue;
       const id = key.slice(prefix(uid).length);
       const record = JSON.parse(localStorage.getItem(key) || "null");
-      if (record?.after <= Date.now() && typeof record.path === "string") {
-        if (typeof record.uploadId === "string")
-          sessions.set(key, record.uploadId);
+      if (record?.after <= Date.now() && typeof record.path === "string" && record.path.split("/").length === 3) {
         pending.push({ id, path: record.path, mime: record.mime });
       }
     }

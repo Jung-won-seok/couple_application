@@ -1,6 +1,6 @@
-// A localhost sandbox, deliberately not a Google OAuth implementation.
+// Isolate the loopback simulator from the private HTTPS media service.
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { MediaError, requireMedia } from "./r2.ts";
+import { MediaError, requireMedia } from "./mediaGuard.ts";
 
 export function localDriveConfig() {
   const root = process.env.SAITNAL_DRIVE_DIRECTORY || "";
@@ -11,10 +11,6 @@ export function localDriveConfig() {
   requireMedia(
     process.env.SAITNAL_DRIVE_MOCK === "1" &&
       !process.env.VERCEL &&
-      !process.env.R2_ACCOUNT_ID &&
-      !process.env.R2_ACCESS_KEY_ID &&
-      !process.env.R2_SECRET_ACCESS_KEY &&
-      !process.env.R2_ANALYTICS_TOKEN &&
       local.test(process.env.NEXT_PUBLIC_SUPABASE_URL || "") &&
       local.test(origin) &&
       Number.isInteger(port) &&
@@ -30,6 +26,47 @@ export function localDriveConfig() {
     port,
     endpoint: "http://127.0.0.1:" + port,
     root: join(root, "saitnal-private-v1"),
+  };
+}
+
+export function gatewayAddress() {
+  if (process.env.SAITNAL_DRIVE_MOCK === "1")
+    return localDriveConfig().endpoint;
+  return httpsOrigin(process.env.SAITNAL_DRIVE_GATEWAY);
+}
+export function httpsOrigin(value?: string) {
+  requireMedia(
+    value &&
+      /^https:\/\/[a-z0-9.-]+(:[0-9]+)?$/.test(value) &&
+      new URL(value).origin === value,
+    503,
+  );
+  return value;
+}
+export function gatewayConfig() {
+  if (process.env.SAITNAL_DRIVE_MOCK === "1")
+    return { ...localDriveConfig(), mock: true };
+  const base = process.env.SAITNAL_DRIVE_DIRECTORY || "";
+  const within = relative(process.cwd(), resolve(base));
+  const port = Number(process.env.SAITNAL_DRIVE_PORT || 8792);
+  requireMedia(
+    process.env.SAITNAL_DRIVE_POLICY_CONFIRMED === "1" &&
+      isAbsolute(base) &&
+      (within.startsWith(".." + sep) || isAbsolute(within)) &&
+      Number.isInteger(port) &&
+      port > 1023 &&
+      port <= 65535,
+    503,
+  );
+  const endpoint = gatewayAddress();
+  const origin = httpsOrigin(process.env.SAITNAL_DRIVE_ORIGIN);
+  requireMedia(origin !== endpoint, 503);
+  return {
+    root: join(base, "saitnal-google-v1"),
+    endpoint,
+    origin,
+    port,
+    mock: false,
   };
 }
 

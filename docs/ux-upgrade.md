@@ -21,7 +21,7 @@
 다음 PowerShell 예시는 격리 복사본의 새 터미널에서만 실행한다. `NODE_PATH`는 Playwright가 들어 있는 로컬 도구 폴더의 `node_modules` 절대 경로로 지정한다. Playwright 번들 Chromium을 쓰지 않는 경우 `SAITNAL_TEST_CHROME`에 Chrome 실행 파일 절대 경로를 지정한다.
 
 ```powershell
-Get-ChildItem Env: | Where-Object Name -Match '^(SAITNAL_|SUPABASE_|NEXT_PUBLIC_|R2_|PG|NAVER_|CLOUDFLARE_|VERCEL_|DATABASE_)' |
+Get-ChildItem Env: | Where-Object Name -Match '^(SAITNAL_|SUPABASE_|NEXT_PUBLIC_|PG|NAVER_|GOOGLE_|VERCEL_|DATABASE_)' |
   ForEach-Object { Remove-Item -LiteralPath ("Env:" + $_.Name) }
 $env:NEXT_TELEMETRY_DISABLED = '1'
 $env:NEXT_PUBLIC_SUPABASE_URL = 'http://127.0.0.1:54610'
@@ -41,7 +41,7 @@ npm run build
 npm run test:browser
 ```
 
-브라우저 명령은 합성 인증·PGlite API를 127.0.0.1의 54610번 포트에 열고, 빌드한 Next 앱을 3987번 포트에서 실행한 뒤 종료한다. 포트가 사용 중이면 다른 테스트가 끝난 다음 실행한다. 마지막 명령은 Supabase 모사와 R2 읽기 차단·복구를 포함한다. 혼합 모드의 작업자·변환·한도 검사는 `npm run test:database`와 `docs/drive-album.md`, `docs/transcode.md`의 로컬 모의 환경을 이용한다. 실제 서비스 키나 개인 파일을 입력하지 않는다.
+브라우저 명령은 합성 인증·PGlite API를 127.0.0.1의 54610번 포트에 열고, 빌드한 Next 앱을 3987번 포트에서 실행한 뒤 종료한다. 포트가 사용 중이면 다른 테스트가 끝난 다음 실행한다. 마지막 명령은 Supabase 모사와 Drive 읽기 차단·복구를 포함한다. Drive 모드의 작업자·변환·한도 검사는 `npm run test:database`와 `docs/drive-album.md`, `docs/transcode.md`의 로컬 모의 환경을 이용한다. 실제 서비스 키나 개인 파일을 입력하지 않는다.
 
 ## 실물 기기 점검
 

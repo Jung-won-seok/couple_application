@@ -20,7 +20,7 @@ export function coverUpload(
     finishTransfer: (uid: string, item: UploadItem) => void;
     abandonTransfer: (uid: string, item: UploadItem) => Promise<void>;
   },
-  provider: "drive" | "r2" = "r2",
+  provider: "drive" = "drive",
 ) {
   const { accepted, excluded } = selectUploads(
     [file],
@@ -85,7 +85,7 @@ export function coverUpload(
     async dispose(cancel = true) {
       controller.abort();
       await active?.catch(() => {});
-      if (staged && !committed && (provider !== "drive" || cancel)) {
+      if (staged && !committed && cancel) {
         staged = false;
         await lifecycle.abandonTransfer(uid, item);
       }

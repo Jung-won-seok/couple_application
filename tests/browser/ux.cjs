@@ -34,7 +34,7 @@ async function main() {
     process.env.NEXT_PUBLIC_SUPABASE_URL,
     "http://127.0.0.1:" + apiPort,
   );
-  assert.equal(process.env.NEXT_PUBLIC_SAITNAL_STORAGE, "supabase");
+  assert.ok(["supabase", "prepare-drive"].includes(process.env.NEXT_PUBLIC_SAITNAL_STORAGE));
   assert.ok(
     !fs
       .readdirSync(dir)
@@ -68,6 +68,19 @@ async function main() {
   }
   try {
     await waitForServer();
+    if (process.env.NEXT_PUBLIC_SAITNAL_STORAGE === "prepare-drive") {
+      const owner = await qa.open("wonseok", { tab: "us", width: 375, height: 812, dpr: 1 });
+      let requests = 0;
+      owner.on("request", (r) => { if (r.url().endsWith("/api/drive")) requests++; });
+      await tap(owner, "Google Drive · 저장소 관리");
+      await owner.getByText("Google Drive 연결 준비 중", { exact: true }).waitFor({ timeout: 8000 });
+      assert.equal(await owner.getByRole("button", { name: "Google Drive 연결", exact: true }).count(), 0);
+      assert.equal(requests, 0);
+      await shot(owner, "drive-preparation");
+      await qa.close();
+      qa = await createQA(options);
+      console.log("Drive preparation: existing provider, no premature OAuth requests");
+    }
     await require("./maps.cjs")(qa, shot);
     assert.deepEqual(qa.errors, []);
     await qa.close();
@@ -283,7 +296,7 @@ async function main() {
       tab: "home",
       dpr: 1,
     });
-    await uploader.route("**/api/media", (r) =>
+    await uploader.route("**/api/drive", (r) =>
       r.fulfill({ status: 507, json: { reason: "b", blocked: true } }),
     );
     await journeys.transfer(qa, uploader, shot, tab);
@@ -296,7 +309,7 @@ async function main() {
         dpr: 1,
         serviceWorkers: "allow",
       });
-      await offline.route("**/api/media", (r) =>
+      await offline.route("**/api/drive", (r) =>
         r.fulfill({ status: 507, json: { reason: "b", blocked: true } }),
       );
       await offline.waitForFunction(

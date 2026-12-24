@@ -21,7 +21,7 @@ test("분류 확장 전후에 일정, 앨범, 장소 연결과 접근 제어를 
     );
   let before;
   const { q, as, room, A, B, C } = await assetFixture(t, {
-    budget: true,
+    fullHistory: true,
     async beforeCategories({ q, as, room, A }) {
       await as(A);
       const [plan] = await q(
@@ -100,7 +100,7 @@ test("분류 확장 전후에 일정, 앨범, 장소 연결과 접근 제어를 
 });
 
 test("a confirmation made before a partner writes a moment cannot remove it", async (t) => {
-  const { q, db, room, A, B, C, as } = await assetFixture(t, { budget: true });
+  const { q, db, room, A, B, C, as } = await assetFixture(t, { fullHistory: true });
   await as(A);
   const [p] = await q(
     "insert into plans(couple_id,kind,title) values($1,'date','Together') returning *",
@@ -202,7 +202,7 @@ test("a confirmation made before a partner writes a moment cannot remove it", as
   );
 });
 test("pair corrections, goal history, quiz and atomic visit enforce authenticated ownership", async (t) => {
-  const { q, db, room, A, B, C, as } = await assetFixture(t, { budget: true });
+  const { q, db, room, A, B, C, as } = await assetFixture(t, { fullHistory: true });
   await as(A);
   const [goal] = await q(
     "insert into goals(couple_id,title,unit,target) values($1,'Goal','km',1000) returning id",
@@ -321,7 +321,7 @@ test("upgrade preserves existing pair, covers, moment text, media, links and pro
     );
   let old;
   const { q, as, A, B } = await assetFixture(t, {
-    budget: true,
+    fullHistory: true,
     async beforeUX({ q, room, as, A, B }) {
       await as(A);
       const [p] = await q(
@@ -367,7 +367,7 @@ import { quiz as cards } from "../lib/quiz.ts";
 import { privateIds } from "../lib/quizTopics.ts";
 
 test("질문 666개, 두 계정 비공개, 동의·철회, 300/301/1332행 읽기",async t=>{
-  const {db,q,as,room,A,B,C}=await assetFixture(t,{budget:true});
+  const {db,q,as,room,A,B,C}=await assetFixture(t,{fullHistory:true});
   await db.exec("reset role");
   await q("insert into saitnal_private.quiz_cards select id,jsonb_build_object('id',id) from unnest($1::text[]) id",[privateIds]);
   const gate=async(op,target=null,entry=null)=>(await q("select public.quiz_access($1,$2,$3) as packet",[op,target,entry]))[0].packet;
@@ -424,7 +424,7 @@ test("질문 666개, 두 계정 비공개, 동의·철회, 300/301/1332행 읽�
 });
 
 test("a visit moves one place atomically and keeps its album and route identity", async t => {
-  const {q,as,room,A,B,C} = await assetFixture(t, {budget:true});
+  const {q,as,room,A,B,C} = await assetFixture(t, {fullHistory:true});
   await as(A);
   const [place] = await q("insert into places(couple_id,name,lat,lng,memo) values ($1,'Island',33,126,'keep') returning *",[room]);
   const [plan] = await q("insert into plans(couple_id,kind,title,category,start_day,end_day) values ($1,'date','Trip','여행','2026-01-01','2026-01-01') returning *",[room]);

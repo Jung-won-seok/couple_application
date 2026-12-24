@@ -1,14 +1,13 @@
 "use client";
 import { useEffect, useState, useRef, type RefObject } from "react";
 import { bucket, check } from "../lib/db";
-import { driveCommand, mediaCommand } from "../lib/r2Client";
+import { driveCommand } from "../lib/driveClient";
 import {
   isDrive,
-  isR2,
   mediaError,
   ReadPaused,
   StoragePaused,
-} from "../lib/r2Transfer";
+} from "../lib/mediaTransfer";
 
 type Kind = "original" | "poster" | "playback";
 export type PlaybackStatus =
@@ -43,13 +42,6 @@ async function issueGrant(
 ): Promise<ReadGrant> {
   const id = path.split("/")[3]?.split(".")[0];
   const thumbnail = path.endsWith(".thumb.jpg");
-  if (!isDrive(path))
-    return mediaCommand()<ReadGrant>({
-      action: "read",
-      id,
-      thumbnail,
-      download,
-    });
   // Only the public album UUID and intent cross the API boundary. No
   // Drive IDs or actual object paths are sent or received.
   const result = await driveCommand()<ReadGrant>({
@@ -75,8 +67,8 @@ const cache = new Map<string, { expires: number; request: Promise<string> }>();
 const positions = new Map<string, number>();
 // A single refused read pauses the rest of the preview grid. No timers
 // retry a blocked operation. A manual retry after recovery can clear it.
-const recoveredEvent = "saitnal:r2-read-recovered";
-const pauseEvent = "saitnal:r2-read-paused";
+const recoveredEvent = "saitnal:drive-read-recovered";
+const pauseEvent = "saitnal:drive-read-paused";
 let pause: { reason: StoragePaused } | undefined;
 export function useReadPause() {
   const [reason, setReason] = useState("");
@@ -128,14 +120,12 @@ export function signMedia(
   manual = false,
 ) {
   const key = cacheKey(path, download, kind);
-  const metered =
-    isR2(path) ||
-    (isDrive(path) && (kind !== "original" || path.endsWith(".thumb.jpg")));
+  const metered = isDrive(path);
   if (metered && pause && !manual) return Promise.reject<string>(pause.reason);
   const hit = cache.get(key);
   if (hit && hit.expires > Date.now()) return hit.request;
   const request: Promise<string> = (
-    isR2(path) || isDrive(path)
+    isDrive(path)
       ? issueGrant(path, download, kind).then(({ url, expires, expiresAt }) => {
           expires = expiresAt ?? expires ?? 0;
           if (!url || !Number.isFinite(expires) || expires <= Date.now())
@@ -172,7 +162,7 @@ export function signMedia(
   });
   if (cache.size >= 256) cache.delete(cache.keys().next().value!);
   cache.set(key, {
-    expires: Date.now() + (isR2(path) || isDrive(path) ? 540_000 : 3_300_000),
+    expires: Date.now() + (isDrive(path) ? 540_000 : 3_300_000),
     request,
   });
   return request;
@@ -207,7 +197,7 @@ export function useSignedUrl(
           if (!active) return;
           const expires = cache.get(key)?.expires;
           setValue({ key, url });
-          // A displayed still needs no further grants or R2 requests.
+          // A displayed still needs no further grants or provider requests.
           if (!download && (kind === "poster" || path.endsWith(".thumb.jpg")))
             return;
           timer = window.setTimeout(

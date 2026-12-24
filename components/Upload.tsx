@@ -1,5 +1,5 @@
 "use client";
-import { StoragePaused } from "../lib/r2Transfer";
+import { StoragePaused } from "../lib/mediaTransfer";
 
 import {
   memo,
@@ -30,7 +30,7 @@ import {
   startTransfer,
 } from "../lib/uploadStorage";
 import { flushCleanup } from "../lib/mediaActions";
-import { isDrive } from "../lib/r2Transfer";
+import { isDrive } from "../lib/mediaTransfer";
 import { useLocale } from "./Language";
 import { useRoom } from "./room";
 import { useDriveNotice } from "./DriveNotice";
@@ -46,7 +46,6 @@ type Job = UploadItem & {
   percent?: number;
   bytes?: number;
   stage?: "transfer" | "verify" | "preview" | "register";
-  limit?: StoragePaused["limit"];
   limited?: boolean;
 };
 
@@ -82,27 +81,6 @@ function statusMessage(text: string, { t, translate }: Locale) {
 }
 function statusText(job: Job, individual: boolean, locale: Locale) {
   const { t } = locale;
-  if (job.limit) {
-    const { description, projected, reason } = job.limit;
-    const requests = reason === "a" || reason === "b";
-    const unit = requests
-      ? t("건", "запр.")
-      : reason === "storage"
-        ? t("GB", "ГБ")
-        : t("GB·월", "ГБ·мес.");
-    return (
-      locale.translate(description) +
-      (projected && projected > 0
-        ? t(" 예상 ", " Прогноз ") +
-          (requests ? projected : projected / 1e9).toLocaleString(
-            locale.locale,
-            { maximumFractionDigits: 9 },
-          ) +
-          " " +
-          unit
-        : "")
-    );
-  }
   if (job.status === "sending" && job.stage === "verify")
     return t("전송 완료 · 원본 확인 중", "Файл передан. Проверяем оригинал.");
   if (job.status === "sending" && job.stage === "transfer")
@@ -297,7 +275,6 @@ export function Upload({
       async (job) => {
         update(job.id, {
           status: "sending",
-          limit: undefined,
           stage: undefined,
           percent: 0,
           bytes: 0,
@@ -332,7 +309,6 @@ export function Upload({
       (job, error) =>
         update(job.id, {
           status: "failed",
-          limit: error instanceof StoragePaused ? error.limit : undefined,
           limited: error instanceof StoragePaused && error.limited,
           message:
             error instanceof Error ? error.message : "다시 시도해 주세요.",

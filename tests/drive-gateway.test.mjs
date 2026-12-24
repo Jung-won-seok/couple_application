@@ -7,12 +7,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { assetFixture } from "./assets-fixture.mjs";
 import { assets } from "../lib/server/assets.ts";
-import { budget, mockBudgetSnapshot } from "../lib/server/budget.ts";
 import { driveGateway, rangeFor } from "../lib/server/driveGateway.ts";
 import { localDriveConfig } from "../lib/server/driveLocal.ts";
-import { hybridWorker } from "../lib/server/hybrid.ts";
-import { MediaError } from "../lib/server/r2.ts";
-import { transferBlob } from "../lib/r2Transfer.ts";
+import { driveWorker } from "../lib/server/driveWorker.ts";
+import { MediaError } from "../lib/server/mediaGuard.ts";
+import { transferBlob } from "../lib/mediaTransfer.ts";
 import { disk } from "../lib/server/mockMedia.ts";
 import { POST } from "../app/api/drive/route.ts";
 
@@ -24,21 +23,9 @@ const jpeg = Buffer.from(
 );
 const endpoint = "http://127.0.0.1:8792";
 const origin = "http://127.0.0.1:3000";
-async function fixture(t, bytes = 0, overrides = {}) {
-  const db = await assetFixture(t, { budget: true });
+async function fixture(t, overrides = {}) {
+  const db = await assetFixture(t, { fullHistory: true });
   const { A, B, room, rpc } = db;
-  const ledger = async (action, input) => {
-    await db.service();
-    return (
-      await db.q("select public.r2_budget($1,$2::jsonb) result", [
-        action,
-        JSON.stringify(input),
-      ])
-    )[0].result;
-  };
-  const sync = (overrides = {}) =>
-    budget("sync", { ...mockBudgetSnapshot(), bytes, ...overrides }, ledger);
-  await sync();
   const root = await mkdtemp(join(tmpdir(), "saitnal-vault-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   let time = Date.now();
@@ -49,7 +36,6 @@ async function fixture(t, bytes = 0, overrides = {}) {
   const options = {
     root,
     rpc,
-    ledger,
     auth,
     origin,
     endpoint,
@@ -95,11 +81,9 @@ async function fixture(t, bytes = 0, overrides = {}) {
   };
   const upload = async (who, data, mime, id = randomUUID(), put = send) => {
     const result = await transferBlob({
-      provider: "drive",
       id,
       mime,
       data: new Blob([data], { type: mime }),
-      thumbnail: false,
       signal: new AbortController().signal,
       command: command(who),
       put,
@@ -110,7 +94,6 @@ async function fixture(t, bytes = 0, overrides = {}) {
     await db.attach(s);
     return s;
   };
-  const status = () => budget("status", {}, ledger);
   const stream = (link, range, method = "GET") =>
     request(
       new Request(link.url, {
@@ -127,8 +110,6 @@ async function fixture(t, bytes = 0, overrides = {}) {
     send,
     stream,
     upload,
-    status,
-    sync,
     advance: (ms) => {
       time += ms;
     },
@@ -176,8 +157,8 @@ test("Drive stays disabled without explicit isolated settings, bearer, JSON and 
     assert.equal(rangeFor(range, 10), null);
 });
 
-test("서명 전 9GB 거절과 작은 작업 허용, 위조 차단과 원본 확인 전 보존", async (t) => {
-  const f = await fixture(t, 8_700_000_000);
+test("접근 거절과 크기 제한, 위조 차단과 원본 확인 전 보존", async (t) => {
+  const f = await fixture(t);
   const { A, B, C, call, command, send } = f;
   const start = {
     action: "start",
@@ -185,12 +166,6 @@ test("서명 전 9GB 거절과 작은 작업 허용, 위조 차단과 원본 확
     size: 300_000_000,
     id: randomUUID(),
   };
-  const denied = await call(A, start);
-  assert.equal(denied.status, 429);
-  const reason = await denied.json();
-  assert.equal(reason.projected, 9_000_000_000);
-  assert.equal(reason.url, undefined);
-  assert.equal((await f.status()).reserved, 0);
   await f.as(A);
   assert.equal((await f.q("select count(*)::int n from public.media"))[0].n, 0);
   assert.equal((await call(C, start)).status, 401);
@@ -206,15 +181,13 @@ test("서명 전 9GB 거절과 작은 작업 허용, 위조 차단과 원본 확
   const signed = await command(A)(small);
   assert.equal((await send(signed, new Blob([new Uint8Array(8)]))).status, 200);
   assert.equal((await call(A, { ...small, action: "finish" })).status, 415);
-  assert.equal((await f.status()).bytes, 8_700_000_008);
   assert.equal(
     (await call(A, { action: "read", kind: "original", id: signed.id })).status,
     403,
   );
   await command(A)({ action: "abandon", id: small.id, mime: small.mime });
-  const worker = await hybridWorker(f.options);
+  const worker = await driveWorker(f.options);
   assert.equal((await worker.runOnce()).status, "done");
-  assert.equal((await f.status()).bytes, 8_700_000_000);
   assert.equal((await send(signed, new Blob([new Uint8Array(8)]))).status, 409);
 });
 
@@ -236,7 +209,7 @@ test("야나의 동의와 사진 원본, 등록 후 임시 파일 정리, 작성
     403,
   );
   const id = s.id;
-  const worker = await hybridWorker({
+  const worker = await driveWorker({
     ...f.options,
     encode: async (_, out) => {
       await writeFile(out, jpeg);
@@ -267,109 +240,6 @@ test("야나의 동의와 사진 원본, 등록 후 임시 파일 정리, 작성
   assert.deepEqual(await readdir(join(f.options.root, "slot1-trash")), [
     s.driveId,
   ]);
-  assert.equal((await f.status()).bytes, 0);
-});
-
-test("80%에서 자동 인코딩만 보류하고 정확히 90%가 될 재생 요청은 큐 등록 전에 막는다", async (t) => {
-  const max = 300_000_000;
-  const probe = async () => ({
-    width: 1280,
-    height: 720,
-    duration: (max - 262144) / 312500,
-  });
-  const f = await fixture(t, 0, { probe });
-  const { A, B, command, call, sync, rpc } = f;
-  await sync({ a: 800_000 });
-  const s = await f.upload(
-    A,
-    Buffer.from("000000186674797069736f6d00000000", "hex"),
-    "video/mp4",
-  );
-  const worker = await hybridWorker({
-    ...f.options,
-    encode: async (_, out) => {
-      await writeFile(out, jpeg);
-      return { bytes: jpeg.length };
-    },
-  });
-  assert.equal((await worker.runOnce()).job, "stage");
-  assert.equal((await worker.runOnce()).job, "poster");
-  assert.equal(await worker.runOnce(), null);
-  const id = s.id;
-  assert.equal((await command(B)({ action: "lookup", id })).status, "stored");
-  await sync({ bytes: 8_700_000_000 });
-  const reject = await call(B, { action: "enqueue", id });
-  assert.equal(reject.status, 429);
-  assert.equal((await reject.json()).projected, 9_000_000_000);
-  assert.equal(await assets("claim", {}, rpc), null);
-  await sync({ bytes: 6_000_000_000 });
-  assert.equal(
-    (await command(B)({ action: "enqueue", id })).status,
-    "preparing",
-  );
-  const broken = await hybridWorker({
-    ...f.options,
-    encode: async () => {
-      throw Error("synthetic failure");
-    },
-  });
-  assert.equal((await broken.runOnce()).status, "failed");
-  assert.equal((await f.status()).reserved, 0);
-  const original = await command(B)({ action: "read", kind: "original", id });
-  assert.equal((await f.stream(original, null, "HEAD")).status, 200);
-});
-
-test("작은 모의 저장소에서 80%부터 70%까지 정리하고, 재시작 뒤 보호 중인 영상과 포스터를 보존한다", async (t) => {
-  const probe = async () => ({ width: 1280, height: 720, duration: 1 });
-  const f = await fixture(t, 0, { probe });
-  const { A, B, options, rpc, db } = f;
-  const simulated = Buffer.from("000000186674797069736f6d00000000", "hex");
-  const encode = async (_, out, kind) => {
-    const bytes = kind === "poster" ? 100 : 1_000;
-    await writeFile(out, Buffer.alloc(bytes));
-    return { bytes };
-  };
-  const worker = await hybridWorker({ ...options, encode });
-  const ids = [];
-  for (let i = 0; i < 3; i++) {
-    const s = await f.upload(A, simulated, "video/mp4");
-    ids.push(s.id);
-    for (const job of ["stage", "poster", "playback"])
-      assert.deepEqual(await worker.runOnce(), { job, status: "done" });
-  }
-  await db.exec(
-    "reset role;update saitnal_private.drive_receipts set play_until=now()-interval '1 second'",
-  );
-  await assets("lease", { owner: B, id: ids[0] }, rpc);
-  // 10 kB test account, using the production worker's byte scale for its
-  // status view only. Physical files and the actual removal ledger stay tiny.
-  await f.sync({ bytes: 8_000 });
-  const ledger = async (action, input) => {
-    const result = await options.ledger(action, input);
-    if (action === "status") {
-      result.snapshot.purge = result.snapshot.bytes >= 8_000;
-      result.snapshot.bytes *= 1_000_000;
-    }
-    return result;
-  };
-  const restarted = await hybridWorker({ ...options, ledger });
-  assert.equal(await restarted.clean(), 1_000);
-  assert.equal((await f.status()).bytes, 7_000);
-  assert.equal(await restarted.clean(), 0);
-  const states = await Promise.all(
-    ids.map((id) => assets("lookup", { owner: B, id }, rpc)),
-  );
-  assert.deepEqual(
-    states.map((s) => s.status),
-    ["ready", "evicted", "ready"],
-  );
-  for (const state of states) {
-    assert.ok(state.poster);
-    assert.deepEqual(
-      await readFile(await disk(options.root).original(state)),
-      simulated,
-    );
-  }
 });
 
 const ffmpeg = process.env.FFMPEG_PATH || "ffmpeg";
@@ -379,7 +249,7 @@ const real = [ffmpeg, process.env.FFPROBE_PATH || "ffprobe"].every(
       .status === 0,
 );
 test(
-  "합성 4K 동영상, 50MiB 초과 재전송, 원본 검증과 FFmpeg 캐시·구간 재생·정리·재생성",
+  "합성 4K 동영상, 50MiB 초과 재전송, 원본 검증과 FFmpeg 포스터·구간 재생·접근 만료",
   {
     skip:
       !real &&
@@ -435,9 +305,8 @@ test(
       },
     );
     const id = s.id;
-    assert.equal((await status()).bytes, data.length);
     assert.equal(lost, Math.ceil(data.length / 8388608) + 1);
-    const worker = await hybridWorker(options);
+    const worker = await driveWorker(options);
     for (const job of ["stage", "poster", "playback"])
       assert.deepEqual(await worker.runOnce(), { job, status: "done" });
     const filled = performance.now();
@@ -445,7 +314,6 @@ test(
     assert.ok(ready.poster && ready.playback && ready.plays === 0);
     const read = { action: "read", kind: "playback", id };
     const signed = await command(B)(read);
-    const oldB = (await status()).b;
     const first = await stream(signed, "bytes=0-15");
     assert.equal(first.status, 206);
     assert.ok(Buffer.from(await first.arrayBuffer()).includes("ftyp"));
@@ -454,63 +322,27 @@ test(
     const second = await stream(signed, "bytes=-20");
     assert.equal((await second.arrayBuffer()).byteLength, 20);
     assert.equal((await stream(signed, "bytes=9999999999-")).status, 416);
-    assert.equal((await status()).b, oldB + 4);
     await command(B)({ action: "played", id });
     assert.equal((await assets("lookup", { owner: A, id }, rpc)).plays, 1);
     await command(A)({ action: "disconnect" });
-    assert.equal((await stream(signed, null, "HEAD")).status, 200);
+    assert.equal((await stream(signed, null, "HEAD")).status, 403);
     assert.equal(
       (await command(B)({ action: "read", kind: "original", id })).status,
       "reconnect",
     );
-    await f.sync({ bytes: 8_100_000_000 });
-    assert.equal(await worker.clean(), 0);
     await command(A)({ action: "connect" });
-    assert.equal(await worker.clean(), 0);
     f.advance(300001);
     assert.equal((await stream(signed)).status, 403);
-    const unprotect = () =>
-      db.exec(
-        "reset role; update saitnal_private.drive_receipts set play_until=now()-interval '1 second'",
-      );
-    await unprotect();
-    assert.equal(await worker.clean(), ready.playback.bytes);
-    const evicted = await assets("lookup", { owner: B, id }, rpc);
-    assert.equal(evicted.status, "evicted");
-    assert.equal(evicted.poster.key, ready.poster.key);
-    const cold = performance.now();
-    await Promise.all(
-      [A, B].map((who) => command(who)({ action: "enqueue", id })),
-    );
-    assert.deepEqual(await worker.runOnce(), {
-      job: "playback",
-      status: "done",
-    });
+    const fresh = await command(B)(read);
+    assert.equal((await stream(fresh, null, "HEAD")).status, 200);
     assert.equal(await worker.runOnce(), null);
-    const next = await command(B)(read);
-    const firstAgain = await stream(next, "bytes=0-15");
-    assert.equal(firstAgain.status, 206);
-    await firstAgain.arrayBuffer();
-    t.diagnostic(
-      JSON.stringify({
-        uploadAndEncodeMs: Math.round(filled - before),
-        warmMs: Math.round(warm - filled),
-        regenerateMs: Math.round(performance.now() - cold),
-        bytes: data.length,
-      }),
-    );
-    await unprotect();
     await writeFile(await disk(options.root).original(s), "changed");
     const changed = await f.call(B, { action: "read", kind: "original", id });
     assert.equal(changed.status, 409);
     assert.equal((await changed.json()).error, "original");
-    assert.equal(await worker.clean(), 0);
     assert.equal(
       (await assets("lookup", { owner: B, id }, rpc)).status,
       "ready",
     );
-    await f.sync({ bytes: 8_100_000_000, b: 9_000_000 });
-    assert.equal((await stream(next, null, "HEAD")).status, 429);
-    assert.equal((await f.call(A, read)).status, 429);
   },
 );

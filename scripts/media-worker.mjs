@@ -1,8 +1,10 @@
 import { setTimeout as pause } from "node:timers/promises";
-import { localDriveConfig } from "../lib/server/driveLocal.ts";
-import { hybridWorker } from "../lib/server/hybrid.ts";
+import { gatewayConfig } from "../lib/server/driveLocal.ts";
+import { driveWorker } from "../lib/server/driveWorker.ts";
 
-const worker = await hybridWorker(localDriveConfig());
+import { googleConfig } from "../lib/server/googleDrive.ts";
+const config = gatewayConfig();
+const worker = await driveWorker({...config,cloud:config.mock ? undefined : googleConfig(config)});
 const once = process.argv.includes("--once");
 let stop = false;
 for (const signal of ["SIGINT", "SIGTERM"])

@@ -18,13 +18,19 @@ export type AssetFile = {
   key: string;
   bytes: number;
   hash: string;
-  budgetId: string;
+  receipt: string;
 };
 
 export type AssetJob =
-  "stage" | "poster" | "playback" | "purge" | "trash" | "unlink";
+  | "stage"
+  | "poster"
+  | "playback"
+  | "purge"
+  | "trash"
+  | "unlink";
 
 export type AssetAction =
+  | "summary"
   | "settings"
   | "connect"
   | "disconnect"
@@ -43,9 +49,6 @@ export type AssetAction =
   | "cancel"
   | "retry"
   | "claim"
-  | "candidate"
-  | "purge"
-  | "recover"
   | "complete"
   | "fail";
 
@@ -58,6 +61,7 @@ export type DriveSettings = {
 };
 
 export type AssetState = DriveSettings & {
+  provider: "mock-drive" | "google-drive";
   id: string;
   mime: string;
   size: number;
@@ -107,12 +111,20 @@ const service: AssetRpc = async (action, input) => {
   return data;
 };
 
-export type AssetResult<A extends AssetAction> = A extends
-  "candidate" | "claim" | "known"
-  ? AssetState | null
-  : A extends "settings" | "connect" | "disconnect" | "consent" | "revoke"
-    ? DriveSettings
-    : AssetState;
+export type AssetResult<A extends AssetAction> = A extends "summary"
+  ? {
+      originals: number;
+      posters: number;
+      playback: number;
+      pending: number;
+      legacy: number;
+      migrated: number;
+    }
+  : A extends "claim" | "known"
+    ? AssetState | null
+    : A extends "settings" | "connect" | "disconnect" | "consent" | "revoke"
+      ? DriveSettings
+      : AssetState;
 
 export async function assets<A extends AssetAction>(
   action: A,
@@ -121,12 +133,7 @@ export async function assets<A extends AssetAction>(
 ): Promise<AssetResult<A>> {
   try {
     const state = await rpc(action, input);
-    if (
-      !state &&
-      action !== "candidate" &&
-      action !== "claim" &&
-      action !== "known"
-    ) {
+    if (!state && action !== "claim" && action !== "known") {
       throw new AssetError(503);
     }
     return state as AssetResult<A>;

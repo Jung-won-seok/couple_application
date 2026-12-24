@@ -1,13 +1,13 @@
 import {
   boundedJSON,
-  localDriveConfig,
+  gatewayAddress,
   privateJSON,
 } from "../../../lib/server/driveLocal.ts";
-import { MediaError, requireMedia } from "../../../lib/server/r2.ts";
+import { MediaError, requireMedia } from "../../../lib/server/mediaGuard.ts";
 
 export const runtime = "nodejs";
 
-// Only bounded commands cross the web server. The localhost emulator
+// Only bounded commands cross the web server. The private gateway
 // verifies the bearer with Supabase on every command and data request.
 export async function POST(request: Request) {
   try {
@@ -15,9 +15,9 @@ export async function POST(request: Request) {
     requireMedia(!site || site === "same-origin", 403);
     const authorization = request.headers.get("authorization") || "";
     requireMedia(/^Bearer [^\s]{1,8185}$/.test(authorization), 401);
-    const config = localDriveConfig();
+    const endpoint = gatewayAddress();
     const body = await boundedJSON(request);
-    const result = await fetch(config.endpoint + "/control", {
+    const result = await fetch(endpoint + "/control", {
       method: "POST",
       headers: { authorization, "content-type": "application/json" },
       body: JSON.stringify(body),
