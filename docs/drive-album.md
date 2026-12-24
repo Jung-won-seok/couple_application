@@ -1,105 +1,58 @@
-# 사잇날 앨범 저장소 운영 가이드
+# 사잇날 Google Drive 연결 가이드
 
-2026년 12월 16일 기준으로 작성했다. 이번 개발 범위는 로컬과 격리된 모의 환경이다. 운영 프로젝트와 기존 미디어를 조회하거나 옮기지 않았다. 아래 모의 실행은 실제 Google 계정이나 Cloudflare 자격증명을 사용하지 않는다.
+## 어디에 저장되나요?
 
-## 사용할 수 있는 범위
+사진·영상과 인생네컷, 장소 사진, 커플 프로필에서 새로 고른 사진을 사잇날 전용 Drive 폴더에 저장합니다. 기존 화면에서는 커플 프로필 사진과 홈 대표 사진이 같은 `couples.cover_path`를 사용합니다. 새 커플 사진은 공유 앨범에도 등록됩니다. 개인 앱 아이콘은 기기에 남습니다. Google 계정의 용량을 5TB로 가정하지 않고 계정에서 반환한 값만 원석에게 표시합니다.
 
-| 신규 업로드 선택 | 원본 | 미리보기와 재생 | 필요 조건 |
-| --- | --- | --- | --- |
-| `supabase` 또는 미지정 | 기존 Supabase Storage, 파일당 50MiB | 기존 경로 유지 | 기존 앱 설정 |
-| `r2` | 기존 비공개 R2 Standard, 사진 50MiB·영상 1GiB | 기존 포스터와 원본 재생 | [요청별 중계기](r2-server.md), [계정 장부와 정기 점검](r2-budget.md)이 필수 |
-| `drive` | 로컬 모의 Drive의 원석 소유 전용 폴더, 사진 50MiB·영상 1GiB | 로컬 모의 R2의 JPEG와 720p MP4 | 로컬 DB, 모의 게이트웨이, FFmpeg 작업자, 점검 프로세스 |
+Supabase는 두 사람의 로그인, 앨범·데이트·장소 정보, 커플 권한과 작업 상태를 관리합니다. 기존 Supabase 파일은 원래 경로로 계속 읽을 수 있습니다. Drive로 전환한 후 연결이 없거나 권한이 만료되면 새 업로드가 중단됩니다.
 
-`NEXT_PUBLIC_SAITNAL_STORAGE`는 빌드할 때 **신규 업로드** 대상만 고른다. 이미 등록된 파일은 미디어마다 저장된 경로와 검증 영수증에 따라 읽는다. 혼합 모드의 원본 위치와 R2 캐시는 모두 로컬 디스크에서 모의 구현했으며 실제 Google 토큰을 받는 코드와 실제 버킷에 혼합 모드 파일을 게시하는 경로는 열려 있지 않다. 로컬 실험 환경에는 운영 R2 항목을 가져오지 않는다. 앱에서 기존 저장 방식을 사용하면서 ‘원본 내보내기’로 개별 파일을 공유하거나 다운로드할 수 있다.
+## 서비스 중단 없이 전환하기
 
-### Google 정책 판단
+Vercel의 Production 환경에서 `NEXT_PUBLIC_SAITNAL_STORAGE`를 아래 순서로 설정합니다. 값이 바뀔 때마다 앱을 다시 빌드하고, 두 기기에서 앱 업데이트를 확인합니다. 환경변수를 비워 두면 기본값은 `drive`입니다.
 
-- [Drive API 약관](https://developers.google.com/workspace/drive/api/terms)은 개발자의 앱이나 프로젝트에서 사용자 또는 앱 콘텐츠를 Drive로 백업하는 경우 사전 명시적 서면 동의를 요구한다. [Google Workspace 개발자 정책](https://developers.google.com/workspace/workspace-api-user-data-developer-policy?hl=ko)은 승인된 용도를 열거하고 앱 콘텐츠 백업을 허용되지 않는 예에 포함한다. 기존 Drive 파일을 동기화하는 서비스에 관한 조항을 휴대폰에서 새로 촬영한 파일에 그대로 적용하기 어렵다.
-- 두 사람의 비공개 공유 앨범이 백업에 해당하는지, 야나가 업로드한 원본까지 원석 한 사람의 개인 할당량으로 계속 저장해도 되는지에 대한 명확한 허용 근거를 확인하지 못했다. 제삼자 파일을 받는 모든 행위가 금지된다는 결론까지 내릴 수는 없다. 이 앱의 네트워크 흐름, 재생본 재생성 목적, 보관·삭제 방식, 두 사용자의 관계와 역할을 제시하고 Google의 확인과 필요한 서면 승인을 받아야 한다. ‘원본 보관’이라는 명칭만으로 제한이 해소되지 않는다.
-- [파일별 권한](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)인 `drive.file`은 이 용도의 허가를 의미하지 않는다. 소유자 OAuth 동의, 야나의 고지·동의, 앱 검증과 정책상 서면 승인을 각각 확인한다. [파일 생성과 소유권](https://developers.google.com/workspace/drive/api/guides/create-file)을 기준으로 개인 Drive 소유자와 앱 작성자를 구분한다. 야나의 휴대폰에는 Google 앱 설치나 별도 Google 로그인, 계정 공유를 요구하지 않는다.
-- 승인이 확보된 뒤에는 **별도 개발 및 검증**이 필요하다. 원석의 서버 세션과 OAuth state·PKCE·콜백·계정 식별자를 대조하고 최소 범위로 전용 폴더를 만든다. 갱신 토큰은 서버 비밀관리 키로 암호화하고 재연결·해제·철회를 구현한다. [재개 가능한 업로드](https://developers.google.com/workspace/drive/api/guides/manage-uploads)와 [구간 다운로드](https://developers.google.com/workspace/drive/api/guides/manage-downloads)를 실제 어댑터에 연결하고 소유자·부모 폴더·ID·크기·해시를 검증해야 한다. 실제 R2의 조각·검증·삭제도 같은 장부를 사용하고 요청 구간마다 시험한다. 현재 환경변수만 바꿔 실계정으로 전환할 수 없다.
-
-## 로컬 실행과 검증
-
-### 2026년 12월 16일 검증 범위
-
-| 구분 | 확인한 결과 |
-| --- | --- |
-| 로컬 프로젝트 | 기존 설치본을 보존하고 같은 잠금 파일의 Next.js 16.5.1과 Node.js 24로 격리 실행했다. 신규 SQL 4개를 포함한 전체 마이그레이션 17개를 PGlite에 적용했다. |
-| 최종 명령 | `npm test` 152건, `npm run test:database` 37건이 통과했다. 건너뛴 항목은 없다. `npm run typecheck`와 `npm run build`도 성공했다. 기본 Supabase 빌드와 모의 Drive용 별도 빌드를 확인했다. |
-| 실제 변환 | FFmpeg와 ffprobe로 4K 합성 영상, 세로 MOV, HEIC, JPEG, 무음과 저해상도, HLG·PQ 색상, 음성 동기화, SHA-256을 검증했다. 1GiB 경계용 합성 MOV에는 규격상 허용되는 여백을 넣었다. |
-| 권한과 미디어 | 로컬 Next.js 빌드, 모의 인증, 두 브라우저 세션과 별도 Node 게이트웨이·작업자를 함께 실행했다. 한국어와 러시아어 화면 양쪽에서 같은 2초 길이의 합성 4K MOV를 각각 업로드하고 상대방의 1280×720 영상을 열었다. 재생과 탐색, 원석 관리 API 200, 야나 403, 잔여 예약 0을 확인했다. |
-| 첫 화면 대기 | 모바일 크기 Chrome 한 회 측정에서 준비된 영상은 약 224ms, 안전 정리 후 재생본을 다시 만드는 경우는 약 2,262ms였다. 후자는 FFmpeg 작업과 상태 확인 대기를 포함한다. 테스트용 시계와 저장량으로 보호 기간 경과와 정리를 유도했다. 인터넷 전송 시간과 실기기 디코더 성능이 포함되지 않은 수치다. |
-| 한도와 장애 | 가상 시계·모의 요청량·10kB 축소 저장소로 경계 거절, 경고·복구, 동시 요청, 재시작 후 80%에서 70%까지 정리, 재생 보호, 원본 변조와 연결 해제 시 보존을 확인했다. 모의 이메일 실패와 푸시 거절도 점검했다. |
-| 미실행 | 개인 Google 인증과 실제 파일 전송, Cloudflare 계정·청구·분석 API 및 실버킷, 운영 Supabase·Vercel, 외부 알림 발송, 실물 iPhone의 Safari·홈 화면 PWA는 확인하지 않았다. |
-
-실기기 검증에서는 동일 영상을 두 계정으로 올리고 둘 다 포스터·회전·색상·소리·전체 화면을 확인한다. 5분 권한 만료, 장시간 백그라운드, 강제 종료 후 재선택, 오프라인 전환, iOS 공유 시트와 파일 앱 다운로드를 시험한다. 따로 격리한 환경에서만 허용된 제공자와 연결하고, 실제 무료량에 도달하도록 부하를 만들지 않는다.
-
-### 외부 키 없이 자동 검증
-
-Node.js 24와 잠금 파일에 맞는 설치본을 사용한다. FFmpeg와 ffprobe를 PATH에 두거나 해당 실행 파일의 경로를 환경변수로 지정한다. 아래는 프로젝트 루트의 PowerShell 예시다. 설치본이 없으면 별도 개발 복사본에서 `npm ci`로 준비한다. 테스트 실행에는 Google·Cloudflare·Supabase 운영 키가 필요 없다.
-
-```powershell
-$env:REQUIRE_FFMPEG = '1'
-npm test
-npm run test:database
-npm run typecheck
-npm run build
-npm run measure:transcode
-npm run measure:transcode -- --one-gib
-```
-
-[혼합 경로 통합 테스트](../tests/hybrid.test.mjs)는 메모리 내 PostgreSQL과 두 사용자, 임시 전용 폴더, 실제 전송 코드와 FFmpeg를 연결한다. 단독 실행은 `node --test tests/hybrid.test.mjs`를 쓴다. 합성 영상과 임시 DB는 실행 후 폐기된다. 1GiB 실험은 별도의 선택 검사다. [변환 결과 및 100GB·1TB·5TB 비용표](transcode.md)와 [네 지표 경계별 판정표](r2-budget.md)를 함께 본다.
-
-### 두 계정으로 화면 실행
-
-1. **완전히 분리한 로컬 Supabase**에 기존 마이그레이션과 아래 신규 4개를 시간순으로 적용한다. [계정 준비 문서](setup.md)의 고정 계정 두 개도 합성 테스트용만 초기화한다. 적용 대상이 로컬인지 확인한다. 운영과 연결된 CLI에서 DB push, reset 또는 계정 초기화를 실행하지 않는다.
-2. 프로젝트 루트의 Git 제외 파일 `.env.local`에 아래 변수를 설정한다. [.env.example](../.env.example)에 이름만 담았다. 로컬 API URL은 `http://127.0.0.1:54321`과 같은 루프백 주소를 쓴다. 배포용 URL이나 기존 사용자 세션을 복사하지 않는다.
-3. 아래 네 명령을 각각 프로젝트 루트의 별도 터미널에서 실행한다. 터미널을 닫으면 해당 작업도 멈춘다.
-
-```powershell
-npm run drive:gateway
-npm run media:worker
-npm run storage:monitor -- --watch
-npm run dev -- --hostname 127.0.0.1
-```
-
-| 변수 | 설정 위치와 값 |
-| --- | --- |
-| `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | 테스트 DB URL과 공개 키. 앱 및 게이트웨이에서 사용 |
-| `SUPABASE_SERVICE_ROLE_KEY`, `SAITNAL_LOGIN_SECRET` | 서버·게이트웨이·작업자 전용 로컬 서비스 키와 별도 32바이트 난수의 64자리 16진 표현. 초기화용 키와 PIN은 초기화 후 분리 |
-| `NEXT_PUBLIC_SAITNAL_STORAGE`, `SAITNAL_DRIVE_MOCK` | 각각 `drive`, `1`. 공개 선택값만으로 게이트웨이를 열 수 없다 |
-| `SAITNAL_DRIVE_DIRECTORY` | 프로젝트 외부의 전용 절대 경로. 예를 들어 `D:\workspace\saitnal-synthetic` 아래의 `saitnal-private-v1`에만 기록한다. 다른 서비스와 공유하지 않는다 |
-| `SAITNAL_DRIVE_ORIGIN`, `SAITNAL_DRIVE_PORT` | 기본 앱 출처 `http://127.0.0.1:3000`, 게이트웨이 포트 `8792`. 브라우저에서도 정확히 같은 앱 출처 사용 |
-| `NEXT_PUBLIC_SAITNAL_R2_IMAGE_MIB`, `NEXT_PUBLIC_SAITNAL_R2_VIDEO_MIB` | 50, 1024로 시작한다. 각각 낮추는 설정만 허용 |
-| `FFMPEG_PATH`, `FFPROBE_PATH` | PATH에 없을 때만 절대 경로 지정. 게이트웨이와 작업자 모두 ffprobe가 필요 |
-| `R2_*`, `SAITNAL_ALERT_DELIVERY` | 모의 실행에는 실제 계정·버킷·키 및 외부 발송 설정을 넣지 않는다 |
-
-4. 원석이 ‘우리 → 커플 프로필 설정 → 저장소 관리’에서 모의 Drive를 연결한다. 다른 브라우저 세션에서 야나 계정으로 들어가 첫 업로드 고지를 읽고 동의한다. 양방향 업로드, 상대 재생과 원본 내보내기, 상대방 삭제 차단을 확인한다. ‘우리’에서 향후 업로드 동의를 취소할 수 있다.
-5. 로컬 모드는 루프백 전용이므로 다른 기기나 iPhone에서 PC의 `127.0.0.1` 주소에 접속할 수 없다. 실기기용 HTTPS 테스트 서버는 별도 격리와 승인 후 준비한다. `npm run media:worker -- --once`는 작업 한 건을 처리한다. 지속 실행 시 실패한 작업을 무한 반복하지 않는다.
-
-## 코드와 데이터 흐름
-
-1. [업로드 선택](../lib/upload.ts), [전송](../lib/uploadStorage.ts), [재선택](../lib/driveTransfer.ts)은 업로드 대상, 파일 크기와 콘텐츠 지문을 확인한다. iOS에서 앱이 종료되면 동일한 파일을 다시 선택한다. 세션이 유지되는 네트워크 단절은 실패한 조각부터 재시도한다.
-2. [제어 API](../app/api/drive/route.ts)는 제한된 JSON만 전달한다. [게이트웨이](../lib/server/driveGateway.ts)는 매 요청 Supabase 인증과 커플 소속을 확인한다. 외부로 전송할 수 있는 객체 키를 받지 않는다. 16MiB 초과 업로드는 8MiB 단위로 분할하고 5분짜리 작업별 권한을 사용한다. 발행 전에 최대 점유량과 요청 수를 검사하고 실제 PUT 및 각 구간 읽기 직전에 다시 차감한다. [Vercel 함수 제한](https://vercel.com/docs/functions/limitations)을 고려해 영상 본문은 Next.js 함수로 보내지 않는다.
-3. [모의 원본 처리](../lib/server/mockMedia.ts)는 기존 R2 `pending/` 수명 주기와 분리되어 있다. 임시 조각을 개인 폴더의 한 파일로 이어 쓰고 다시 읽어 SHA-256과 바이트 수를 비교한다. MIME 서명과 ffprobe 스트림 검사를 통과해야 한다. 검증 영수증과 앨범 연결이 모두 기록된 후에만 저장 완료이며, 그 뒤 작업자가 원본을 다시 검증하고 임시 조각을 정리한다. Drive가 끊겼을 때 자동 우회 저장하지 않는다.
-4. [작업자](../lib/server/hybrid.ts)는 큐에서 하나씩 가져와 [FFmpeg](../lib/server/transcode.ts)로 JPEG 또는 720p MP4 한 개를 만든다. 사진 썸네일과 영상 포스터는 계속 보관한다. 요청 80%, 재생본 목표 6.5GB 초과 예상, 정리 진행 중에는 자동 재생본 생성을 미룬다. 사용자가 재생을 누르면 다시 심사한다. 원본 버전과 변환 버전이 같은 동시 요청은 한 작업으로 합친다. FFmpeg 로컬 임시 디스크는 작업자 용량으로 따로 제한한다.
-5. [재생](../components/MediaDetail.tsx)과 [서명 갱신](../components/useSignedUrl.ts)은 앨범에 썸네일과 포스터만 표시한다. 원본은 상세 보기와 [내보내기](../components/MediaExport.tsx)에서 요청한다. 206 구간 요청, 만료 재발급, 이어보기와 복귀를 지원한다. 링크를 소지한 사람은 만료 전에 권한을 행사할 수 있으므로 쿼리·전체 경로·인증 헤더·요청 본문을 로그와 분석 도구에 남기지 않는다.
-6. [장부](../lib/server/budget.ts)는 실제 저장량과 예약, 일별 최고치와 월말 예상, A와 B를 검사한다. 정확히 90%에 닿는 요청도 시작 전에 거절한다. 큰 요청의 거절과 계정 잠금을 구분한다. 8GB부터 7GB 이하까지 오래 보지 않은 재생본부터 정리한다. 즐겨찾기는 마지막이며 대표·재생·변환·권한 유효 항목은 제외한다. 원본 재검증 실패나 삭제 확인 지연 시 사용량을 복원하지 않는다. 적합한 후보가 부족하면 남은 공간에 맞는 작업만 허용한다.
-7. [사용자 삭제](../components/DeleteMedia.tsx)는 작성자 확인 후 별도 작업을 실행한다. [관리 화면](../components/StorageSettings.tsx)에서 한도와 이력을 확인하고 [알림과 정기 점검](storage-monitor.md)을 구성한다. 알림 실패로 차단이 해제되지 않는다.
-
-## 적용 순서와 복구
-
-| 순번 | 신규 SQL | 역할 |
+| 설정값 | 새 파일 저장 위치 | 확인할 사항 |
 | --- | --- | --- |
-| 1 | [20261216010000_r2_budget.sql](../supabase/migrations/20261216010000_r2_budget.sql) | 계정별 잠금·예약·기간·요청·경고 |
-| 2 | [20261216020000_drive_cache.sql](../supabase/migrations/20261216020000_drive_cache.sql) | 원본 검증·동의·권한·캐시·정리 작업 |
-| 3 | [20261216030000_r2_lease.sql](../supabase/migrations/20261216030000_r2_lease.sql) | 기존 R2 업로드·취소·공개 시점 잠금 |
-| 4 | [20261216040000_storage_alerts.sql](../supabase/migrations/20261216040000_storage_alerts.sql) | 관리자 알림 발송 상태와 기기 구독 |
+| `prepare-drive` | 기존 비공개 Supabase, 파일당 50MiB | 미디어 서버 없이 배포할 때 사용합니다. 저장소 관리에 준비 중 안내가 나오며 연결 요청을 보내지 않습니다. |
+| `connect-drive` | 기존 비공개 Supabase, 파일당 50MiB | 아래 준비를 마치고 미디어 서버와 웹 양쪽에 같은 게이트웨이 주소를 설정합니다. 원석이 직접 OAuth를 완료하고 사용량을 확인합니다. |
+| `drive` | Google Drive | 미디어 서버도 이 값으로 실행합니다. 야나는 첫 업로드 전에 보관에 동의합니다. 기존 자료는 별도로 이전합니다. |
 
-- 운영 변경은 이번 작업에 포함되지 않는다. 별도 승인 후에도 먼저 비운영 복사본에서 백업과 복원, 행 수, 경로, 파일 수, 대표 사진, 날짜·장소·데이트 연결을 대조한다. 기존 기록이 예약된 경로와 충돌하면 SQL이 중단된다. 충돌을 숨기기 위해 기존 경로를 변경하거나 검사를 제거하지 않는다.
-- 실제 R2 원본 모드 전환 시 직접 서명 발급과 기존 전송을 먼저 중지하고 링크가 만료될 때까지 기다린다. 신규 SQL 적용 후 [R2 계정 전체 대조](r2-budget.md)를 완료하고 [별도 중계기](r2-server.md)와 점검 작업을 시작한다. 차단 테스트와 비공개 Standard 버킷 확인 후 앱을 전환한다. UTC 기준 실제 청구 기간을 확인하고 다음 기간값을 갱신하지 않으면 종료 시 신규 요청이 닫힌다.
-- 되돌릴 때는 새 업로드 대상을 `supabase`로 변경해 다시 빌드한다. 이미 등록된 파일의 읽기, 게이트웨이, 장부, 점검과 복구용 작업자를 유지한다. 새 DB 열·영수증·테이블을 지우거나 이전 무제한 서명 버전으로 돌아가지 않는다. DB 자체 복원은 새 기록·작업·예약과 파일의 일치 여부까지 검증한 별도 복구 절차로 수행한다.
-- 24시간 넘게 등록되지 않은 원본은 자동 삭제하지 않는다. 같은 계정과 원본으로 재개한다. 원본이 변경·누락된 경우 동일 파일을 휴지통 또는 이전 버전에서 복원하고 연결과 체크섬을 확인한다. 재생 캐시나 포스터를 원본으로 승격하지 않는다. 중단된 프로세스가 남긴 로컬 잠금은 해당 게이트웨이와 작업자가 모두 중지되고 파일·작업 상태를 확인한 뒤에만 해당 ID의 빈 잠금 디렉터리를 해제한다.
-- 미확인 PUT·삭제나 DB 응답 유실은 예약과 객체를 유지한 채 [작업별 복구 절차](drive-schema.md)로 대조한다. 자동 정리는 한 회차당 최대 128개이며 다음 회차에 다시 판단한다. 기존 계정의 다른 버킷이나 과거 원본은 정리하지 않는다.
-- 외부 요청, 이미 발급한 링크, 전송 중 데이터와 계측 지연에 대한 과금 위험이 남는다. [Cloudflare 예산 알림](https://developers.cloudflare.com/billing/manage/budget-alerts/)을 함께 사용하되 [제품별 제한 범위](https://developers.cloudflare.com/billing/manage/spend-management/)를 확인한다. R2 무료량은 중계·작업자·인증·DB·알림 사업자 비용까지 보장하지 않는다.
+이 순서는 서버 장애 때 자동으로 저장소를 바꾸지 않습니다. 이미 전환한 후에는 게이트웨이와 보관 동의 관리가 필요하므로 준비 단계로 되돌리지 않습니다.
+
+## 운영 전에 확인할 사항
+
+1. [Drive API 약관](https://developers.google.com/workspace/drive/api/terms)과 [Workspace 사용자 데이터 정책](https://developers.google.com/workspace/workspace-api-user-data-developer-policy)을 검토합니다. 앱 콘텐츠 백업에는 사전 서면 동의 제한이 있으며 대규모 CDN 대체도 제한됩니다. 두 사람이 직접 선택한 사진과 영상을 한 사람의 개인 저장 공간에 보관하고 상대방이 앱을 통해 열람하는 구조가 승인된 사용 사례인지 확인합니다. 과거 자료의 일괄 복사는 별도로 검토합니다. 계정 소유자의 로그인만으로 Google의 허가가 생기지 않습니다. 확인 전에는 실제 계정 연결과 복사 기능을 켜지 않습니다.
+2. [Google Cloud 콘솔](https://console.cloud.google.com/)에서 전용 프로젝트를 선택하고 Google Drive API를 활성화합니다. Google Auth Platform에서 앱 이름, 지원 연락처, 개인정보 처리방침, 승인 도메인, 대상 사용자를 설정합니다. 테스트 상태에서는 원석을 테스트 사용자로 등록합니다. 외부 앱의 테스트용 Drive 갱신 토큰은 일반적으로 [7일 뒤 만료](https://developers.google.com/identity/protocols/oauth2#expiration)됩니다. 운영용 공개 상태와 검증 요구사항을 따로 확인합니다.
+3. 액세스 범위는 [drive.file](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) 한 가지만 지정합니다. 별도의 웹 애플리케이션용 OAuth 클라이언트를 만듭니다. 승인된 리디렉션 URI는 미디어 서버의 HTTPS 원점 뒤에 `/oauth/callback`을 붙입니다. 예를 들어 `https://media.example.org/oauth/callback`입니다. 앱 주소나 Vercel 도메인으로 임의 변경하지 않습니다. 클라이언트 보안 비밀, 코드, 토큰, PIN은 채팅과 Git에 남기지 않습니다.
+4. 기존 DB 이력과 [전환 절차](drive-schema.md)를 확인합니다. 기존 경로와 미완료 정리 작업을 대조하고 복구 가능한 백업과 별도 테스트 환경을 준비합니다. 스키마 변경은 새 SQL 한 개입니다. 적용 승인 전에는 운영에서 실행하지 않습니다.
+5. Vercel과 별개로 HTTPS가 가능한 비공개 미디어 서버 한 대를 준비합니다. Node 24, FFmpeg·ffprobe, 암호화된 영구 디스크가 필요합니다. [Vercel 함수의 요청 크기 제한](https://vercel.com/docs/functions/limitations)을 고려해 Next.js 경로에는 작은 명령만 전달합니다. 원본과 스트리밍은 브라우저와 미디어 서버 사이에서 처리합니다. 대용량 파일 때문에 처리 시간·CPU·디스크·네트워크 비용이 생길 수 있습니다.
+6. 저장소 루트의 `.env.example`에서 필요한 항목만 각 환경의 비밀 관리 기능에 등록합니다. 앱과 미디어 서버는 동일한 Supabase URL·공개 키를 이용합니다. 앱에 `NEXT_PUBLIC_SAITNAL_STORAGE=drive`와 서버 전용 `SAITNAL_DRIVE_GATEWAY`를 지정합니다. 기존 로그인 키는 유지합니다. Google 비밀 키와 Supabase 서비스 키는 앱 클라이언트에 제공하지 않습니다.
+7. 미디어 서버에 `SAITNAL_DRIVE_ORIGIN`을 실제 앱 원점으로, `SAITNAL_DRIVE_GATEWAY`를 전용 HTTPS 원점으로 지정합니다. 예시는 각각 `https://saitnal.vercel.app`, `https://media.example.org`입니다. 끝에 슬래시를 붙이지 않습니다. `SAITNAL_DRIVE_DIRECTORY`에는 저장소·공개 경로 외부의 절대 경로를 지정합니다. `SAITNAL_DRIVE_SECRET`과 `SAITNAL_DRIVE_ENCRYPTION_KEY`는 각각 별도의 무작위 32바이트를 64자리 16진수로 생성합니다. Google OAuth 클라이언트 ID·비밀과 Supabase 서비스 키를 이 서버에 설정합니다. 필요한 확인·승인을 모두 마친 경우에만 `SAITNAL_DRIVE_POLICY_CONFIRMED=1`을 사용합니다. 실제 서비스에서 `SAITNAL_DRIVE_MOCK`는 끕니다.
+8. `npm run drive:gateway`와 `npm run media:worker`를 동일한 영구 디렉터리를 쓰는 별도 프로세스로 실행합니다. HTTPS 프록시에서 원래 Host를 보존하고 루프백 포트 8792로 전달합니다. GET·HEAD·OPTIONS·POST·PUT과 Range 헤더, 최대 16MiB인 업로드 요청을 허용합니다. 요청 본문, 쿼리, URL 경로, 인증 헤더, 세션 쿠키 출력과 CDN 캐시를 끕니다. OAuth 콜백과 미디어 접근권이 URL에 포함됩니다. 인스턴스 여러 개로 분산하지 않습니다. 게이트웨이 재시작 시 새 접근권이 필요합니다.
+9. 독립 검증 계정에서 연결·해제·재연결, 취소, 만료, 중단 후 같은 파일 재선택, 동시 재생과 삭제를 테스트합니다. iPhone의 Safari와 홈 화면 PWA는 세션과 쿠키가 다를 수 있습니다. 로그인한 Safari에서 연결한 뒤 PWA에서 상태를 새로 확인합니다. 실물에서 HEIC, MOV, 4K, 세로 영상, 구간 탐색, 백그라운드 복귀와 파일 내보내기도 점검합니다.
+
+## 두 사람이 사용하는 방법
+
+- 원석은 **우리 → Google Drive · 저장소 관리 → Google Drive 연결**에서 본인 계정을 선택합니다. 구글 화면에서 요청 권한을 확인합니다. 첫 연결에 성공한 계정만 다시 연결됩니다. Google 비밀번호는 사잇날에 입력하지 않습니다.
+- 야나는 사잇날에 본인 계정으로 로그인하고 첫 업로드 때 보관에 동의합니다. Google 로그인이나 공유 폴더 권한이 필요하지 않습니다. 야나가 보는 것은 앱에 등록된 공동 자료입니다. 원석은 Drive 소유자로서 야나가 올린 파일도 열 수 있습니다.
+- 야나가 커플 프로필에서 동의를 철회하면 이후 업로드가 막힙니다. 원석이 연결을 해제하면 두 사람의 Drive 파일 열람·업로드가 중단되고 파일은 남습니다. 해제 중 통신이 끊기면 [Google 계정 연결 관리](https://myaccount.google.com/connections)에서도 철회 여부를 확인합니다.
+- 앨범 삭제는 작성자만 확인 후 실행합니다. 연결된 대표 사진은 먼저 변경합니다. 작업자는 삭제가 확정된 항목의 원본과 생성본을 Drive 휴지통으로 옮깁니다. 디스크에서 별도 사본을 지우는 동작과 구분하세요.
+
+## 독립된 브라우저 검증
+
+Node 24와 잠금 파일 기준으로 설치한 프로젝트 복사본에서 실행합니다. 실계정 환경 파일을 복사하지 않습니다. 테스트 전용 환경변수만 설정하고 Playwright의 Chromium, WebKit과 FFmpeg·ffprobe를 설치해 둡니다. 기본 회귀 검증은 [기존 테스트 설정](ux-upgrade.md)을 사용합니다. Drive 전용 빌드에서는 아래 별도 설정을 사용합니다.
+
+```powershell
+$env:NEXT_PUBLIC_SUPABASE_URL='http://127.0.0.1:54611'
+$env:NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY='fixture-public'
+$env:SUPABASE_SERVICE_ROLE_KEY='fixture-service'
+$env:SAITNAL_LOGIN_SECRET='1' * 64
+$env:NEXT_PUBLIC_SAITNAL_STORAGE='drive'
+$env:SAITNAL_DRIVE_MOCK='1'
+$env:SAITNAL_DRIVE_SECRET='8' * 64
+$env:SAITNAL_DRIVE_ORIGIN='http://127.0.0.1:3988'
+$env:SAITNAL_DRIVE_DIRECTORY=Join-Path $env:TEMP ('drive-test-'+[guid]::NewGuid())
+npm run build
+npm run test:drive-browser
+```
+
+테스트가 합성 사진과 임시 DB를 사용합니다. 기본 테스트 빌드와 별도 디렉터리에서 실행하세요. `npm run test:database`는 모의 Google HTTP 응답, 격리된 SQL과 FFmpeg를 사용합니다. 실제 Google 승인이나 서비스 연결 결과로 해석하지 않습니다.

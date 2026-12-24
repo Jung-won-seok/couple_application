@@ -23,8 +23,8 @@ import {
   type Point,
 } from "../lib/mediaGesture";
 import type { Media } from "../lib/model";
-import { isDrive, mediaError } from "../lib/r2Transfer";
-import { driveCommand } from "../lib/r2Client";
+import { isDrive, mediaError } from "../lib/mediaTransfer";
+import { driveCommand } from "../lib/driveClient";
 import { DeleteMedia } from "./DeleteMedia";
 import { useRoom } from "./room";
 import { Dialog, Field, Icon, Notice, useAction } from "./ui";

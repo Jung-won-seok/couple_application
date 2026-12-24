@@ -35,7 +35,7 @@ async function boundary(original) {
   assert.equal(mediaType(entry, "drive").mime, entry.type);
   assert.throws(() => mediaType({ ...entry, size: size + 1 }, "drive"));
   const before = await hash(original);
-  const store = disk(join(dir, "isolated-budget-fixture"));
+  const store = disk(join(dir, "isolated-drive-fixture"));
   await store.init();
   const job = {
     id: randomUUID(),
@@ -159,7 +159,7 @@ try {
         posterBytes: poster.bytes,
         ...output,
         elapsedMs,
-        slots: Math.floor(6500000000 / output.bytes),
+        bytesPerMinute: Math.round(output.bytes * 60 / seconds),
         sha256Match: true,
       }),
     );

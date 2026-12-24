@@ -1,28 +1,19 @@
+import type { GoogleDrive } from "./googleDrive.ts";
 import { createHmac, randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
-import { mediaLimit } from "../upload.ts";
+import { albumProvider, mediaLimit } from "../upload.ts";
 import {
   assets,
   AssetError,
   type AssetRpc,
   type AssetState,
 } from "./assets.ts";
-import { budget, BudgetError, type BudgetRpc } from "./budget.ts";
 import { boundedJSON, privateJSON } from "./driveLocal.ts";
 import { membership } from "./media.ts";
-import { playbackCap } from "./hybrid.ts";
 import { probeSource } from "./transcode.ts";
-import { MediaError, requireMedia } from "./r2.ts";
-import {
-  disk,
-  countOf,
-  chunk,
-  info,
-  partBytes,
-  stageId,
-  uuid,
-} from "./mockMedia.ts";
+import { MediaError, requireMedia } from "./mediaGuard.ts";
+import { disk, countOf, chunk, info, partBytes, uuid } from "./mockMedia.ts";
 
 type User = { owner: string; room: string; slot: number };
 type Auth = (token: string) => Promise<User>;
@@ -43,7 +34,7 @@ type Config = {
   secret: string;
   auth?: Auth;
   rpc?: AssetRpc;
-  ledger?: BudgetRpc;
+  cloud?: GoogleDrive;
   now?: () => number;
   uploads?: boolean;
   probe?: typeof probeSource;
@@ -65,9 +56,7 @@ const mimeTypes = [
 ];
 function idFor(user: User, nonce: string, secret: string) {
   const b = createHmac("sha256", Buffer.from(secret, "hex"))
-    .update(
-      "saitnal:mock-drive:v1:" + user.room + ":" + user.owner + ":" + nonce,
-    )
+    .update("saitnal:drive:v1:" + user.room + ":" + user.owner + ":" + nonce)
     .digest();
   b[6] = (b[6] & 15) | 64;
   b[8] = (b[8] & 63) | 128;
@@ -112,7 +101,7 @@ export async function driveGateway(config: Config) {
     endpoint,
     secret,
     rpc,
-    ledger,
+    cloud,
     auth = membership,
     now = Date.now,
     probe = probeSource,
@@ -121,6 +110,40 @@ export async function driveGateway(config: Config) {
   const files = disk(config.root);
   await files.init();
   const tickets = new Map<string, Ticket>();
+  // File verification and a resumed cloud upload can outlive a web request.
+  // Keep this work on the media host and let the client poll with its own
+  // session. After a restart the persisted parts and session rebuild the job.
+  type Completion = { result: unknown } | { error: unknown };
+  const finishing = new Map<string, Promise<Completion>>();
+  async function execute(user: User, bearer: string, body: Body) {
+    if (!cloud || body.action !== "finish" || !uuid(body.id))
+      return command(user, bearer, body);
+    const key = [user.room, user.owner, body.id].join(":");
+    let job = finishing.get(key);
+    if (!job) {
+      requireMedia(finishing.size < 16, 429);
+      job = command(user, bearer, body).then(
+        (result) => ({ result }),
+        (error) => ({ error }),
+      );
+      finishing.set(key, job);
+      void job.then(() => {
+        setTimeout(() => {
+          if (finishing.get(key) === job) finishing.delete(key);
+        }, 60000).unref();
+      });
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const progress = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), 2500);
+    });
+    const outcome = await Promise.race([job, progress]);
+    clearTimeout(timer);
+    if (!outcome) return { processing: true };
+    finishing.delete(key);
+    if ("error" in outcome) throw outcome.error;
+    return outcome.result;
+  }
   // Capabilities are process-local, scoped, short-lived and invalidated by
   // restart. No bearer, URL, user-supplied filename or object key in storage.
   function grant(t: Omit<Ticket, "until">) {
@@ -133,10 +156,9 @@ export async function driveGateway(config: Config) {
     return { url: endpoint + "/stream/" + key, expiresAt };
   }
   async function command(user: User, bearer: string, body: Body) {
-    const { owner } = user;
+    const { owner, room } = user;
     const { action, mime, size, kind } = body;
-    const uploads =
-      config.uploads ?? process.env.NEXT_PUBLIC_SAITNAL_STORAGE === "drive";
+    const uploads = config.uploads ?? albumProvider() === "drive";
     // Author, room, target, connection, receipts and all keys come from the
     // validated session or private DB. Do not pass arbitrary JSON into RPCs.
     requireMedia(
@@ -164,14 +186,43 @@ export async function driveGateway(config: Config) {
       action === "consent" ||
       action === "revoke"
     ) {
-      if (action === "connect" || action === "disconnect")
+      if (action === "connect" || action === "disconnect") {
         requireMedia(user.slot === 1, 403);
-      const result = await assets(action, { owner }, rpc);
-      return {
-        mock: true,
+        if (cloud && action === "connect")
+          return cloud.start(owner, room, bearer);
+        if (action === "disconnect") tickets.clear();
+        if (cloud) {
+          await files.exclusive(
+            "00000000-0000-4000-8000-000000000000",
+            async () => {
+              await assets("disconnect", { owner }, rpc);
+              await cloud.disconnect(room, owner);
+            },
+          );
+        }
+      }
+      const result = await assets(
+        action === "disconnect" && cloud ? "settings" : action,
+        { owner },
+        rpc,
+      );
+      const basic = {
+        mock: !cloud,
         connected: result.connected,
         consented: result.consented,
+      };
+      if (user.slot !== 1 || body.kind !== "manage") return basic;
+      const summary = await assets("summary", { owner }, rpc);
+      const quota =
+        cloud && result.connected
+          ? await cloud.quota(room).catch(() => null)
+          : null;
+      return {
+        ...basic,
+        summary,
+        quota,
         stale: result.stale,
+        needsAuth: !!cloud && result.connected && !quota,
       };
     }
     requireMedia(uuid(body.id));
@@ -197,6 +248,11 @@ export async function driveGateway(config: Config) {
         args,
         rpc,
       );
+      if (!record.connected) return { ...state(record), status: "reconnect" };
+      requireMedia(
+        record.provider === (cloud ? "google-drive" : "mock-drive"),
+        409,
+      );
       if (action === "lookup" || action === "played") return state(record);
       if (
         action === "enqueue" ||
@@ -205,36 +261,22 @@ export async function driveGateway(config: Config) {
           !record.playback &&
           record.status === "evicted")
       ) {
-        if (!record.connected) return { ...state(record), status: "reconnect" };
-        // An explicit tap is the only source of cache-miss retries. Reject
-        // before scheduling on a known block. The worker reserves its exact
-        // cap after reading the private Drive metadata and before encoding.
         if (record.playback || record.status === "preparing")
           return state(record);
-        let bytes = 524288;
-        try {
-          const path = await files.original(record);
-          if (video(record)) bytes = playbackCap((await probe(path)).duration);
-        } catch {
-          return { ...state(record), status: "reconnect" };
-        }
-        await budget("check", { bytes, a: 1, b: 1 }, ledger);
         return state(await assets("enqueue", args, rpc));
       }
       requireMedia(
         kind === "original" || kind === "playback" || kind === "poster",
       );
       if (kind === "original") {
-        if (!record.connected) return { ...state(record), status: "reconnect" };
         try {
-          await files.original(record, true);
+          if (!cloud) await files.original(record, true);
         } catch {
           return privateJSON({ error: "original" }, 409);
         }
       } else {
         if (kind === "playback") requireMedia(video(record));
         if (!record[kind]) return state(record);
-        await budget("check", { b: 1 }, ledger);
         if (kind === "playback") await assets("lease", args, rpc);
       }
       return {
@@ -271,10 +313,9 @@ export async function driveGateway(config: Config) {
     requireMedia(
       typeof size === "number" && Number.isSafeInteger(size) && size > 0,
     );
-    requireMedia(size <= mediaLimit(mime, "r2"), 413);
+    requireMedia(size <= mediaLimit(mime, "drive"), 413);
     requireMedia(!body.uploadId || body.uploadId === id, 403);
-    const count = countOf(size),
-      reservation = stageId(id);
+    const count = countOf(size);
     const putGrant = (part: number) => ({
       ...grant({ user, bearer, id, part, mode: "put" }),
       headers: { "Content-Type": mime },
@@ -283,23 +324,19 @@ export async function driveGateway(config: Config) {
       const settings = await assets("settings", { owner }, rpc);
       if (!settings.connected) return privateJSON({ error: "reconnect" }, 503);
       if (!settings.consented) return privateJSON({ error: "consent" }, 403);
-      const plan = {
-        id: reservation,
-        bytes: size,
-        category: "temporary" as const,
-        a: count > 1 ? count + 2 : 1,
-        b: 1,
-      };
-      if (action === "start" && !(await assets("known", args, rpc))) {
-        await budget("check", { bytes: size, a: plan.a, b: plan.b }, ledger);
-      }
       const s = await assets(
         action === "start" ? "begin" : "inspect",
-        { ...args, mime, size },
+        {
+          ...args,
+          mime,
+          size,
+          provider: cloud ? "google-drive" : "mock-drive",
+        },
         rpc,
       );
       requireMedia(
-        s.owner === owner &&
+        s.provider === (cloud ? "google-drive" : "mock-drive") &&
+          s.owner === owner &&
           s.room === user.room &&
           s.size === size &&
           s.mime === mime &&
@@ -309,16 +346,18 @@ export async function driveGateway(config: Config) {
       const receipt = { id, path: s.path, thumbnail_path: s.thumbnail };
       if (s.hash && s.driveId) {
         requireMedia(action !== "part", 409);
-        if (!s.attached) await files.original(s);
+        if (!s.attached) {
+          if (cloud)
+            await cloud.verified(room, s.id, s.hash, s.size, s.driveId);
+          else await files.original(s);
+        }
         return { ...receipt, done: true, partSize: 0 };
       }
       if (action === "start") {
         if (s.status === "uploaded")
           return { ...receipt, done: true, partSize: 0 };
-        await budget("reserve", plan, ledger);
         if (count === 1)
           return { ...receipt, done: false, partSize: 0, ...putGrant(1) };
-        await budget("assert", { id: reservation, bytes: size, a: 1 }, ledger);
         return {
           ...receipt,
           done: false,
@@ -338,15 +377,9 @@ export async function driveGateway(config: Config) {
             n > 0 &&
             n <= count,
         );
-        await budget("assert", { id: reservation, bytes: size }, ledger);
         return putGrant(n);
       }
       if (s.status !== "uploaded") {
-        await budget(
-          "assert",
-          { id: reservation, bytes: size, ...(count > 1 ? { a: 1 } : {}) },
-          ledger,
-        );
         if (count > 1)
           requireMedia(
             body.uploadId === id &&
@@ -368,16 +401,9 @@ export async function driveGateway(config: Config) {
         }
         await assets("uploaded", args, rpc);
       }
-      await budget("consume", { id: reservation, b: 1 }, ledger);
-      await budget(
-        "commit",
-        { id: reservation, bytes: size, category: "temporary" },
-        ledger,
-      );
-      const proof = await files.transfer(s);
-      const path = await files.original({ ...s, ...proof });
+      const assembled = await files.transfer(s);
+      const path = await files.original({ ...s, ...assembled });
       // A matching extension and file signature alone are not a media stream.
-      let seconds = 0;
       try {
         const metadata = await probe(path);
         requireMedia(
@@ -386,37 +412,27 @@ export async function driveGateway(config: Config) {
             (!video(s) || metadata.duration > 0),
           415,
         );
-        seconds = metadata.duration;
       } catch (e) {
         if (e instanceof Error && e.message === "ffprobe_missing")
           throw new MediaError(503);
         throw new MediaError(415);
       }
-      let initialPlayback = "preparing";
-      if (video(s)) {
-        // Reserve only during the actual job. Avoid speculative encoding
-        // when the account is busy. A refusal here must not strand a fully
-        // verified original, nor silently queue another attempt.
-        try {
-          const bytes = playbackCap(seconds);
-          const usage = await budget("check", { bytes, a: 1, b: 1 }, ledger);
-          if (
-            usage.a + usage.reservedA >= 800000 ||
-            usage.b + usage.reservedB >= 8000000 ||
-            usage.categories.playback + bytes > 6_500_000_000 ||
-            usage.purge
+      const date = new Date().toISOString();
+      const dirs = video(s)
+        ? ["Videos", "Originals", date.slice(0, 4)]
+        : ["Photos", date.slice(0, 4), date.slice(5, 7)];
+      const proof = cloud
+        ? await cloud.store(
+            room,
+            s.id,
+            path,
+            s.mime,
+            dirs,
+            s.path.split("/").at(-1)!,
           )
-            initialPlayback = "stored";
-        } catch (e) {
-          if (!(e instanceof BudgetError)) throw e;
-          initialPlayback = "blocked";
-        }
-      }
-      const verified = await assets(
-        "verify",
-        { ...args, ...proof, initialPlayback },
-        rpc,
-      );
+        : assembled;
+      requireMedia(proof.hash === assembled.hash, 409);
+      const verified = await assets("verify", { ...args, ...proof }, rpc);
       requireMedia(
         verified.hash === proof.hash &&
           verified.driveId === proof.driveId &&
@@ -456,11 +472,6 @@ export async function driveGateway(config: Config) {
             partBytes(s.size, part),
           413,
         );
-        await budget(
-          "assert",
-          { id: stageId(s.id), bytes: s.size, a: 1 },
-          ledger,
-        );
         const etag = await files.put(
           s,
           part,
@@ -475,18 +486,32 @@ export async function driveGateway(config: Config) {
       args,
       rpc,
     );
-    let file: string, bytes: number, mime: string;
+    requireMedia(
+      s.connected && s.provider === (cloud ? "google-drive" : "mock-drive"),
+      403,
+    );
+    let file = "",
+      bytes: number,
+      mime: string;
+    let remote;
+
     if (t.mode === "original") {
-      file = await files.original(s, true);
+      if (cloud) {
+        requireMedia(s.hash && s.driveId, 409);
+        remote = await cloud.verified(s.room, s.id, s.hash, s.size, s.driveId);
+      } else file = await files.original(s, true);
       bytes = s.size;
       mime = s.mime;
     } else {
       const source = s[t.mode];
       requireMedia(source, 404);
-      await budget("consume", { b: 1 }, ledger);
-      file = files.preview(source.key);
       bytes = source.bytes;
-      requireMedia((await info(file))?.size === bytes, 404);
+      if (cloud)
+        remote = await cloud.verified(s.room, source.key, source.hash, bytes);
+      else {
+        file = files.preview(source.key);
+        requireMedia((await info(file))?.size === bytes, 404);
+      }
       mime = t.mode === "poster" ? "image/jpeg" : "video/mp4";
     }
     const range = request.headers.get("range");
@@ -520,9 +545,16 @@ export async function driveGateway(config: Config) {
     const body =
       request.method === "HEAD"
         ? null
-        : (Readable.toWeb(
-            createReadStream(file, { start, end }),
-          ) as ReadableStream<Uint8Array>);
+        : cloud && remote
+          ? await cloud.read(
+              s.room,
+              remote,
+              range ? "bytes=" + start + "-" + end : undefined,
+              request.signal,
+            )
+          : (Readable.toWeb(
+              createReadStream(file, { start, end }),
+            ) as ReadableStream<Uint8Array>);
     return new Response(body, { status: range ? 206 : 200, headers });
   }
   async function dispatch(request: Request) {
@@ -530,13 +562,25 @@ export async function driveGateway(config: Config) {
       const from = request.headers.get("origin");
       requireMedia(!from || from === origin, 403);
       const path = new URL(request.url).pathname;
+      if (
+        cloud &&
+        (path === "/oauth/callback" || path.startsWith("/oauth/start/"))
+      ) {
+        return await files.exclusive(
+          "00000000-0000-4000-8000-000000000000",
+          () =>
+            cloud.authorize(request, auth, (owner) =>
+              assets("connect", { owner }, rpc),
+            ),
+        );
+      }
       if (path === "/control") {
         requireMedia(request.method === "POST", 405);
         const token = request.headers
           .get("authorization")
           ?.match(/^Bearer (\S{1,8185})$/)?.[1];
         requireMedia(token, 401);
-        const result = await command(
+        const result = await execute(
           await auth(token),
           token,
           await boundedJSON(request),
@@ -548,18 +592,16 @@ export async function driveGateway(config: Config) {
         return new Response(null, { status: 204 });
       return await stream(request, path.slice(8));
     } catch (e) {
-      if (e instanceof BudgetError)
-        return privateJSON(
-          { error: "quota", reason: e.reason, projected: e.projected, blocked:e.blocked },
-          e.status,
-        );
       const status =
         e instanceof MediaError || e instanceof AssetError
           ? e.status
           : e instanceof SyntaxError
             ? 400
             : 503;
-      return privateJSON({ error: "unavailable" }, status);
+      return privateJSON(
+        { error: status === 507 || status === 429 ? "quota" : "unavailable" },
+        status,
+      );
     }
   }
   return async (request: Request) => {

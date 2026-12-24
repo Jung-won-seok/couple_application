@@ -376,7 +376,7 @@ export function Settings({storage=false}:{storage?:boolean}) {
     >
       <LanguageSwitch />
       {me.slot === 1 && <StorageSettings initialOpen={storage} uid={uid} />}
-      {me.slot === 2 && process.env.NEXT_PUBLIC_SAITNAL_STORAGE === "drive" && (
+      {me.slot === 2 && provider === "drive" && (
         <DriveConsentSettings uid={uid} />
       )}
       <form onSubmit={submit} className="stack" onChange={() => setDirty(true)}>

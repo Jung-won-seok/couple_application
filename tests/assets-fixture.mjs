@@ -3,7 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 
 export async function assetFixture(
   t,
-  { beforeMigration, beforeUX, beforeCategories, budget = false } = {},
+  { beforeMigration, beforeUX, beforeCategories, fullHistory = false } = {},
 ) {
   const A = "10000000-0000-4000-8000-000000000001";
   const B = "10000000-0000-4000-8000-000000000002";
@@ -37,10 +37,10 @@ export async function assetFixture(
   for (const name of (await readdir(dir)).sort()) {
     if (
       !name.endsWith(".sql") ||
-      (!budget && name.endsWith("_quiz_expansion.sql")) ||
+      (!fullHistory && name.endsWith("_quiz_expansion.sql")) ||
       (name.startsWith("20261216") &&
         !name.endsWith("_drive_cache.sql") &&
-        !budget)
+        !fullHistory)
     )
       continue;
     if(name.endsWith("_seen_plan.sql"))await beforeUX?.({db,q,as,service,room,A,B,C});

@@ -1,11 +1,10 @@
 // Only small control requests use the application bearer token. PUTs use
-// the exact URL and headers returned by the authenticated quota relay.
+// the exact URL and headers returned by the authenticated private gateway.
 export type MediaCommand = <T>(
   body: Record<string, unknown>,
   signal?: AbortSignal,
 ) => Promise<T>;
 
-export const isR2 = (path: string) => path.split("/")[2] === "r2";
 export const isDrive = (path: string) => path.split("/")[2] === "drive";
 type SignedPut = { url: string; headers: Record<string, string> };
 type Part = { part: number; etag: string };
@@ -20,20 +19,9 @@ type Session = Receipt &
 
 export class StoragePaused extends Error {
   readonly limited: boolean;
-  readonly limit?: {
-    reason?: string;
-    projected?: number;
-    blocked?: boolean;
-    description: string;
-  };
-  constructor(
-    message: string,
-    limited = false,
-    limit?: StoragePaused["limit"],
-  ) {
+  constructor(message: string, limited = false) {
     super(message);
     this.limited = limited;
-    this.limit = limit;
   }
 }
 export class ReadPaused extends StoragePaused {}
@@ -55,64 +43,13 @@ export function mediaError(status: number, issue?: Failure | null) {
     );
   if (issue?.error === "consent")
     return new StoragePaused("원본 보관에 동의한 뒤 다시 시도해 주세요.");
-  if (issue?.reason === "preview-paused")
-    return new StoragePaused("사용량이 높아 미리보기 생성을 잠시 멈췄어요.");
-  if (
-    issue?.error === "quota" ||
-    status === 507 ||
-    status === 429 ||
-    issue?.reason === "unknown"
-  ) {
-    const reason = issue?.reason;
-    const projected = issue?.projected;
-    const message =
-      reason === "storage"
-        ? issue?.blocked
-          ? "저장 공간의 90%에 도달했어요. 예약 포함 7GB 이하가 되면 새 업로드가 재개돼요."
-          : issue?.blocked === false || projected
-            ? "이 파일을 올리면 90% 이상이 돼요. 더 작은 파일을 골라 주세요."
-            : "저장 한도로 새 업로드를 잠시 멈췄어요."
-        : reason === "monthly"
-          ? "월 누적 한도에 걸렸어요. 다음 청구 기간이나 집계 정정 후 다시 시도해 주세요."
-          : reason === "forecast"
-            ? "월말 예상 사용량이 높아요. 다시 계산한 뒤 확인해 주세요."
-            : reason === "a"
-              ? "쓰기 요청이 90%에 닿았어요. 다음 청구 기간에 다시 시도해 주세요."
-              : reason === "b"
-                ? "읽기 요청이 90%에 닿았어요. 다음 청구 기간에 다시 시도해 주세요."
-                : reason === "unknown"
-                  ? "사용량을 확인할 수 없어요. 집계가 복구되면 다시 시도해 주세요."
-                  : "사용 한도에 따라 일시 중지했어요. 잠시 후 다시 시도해 주세요.";
-    const unit =
-      reason === "a" || reason === "b"
-        ? "건"
-        : reason === "storage"
-          ? "GB"
-          : "GB·월";
-    const value =
-      typeof projected === "number" &&
-      Number.isFinite(projected) &&
-      projected > 0
-        ? " 예상 " +
-          (unit === "건"
-            ? projected
-            : (projected / 1e9).toFixed(9).replace(/\.?0+$/, "")) +
-          unit
-        : "";
-    return reason === "b" || reason === "unknown"
-      ? new ReadPaused(message + value, true, {
-          reason,
-          projected,
-          blocked: issue?.blocked,
-          description: message,
-        })
-      : new StoragePaused(message + value, true, {
-          reason,
-          projected,
-          blocked: issue?.blocked,
-          description: message,
-        });
-  }
+  if (status === 507 || status === 429 || issue?.error === "quota")
+    return new ReadPaused(
+      status === 507
+        ? "Drive 저장 공간이 부족해요. 원석이 저장 공간을 확인해 주세요."
+        : "사용 한도에 따라 일시 중지했어요. 잠시 후 다시 시도해 주세요.",
+      true,
+    );
   if (status === 401 || status === 403)
     return new Error("저장 권한을 확인할 수 없어요. 다시 로그인해 주세요.");
   if (status === 413)
@@ -189,34 +126,22 @@ export async function waitForNetwork(signal: AbortSignal) {
 export async function transferBlob({
   id,
   mime,
-  originalMime,
   data,
-  thumbnail,
-  legacy = false,
-  uploadId,
-  remember,
   signal,
   command,
   progress,
   put = directPut,
-  provider = "r2",
 }: {
   id: string;
   mime: string;
-  originalMime?: string;
   data: Blob;
-  thumbnail: boolean;
-  legacy?: boolean;
-  uploadId?: string;
-  remember?: (uploadId: string) => void;
   signal: AbortSignal;
   command: MediaCommand;
   progress?: (percent: number, bytes?: number) => void;
   put?: typeof directPut;
-  provider?: "r2" | "drive";
 }): Promise<Receipt> {
   const size = data.size;
-  const base = { id, mime, originalMime, size, thumbnail, legacy };
+  const base = { id, mime, size };
   let last = -1;
   const report = (bytes: number) => {
     const value = Math.min(100, Math.floor((bytes * 100) / size));
@@ -224,13 +149,9 @@ export async function transferBlob({
     last = Math.max(last, value);
   };
   await waitForNetwork(signal);
-  const session = await command<Session>(
-    { action: "start", ...base, uploadId },
-    signal,
-  );
+  const session = await command<Session>({ action: "start", ...base }, signal);
   const parts: Part[] = [];
   const remoteId = session.uploadId;
-  if (remoteId) remember?.(remoteId);
   if (!session.done && session.partSize > 0) {
     if (!remoteId || !Number.isSafeInteger(session.partSize))
       throw mediaError(409);
@@ -244,7 +165,7 @@ export async function transferBlob({
       const end = Math.min(offset + session.partSize, size);
       let etag = received.get(part);
       // A retry requests a new signed URL for this part only. A fresh call
-      // to start with the same uploadId lists parts already accepted by R2.
+      // to start with the same uploadId lists parts already accepted by the gateway.
       for (let attempt = 0; !etag && attempt < 3; attempt++) {
         await waitForNetwork(signal);
         const signed = await command<SignedPut>(
@@ -296,18 +217,23 @@ export async function transferBlob({
   }
   report(size);
   await waitForNetwork(signal);
-  const receipt = await command<Receipt>(
-    {
-      action: "finish",
-      ...base,
-      ...(remoteId && parts.length ? { uploadId: remoteId, parts } : {}),
-    },
-    signal,
-  );
+  const finish = {
+    action: "finish",
+    ...base,
+    ...(remoteId && parts.length ? { uploadId: remoteId, parts } : {}),
+  };
+  let receipt: Receipt & { processing?: boolean };
+  do {
+    receipt = await command<Receipt & { processing?: boolean }>(finish, signal);
+    if (receipt.processing) {
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      await waitForNetwork(signal);
+    }
+  } while (receipt.processing);
   if (
     !receipt.id ||
     !receipt.path ||
-    (provider === "drive" ? !isDrive(receipt.path) : !isR2(receipt.path)) ||
+    !isDrive(receipt.path) ||
     receipt.path !== session.path ||
     receipt.id !== session.id
   )

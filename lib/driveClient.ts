@@ -1,17 +1,14 @@
 import { db } from "./db";
-import { mediaError, type MediaCommand } from "./r2Transfer";
+import { mediaError, type MediaCommand } from "./mediaTransfer";
 
-export function mediaCommand(
-  uid?: string,
-  endpoint: "/api/media" | "/api/drive" = "/api/media",
-): MediaCommand {
+export function driveCommand(uid?: string): MediaCommand {
   return async (body, signal) => {
     signal?.throwIfAborted();
     const {
       data: { session },
     } = await db().auth.getSession();
     if (!session || (uid && session.user.id !== uid)) throw mediaError(401);
-    const response = await fetch(endpoint, {
+    const response = await fetch("/api/drive", {
       method: "POST",
       headers: {
         Authorization: "Bearer " + session.access_token,
@@ -33,8 +30,4 @@ export function mediaCommand(
       );
     return response.json();
   };
-}
-
-export function driveCommand(uid?: string) {
-  return mediaCommand(uid, "/api/drive");
 }

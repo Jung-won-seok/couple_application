@@ -13,13 +13,18 @@ const extensions: Record<string, string> = {
   m4v: "video/x-m4v",
 };
 
-export type MediaProvider = "supabase" | "r2" | "drive";
+export type MediaProvider = "supabase" | "drive";
 
 // This switch only selects the destination of NEW album items. Existing items
 // always use their own stored key, even after the switch is turned off.
 export function albumProvider(): MediaProvider {
   const provider = process.env.NEXT_PUBLIC_SAITNAL_STORAGE;
-  return provider === "drive" || provider === "r2" ? provider : "supabase";
+  // A staged deployment keeps the existing destination until the owner
+  // finishes OAuth. Never switch destinations in response to a Drive error.
+  if (provider === "prepare-drive" || provider === "connect-drive")
+    return "supabase";
+  const fixture = /^http:\/\/(?:localhost|127\.0\.0\.1):\d+$/.test(process.env.NEXT_PUBLIC_SUPABASE_URL || "");
+  return provider === "supabase" && fixture ? "supabase" : "drive";
 }
 
 export function mediaLimit(mime: string, provider: MediaProvider) {
@@ -27,8 +32,8 @@ export function mediaLimit(mime: string, provider: MediaProvider) {
   const max = video ? 1024 : 50;
   const configured = Number(
     video
-      ? process.env.NEXT_PUBLIC_SAITNAL_R2_VIDEO_MIB
-      : process.env.NEXT_PUBLIC_SAITNAL_R2_IMAGE_MIB,
+      ? process.env.NEXT_PUBLIC_SAITNAL_DRIVE_VIDEO_MIB
+      : process.env.NEXT_PUBLIC_SAITNAL_DRIVE_IMAGE_MIB,
   );
   const mib =
     Number.isInteger(configured) && configured > 0
@@ -103,7 +108,7 @@ export function selectUploads(
       const key = fileKey(file, mime);
       if (seen.has(key)) throw new Error("이미 선택한 파일이에요.");
       const id = crypto.randomUUID();
-      // R2 path here is only a local job reference. The server allocates the
+      // Drive path here is only a local job reference. The server allocates the
       // immutable object key and final media ID returned by put().
       const path = [
         cid,
@@ -193,7 +198,7 @@ export async function publishMedia(
   );
   signal.throwIfAborted();
   const poster = path.replace(/\.[a-z0-9]+$/, ".thumb.jpg");
-  // Hybrid thumbnails come from the verified server worker. Never upload a
+  // Drive thumbnails come from the verified server worker. Never upload a
   // local preview or invent a preview path while that job is outstanding.
   if (drive && (!original || original.path.split("/")[2] !== "drive"))
     throw new Error("원본 검증을 확인할 수 없어요. 다시 시도해 주세요.");

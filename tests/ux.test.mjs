@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
 import { goalProgress, coordinate } from "../lib/ux.ts";
-import { mediaError } from "../lib/r2Transfer.ts";
+import { mediaError } from "../lib/mediaTransfer.ts";
 
 test("13 decimal totals and overage never round a partial goal to completion", () => {
   for (const amount of [994, 995, 999, 1000, 1001]) {
@@ -22,27 +22,9 @@ test("23 one comma or period per coordinate, malformed inputs rejected", () => {
   for (const n of ["1,2,3", "1.2,3", "1,", "1e4", "", ",1"])
     assert.ok(Number.isNaN(coordinate(n)));
 });
-test("09 active and predicted stops are distinct, A, B, month, forecast and stale remain distinct", () => {
-  const messages = new Set();
-  for (const [reason, blocked] of [
-    ["storage", true],
-    ["storage", false],
-    ["a", false],
-    ["b", true],
-    ["monthly", true],
-    ["forecast", true],
-    ["unknown", false],
-  ]) {
-    const e = mediaError(507, { reason, blocked, projected: 9e9 });
-    assert.ok(e.limited);
-    assert.equal(e.limit.reason, reason);
-    messages.add(e.message);
-    assert.equal(
-      e.message.includes("더 작은"),
-      reason === "storage" && !blocked,
-    );
-  }
-  assert.equal(messages.size, 7);
+test("Drive capacity and transient rate limits have distinct recovery messages", () => {
+  assert.ok(mediaError(507).limited);
+  assert.notEqual(mediaError(429).message,mediaError(507).message);
 });
 test("33 the worker persists only ko/ru, honours app language and sends a safe navigation intent", async () => {
   const handlers = {},

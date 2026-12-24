@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { checkQuiz } from "./quiz-database.mjs";
-import { checkR2 } from "./r2-database.mjs";
 import { checkAboutCards } from "./aboutCards.database.mjs";
 
 const A = "10000000-0000-4000-8000-000000000001",
@@ -1116,6 +1115,84 @@ test("집 정보의 범위·소속·소유자 검증과 다른 커플·비로그
   assert.deepEqual(await versions(), changed);
 });
 
-test("전체 마이그레이션과 언어 설정 격리, R2 검증·기존 앨범·장소 연결·삭제 재시도 권한", async (t) => {
-  await checkR2(await placeDatabase(t), A, B, C);
+test("보관된 초기 SQL 업그레이드 시 언어·개인 정보·기존 사진 격리",async(t)=>{
+  const env=await placeDatabase(t);
+  const { db, q, room, as, put, remove, migrate } = env;
+  // Install the published schema in chronological order. Keep the existing
+  // pair, profile, answer, private wish and original intact on upgrade.
+  await env.install();
+  await migrate("20261215043000_pair_start_day.sql");
+  await migrate("20261215050000_place_links.sql");
+  await migrate("20261215070000_homes.sql");
+  await as(A);
+  await q("insert into answers(couple_id,question,body) values($1,'walk','예약한 맛집부터')", [room]);
+  await q("insert into wishes(couple_id,private,kind,title) values($1,true,'깜짝 선물','메모')", [room]);
+  const MiB = 1024 * 1024;
+  const make = (mime = "image/jpeg", ext = "jpg", bytes = 1000) => {
+    const id = crypto.randomUUID();
+    const base = `${room}/${A}/${id}`;
+    return {
+      id, couple_id: room, author_id: A, day: "2026-12-15", mime,
+      path: base + "." + ext, file_size: bytes, thumbnail_path: base + ".thumb.jpg",
+    };
+  };
+  const original = (item) => ({ ...item, thumbnail_path: null });
+  const insert = (item) => q(
+    `insert into media(id,couple_id,path,mime,day,thumbnail_path,file_size)
+     values($1,$2,$3,$4,$5,$6,$7)`,
+    [item.id, item.couple_id, item.path, item.mime, item.day, item.thumbnail_path, item.file_size],
+  );
+  const del = (item) => q("delete from media where id=$1 returning id", [item.id]);
+  const setCover = (path) => q("update couples set cover_path=$1", [path]);
+  const legacy = original(make());
+  legacy.path = `${room}/${A}/${legacy.id}.jpg`;
+  await put(legacy.path);
+  await insert(legacy);
+  await setCover(legacy.path);
+  const before = await q("select * from media");
+  const profile = () => q("select start_day::text,cover_path from couples");
+  const oldProfile = await profile();
+  await migrate("20261215100000_language.sql");
+  await as(A);
+  // A legacy nested path must stop the migration, never turn into an R2 key.
+  const collision = `${room}/${A}/r2/old.jpg`;
+  await put(collision);
+  await setCover(collision);
+  await assert.rejects(migrate("20261215110000_r2_media.sql"), /reserved R2 namespace/);
+  await db.exec("rollback");
+  await as(A);
+  assert.equal((await profile())[0].cover_path, collision);
+  await setCover(legacy.path);
+  await remove(collision);
+  await migrate("20261215110000_r2_media.sql");
+  await migrate("20261215120000_quiz.sql");
+  await migrate("20261215130000_about_cards.sql");
+  await as(A);
+  assert.deepEqual(await profile(), oldProfile);
+  assert.deepEqual(await q("select body,prediction from answers"), [
+    { body: "예약한 맛집부터", prediction: null },
+  ]);
+  assert.deepEqual(await q("select title from wishes"), [{ title: "메모" }]);
+  const locales = () => q("select locale from members order by slot");
+  const language = (uid, locale) =>
+    q("update members set locale=$2 where user_id=$1 returning locale", [uid, locale]);
+  assert.deepEqual(await locales(), [{ locale: null }, { locale: null }]);
+  await assert.rejects(language(A, "xx"), { code: "23514" });
+  await language(A, "ko");
+  assert.deepEqual(await language(B, "ko"), []);
+  await as(B);
+  await language(B, "ru");
+  assert.deepEqual(await language(A, "ru"), []);
+  assert.deepEqual(await q("select * from answers"), []);
+  assert.deepEqual(await q("select * from wishes"), []);
+  await as(C);
+  assert.deepEqual(await language(A, "ru"), []);
+  assert.deepEqual(await locales(), []);
+  await as(A);
+  assert.deepEqual(await locales(), [{ locale: "ko" }, { locale: "ru" }]);
+  assert.deepEqual(await q("select * from media"), before);
+  assert.deepEqual(await q("select cover_path from couples"), [{ cover_path: legacy.path }]);
+  await assert.rejects(del(legacy), /프로필/);
+  await assert.rejects(q("update media set file_size=$1", [51 * MiB]));
+  await assert.rejects(insert({ ...original(make()), path: `${room}/${A}/missing.jpg` }));
 });

@@ -1,13 +1,13 @@
 // Storage emulator. Paths below are derived only from service RPC receipts.
-// The mock R2 multipart upload is a sequence of immutable files. Finalizing
-// joins the stream, never allocates a second full-size object in mock R2.
+// The local multipart upload is a sequence of immutable files. Finalizing
+// joins the stream, never allocates a second full-size object in local.
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, open, rename, rmdir, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { matchesMedia, MediaError, requireMedia } from "./r2.ts";
+import { matchesMedia, MediaError, requireMedia } from "./mediaGuard.ts";
 import type { AssetState, AssetFile } from "./assets.ts";
 
 export const chunk = 8 * 1024 * 1024;
@@ -39,10 +39,9 @@ export async function hashFile(file: string) {
   for await (const buf of createReadStream(file)) sum.update(buf);
   return sum.digest("hex");
 }
-export const stageId = (id: string) => "stage:" + id;
 // This names the slot-1 owner's app folder in the emulator, independent of
 // which member uploaded the photo. No directory listing endpoint exists.
-function identity(s: AssetState) {
+export function identity(s: AssetState) {
   requireMedia(uuid(s.id) && uuid(s.room) && s.version === 1, 409);
   return createHash("sha256")
     .update("mock:slot1:" + s.room + ":album:" + s.id + ":" + s.version)
@@ -51,10 +50,10 @@ function identity(s: AssetState) {
 
 export function disk(root: string) {
   const section = (name: string) => join(root, name);
-  const staging = section("r2-stage");
-  const vault = section("slot1-drive");
+  const staging = section("incoming");
+  const vault = section("assembled");
   const trash = section("slot1-trash");
-  const cache = section("r2-preview");
+  const cache = section("thumbnails");
   const work = section("encoder");
   const lock = section("locks");
   async function init() {
@@ -252,14 +251,14 @@ export function disk(root: string) {
   async function publish(
     source: string,
     key: string,
-    budgetId: string,
+    receipt: string,
     bytes: number,
   ): Promise<AssetFile> {
     const hash = await hashFile(source);
     const dest = preview(key);
     requireMedia(!(await info(dest)), 409);
     await rename(source, dest);
-    return { key, budgetId, hash, bytes };
+    return { key, receipt, hash, bytes };
   }
   return {
     init,
@@ -271,6 +270,10 @@ export function disk(root: string) {
     original,
     toTrash,
     preview,
+    partPath,
+    clearAssembly: async (s: AssetState) => {
+      for(const suffix of ["", ".resuming"]) await removeFile(join(vault, identity(s)+suffix));
+    },
     output,
     publish,
   };

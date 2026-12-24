@@ -7,7 +7,11 @@ import {
   selectUploads,
 } from "../lib/upload.ts";
 import { driveJob, finishDrive, resumeDrive } from "../lib/driveTransfer.ts";
-import { transferBlob, mediaError, StoragePaused } from "../lib/r2Transfer.ts";
+import {
+  transferBlob,
+  mediaError,
+  StoragePaused,
+} from "../lib/mediaTransfer.ts";
 import { canRemove, previewPath, drainCleanup } from "../lib/album.ts";
 import { translateMessage } from "../lib/messages.ts";
 import { coverUpload } from "../lib/coverUpload.ts";
@@ -17,13 +21,13 @@ const signal = new AbortController().signal;
 const receipt = { id: "verified", path: "pair/yana/drive/verified.mov" };
 const sample = new File(["test"], "clip.mov", { type: "video/quicktime" });
 
-test("Drive is opt-in and respects file, profile and place restrictions", (t) => {
+test("Drive respects provider selection and respects file, profile and place restrictions", (t) => {
   const env = process.env;
   process.env = {
     ...env,
     NEXT_PUBLIC_SAITNAL_STORAGE: "drive",
-    NEXT_PUBLIC_SAITNAL_R2_IMAGE_MIB: "50",
-    NEXT_PUBLIC_SAITNAL_R2_VIDEO_MIB: "1024",
+    NEXT_PUBLIC_SAITNAL_DRIVE_IMAGE_MIB: "50",
+    NEXT_PUBLIC_SAITNAL_DRIVE_VIDEO_MIB: "1024",
   };
   t.after(() => {
     process.env = env;
@@ -150,12 +154,10 @@ test("reselecting a suspended transfer checks all bytes without persisting URLs,
 test("51 MiB multipart resumes only missing pieces, retries a lost PUT and stops immediately on quota failure", async () => {
   const sent = [];
   const options = {
-    provider: "drive",
     id: "local",
     data: new Blob([new Uint8Array(51 * MiB)]),
     mime: sample.type,
     signal,
-    thumbnail: false,
     async command(body) {
       if (body.action === "start")
         return {
@@ -197,26 +199,55 @@ test("51 MiB multipart resumes only missing pieces, retries a lost PUT and stops
   }
 });
 
-test("quota, projected usage and reconnection messages are localized without echoing private server errors", () => {
-  for (const reason of [
-    "a",
-    "b",
-    "monthly",
-    "forecast",
-    "storage",
-    "unknown",
-    "preview-paused",
-  ]) {
-    const message = mediaError(507, { reason, projected: 9000000000 }).message;
-    const ru = translateMessage(message, "ru");
-    assert.match(ru, /[а-я]/i);
-    assert.doesNotMatch(ru, /[가-힣]/);
-    if (reason === "storage") assert.match(ru, /9 ГБ/);
-  }
+test("quota and reconnection messages are localized without echoing private server errors", () => {
+  assert.match(translateMessage(mediaError(507).message, "ru"), /место/);
+  assert.match(translateMessage(mediaError(429).message, "ru"), /лимита/);
   const reconnect = mediaError(503, { error: "reconnect" }).message;
   assert.match(translateMessage(reconnect, "ru"), /Вонсок/);
   const changed = mediaError(409, { error: "original" }).message;
   assert.match(changed, /이전 버전/);
   assert.match(translateMessage(changed, "ru"), /корзины/);
   assert.doesNotMatch(mediaError(429, { reason: "secret" }).message, /secret/);
+});
+
+test("Drive stays selected in production with no setting or obsolete settings", (t) => {
+  const old = process.env;
+  t.after(() => {
+    process.env = old;
+  });
+  process.env = { ...old, NEXT_PUBLIC_SUPABASE_URL: "https://example.invalid" };
+  for (const name of ["drive", "supabase", "unknown", ""]) {
+    process.env.NEXT_PUBLIC_SAITNAL_STORAGE = name;
+    assert.equal(albumProvider(), "drive");
+  }
+});
+test("explicit rollout stages preserve today's private uploads until Drive is enabled", (t) => {
+  const old = process.env;
+  t.after(() => { process.env = old; });
+  process.env = { ...old, NEXT_PUBLIC_SUPABASE_URL: "https://example.invalid" };
+  for (const name of ["prepare-drive", "connect-drive"]) {
+    process.env.NEXT_PUBLIC_SAITNAL_STORAGE = name;
+    assert.equal(albumProvider(), "supabase");
+    assert.throws(() => mediaType({ name: "video.mov", size: 51 * MiB, type: "video/quicktime" }, albumProvider()), /50MB/);
+  }
+  process.env.NEXT_PUBLIC_SAITNAL_STORAGE = "drive";
+  delete process.env.SAITNAL_DRIVE_GATEWAY;
+  assert.equal(albumProvider(), "drive");
+});
+test("a pending cloud verification polls finish without sending the file twice", async () => {
+  let finishes = 0;
+  const r = await transferBlob({
+    id: "local",
+    mime: sample.type,
+    data: sample,
+    signal,
+    command: async ({ action }) =>
+      action === "start"
+        ? { ...receipt, done: true, partSize: 0 }
+        : ++finishes === 1
+          ? { processing: true }
+          : receipt,
+  });
+  assert.equal(finishes, 2);
+  assert.deepEqual(r, receipt);
 });

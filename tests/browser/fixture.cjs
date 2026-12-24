@@ -426,9 +426,7 @@ async function createQA(opts = {}) {
         token &&
         token === process.env.SUPABASE_SERVICE_ROLE_KEY &&
         [
-          "/rest/v1/rpc/r2_budget",
           "/rest/v1/rpc/drive_assets",
-          "/rest/v1/rpc/storage_alerts",
         ].includes(pathname)
       ) {
         const fn = pathname.split("/").at(-1);
@@ -729,7 +727,7 @@ async function createQA(opts = {}) {
           return route.fulfill({ json: { items: [] } });
         if (
           url.origin === site &&
-          url.pathname === "/api/media" &&
+          !opts.drive && url.pathname === "/api/drive" &&
           route.request().postDataJSON()?.action === "read"
         )
           return route.fulfill({
@@ -738,7 +736,7 @@ async function createQA(opts = {}) {
           });
         if (
           (url.origin === site &&
-            ["/api/drive", "/api/storage"].includes(url.pathname)) ||
+            url.pathname === "/api/drive") ||
           url.origin === "http://127.0.0.1:8792"
         )
           return route.continue();

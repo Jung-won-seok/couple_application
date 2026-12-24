@@ -294,6 +294,14 @@ export default function Saitnal() {
   }, [tab, language.lang]);
   const [storageIntent, setStorageIntent] = useState(false);
   useEffect(() => {
+    const result = new URLSearchParams(location.search).get("drive");
+    if (result && ["connected","cancelled","failed"].includes(result)) {
+      setStorageIntent(true);
+      if (result!=="connected") notify(result==="cancelled"
+        ? language.t("Google 연결을 취소했어요.","Подключение к Google отменено.")
+        : language.t("Drive 연결을 완료하지 못했어요. 기존 계정으로 다시 시도해 주세요.","Не удалось подключить Диск. Попробуй снова с прежним аккаунтом."));
+      history.replaceState(history.state, "", "/#home");
+    }
     if (location.hash === "#storage") {
       setStorageIntent(true);
       history.replaceState(history.state, "", "#home");
