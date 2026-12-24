@@ -169,6 +169,13 @@ async function run() {
           ),
         );
         assert.deepEqual(qa.errors, []);
+        if (engine === chromium) {
+          await require("./device.cjs")(qa, snapshot, async (page, index) => {
+            await page.locator("nav.tabs button").nth(index).click();
+            await wait(220);
+          });
+          assert.deepEqual(qa.errors, []);
+        }
         console.log(
           tag,
           "KO/RU 375/390/430, independent consent, Drive-only upload, preview and cross-session original passed",

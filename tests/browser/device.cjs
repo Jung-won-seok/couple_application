@@ -53,17 +53,23 @@ module.exports = async function deviceChecks(qa, capture, navigate) {
   p.once("dialog", (d) => d.accept());
   await tap(p, "닫기");
   const panel = p.locator("details[open]").filter({ hasText: "저장소 관리" });
-  await panel.getByText("사잇날 원본").waitFor();
-  await panel.getByText(/0 MB/).first().waitFor();
-  await shot("11-zero");
-  fail = true;
-  await tap(p, "사용량 다시 확인");
-  await panel.getByText(/연결 상태를 확인하지 못했어요/).waitFor();
-  assert.doesNotMatch(await panel.innerText(), /0 MB/);
-  await shot("11-fail");
-  fail = false;
-  await tap(p, "사용량 다시 확인");
-  await panel.getByText("사잇날 원본").waitFor();
+  if (process.env.NEXT_PUBLIC_SAITNAL_STORAGE === "prepare-drive") {
+    await panel.getByText("Google Drive 연결 준비 중").waitFor();
+    await panel.getByText(/Supabase.*50MB/).waitFor();
+    assert.doesNotMatch(await panel.innerText(), /사용량 다시 확인|0 MB/);
+  } else {
+    await panel.getByText("사잇날 원본").waitFor();
+    await panel.getByText(/0 MB/).first().waitFor();
+    await shot("11-zero");
+    fail = true;
+    await tap(p, "사용량 다시 확인");
+    await panel.getByText(/연결 상태를 확인하지 못했어요/).waitFor();
+    assert.doesNotMatch(await panel.innerText(), /0 MB/);
+    await shot("11-fail");
+    fail = false;
+    await tap(p, "사용량 다시 확인");
+    await panel.getByText("사잇날 원본").waitFor();
+  }
 
   await p.context().close();
   p = await qa.open("yana", {

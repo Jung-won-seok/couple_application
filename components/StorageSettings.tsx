@@ -84,7 +84,7 @@ export function StorageSettings({
   const [opened, show] = useState(initialOpen);
   const [confirm, ask] = useState(false);
   const enabled = albumProvider() === "drive";
-  const canConnect = enabled || process.env.NEXT_PUBLIC_SAITNAL_STORAGE === "connect-drive";
+  const canConnect = process.env.NEXT_PUBLIC_SAITNAL_STORAGE !== "prepare-drive";
   const { state, busy, failed, run, refresh } = useDriveSettings(
     uid,
     opened && canConnect,
