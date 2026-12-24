@@ -138,10 +138,17 @@ async function run() {
             await snapshot(p, "drive-" + tag + "-" + lang + "-" + width);
           }
         }
+        let settingsReloads = 0;
+        partner.on("request", (request) => {
+          if (request.url().endsWith("/api/drive") && request.method() === "POST" &&
+              request.postDataJSON()?.action === "settings") settingsReloads++;
+        });
         await consent.click();
+        await partner.getByText("Тестовые оригиналы хранятся только локально.").waitFor();
         await click(partner, "В альбом · 1");
-        for (let n = 0; n < 50 && !(await qa.tables("media")).length; n++)
+        for (let n = 0; n < 100 && !(await qa.tables("media")).length; n++)
           await wait(200);
+        assert.equal(settingsReloads, 0, "consent must not trigger another settings request on this form");
         const rows = await qa.tables("media");
         assert.equal(rows.length, 1);
         const [item] = rows;

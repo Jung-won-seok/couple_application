@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { driveCommand } from "../lib/driveClient";
 import { useLocale } from "./Language";
 import { useRoom } from "./room";
@@ -16,12 +16,17 @@ export function useDriveNotice(enabled: boolean) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [attempt, retry] = useState(0);
+  const noticeId = useId();
   useEffect(() => {
     if (!enabled) return;
-    const refresh = () => retry((n) => n + 1);
+    const refresh = (event: Event) => {
+      // This form already has the verified consent response. Refreshing it
+      // again could disable the submit button halfway through the next tap.
+      if ((event as CustomEvent).detail !== noticeId) retry((n) => n + 1);
+    };
     window.addEventListener("saitnal:consent", refresh);
     return () => window.removeEventListener("saitnal:consent", refresh);
-  }, [enabled]);
+  }, [enabled, noticeId]);
   useEffect(() => {
     setSettings(undefined);
     setFailed(false);
@@ -53,7 +58,7 @@ export function useDriveNotice(enabled: boolean) {
       const data = await driveCommand(uid)<Settings>({ action: "consent" });
       if (!data.connected || !data.consented) throw Error();
       setSettings(data);
-      window.dispatchEvent(new Event("saitnal:consent"));
+      window.dispatchEvent(new CustomEvent("saitnal:consent", { detail: noticeId }));
     } catch {
       setFailed(true);
     } finally {
@@ -63,7 +68,7 @@ export function useDriveNotice(enabled: boolean) {
   const allowed =
     !enabled ||
     Boolean(
-      !failed &&
+      !busy && !failed &&
         settings?.connected &&
         (author?.slot === 1 || (author?.slot === 2 && settings.consented)),
     );
